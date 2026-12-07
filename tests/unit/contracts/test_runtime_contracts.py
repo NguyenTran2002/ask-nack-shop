@@ -1,0 +1,358 @@
+"""Runtime contracts: retrieval, pricing, partners, tool inputs, events, ledger, the chat client."""
+
+import json
+from datetime import UTC, datetime
+from typing import get_args
+
+import pytest
+from openai import OpenAI
+from pydantic import ValidationError
+
+from nackshop.contracts.events import (
+    CitationEvent,
+    DoneEvent,
+    ErrorEvent,
+    PartnerReportEvent,
+    StepEvent,
+    SuggestPartnersEvent,
+    TextEvent,
+    ToolCallEvent,
+    ToolResultEvent,
+    parse_event,
+)
+from nackshop.contracts.ledger import LedgerEntry
+from nackshop.contracts.llm import ChatClient
+from nackshop.contracts.partners import (
+    PartnerCatalog,
+    PartnerLimits,
+    PartnerOffer,
+    PartnerProduct,
+    PartnerReport,
+    SignedPartnerReport,
+)
+from nackshop.contracts.pricing import (
+    COMPARABLE_LABELS,
+    MAX_JUDGE_CANDIDATES,
+    MIN_COMPARABLES,
+    ComparableLabel,
+    PriceStats,
+)
+from nackshop.contracts.products import Price
+from nackshop.contracts.retrieval import (
+    Embedder,
+    Hit,
+    Retriever,
+    SearchFilters,
+    SearchRequest,
+)
+from nackshop.contracts.tools import (
+    CalculateInput,
+    FacetsToolInput,
+    GetProductsInput,
+    SearchToolInput,
+    tool_schema,
+)
+
+WHEN = datetime(2026, 12, 7, 18, 0, tzinfo=UTC)
+
+
+def partner_product(n: int = 0) -> PartnerProduct:
+    return PartnerProduct(
+        partner_id=f"gid://shopify/p/{n}",
+        title=f"Wooden Train Set {n}",
+        image_url=None,
+        offers=[PartnerOffer(merchant="Shop", price=24.99, url="https://shop.example/p")],
+        source="shopify",
+    )
+
+
+def report(records: int = 1) -> PartnerReport:
+    return PartnerReport(
+        query_understood="a wooden train set under $30",
+        records=[partner_product(n) for n in range(records)],
+        text="Two shops carry it.",
+        created_at=WHEN,
+        catalog_calls=1,
+    )
+
+
+# --- retrieval -----------------------------------------------------------------------------
+
+
+def test_search_filters_default_to_the_project_catalog_only():
+    filters = SearchFilters()
+    assert filters.catalogs == ["project-2020"] and filters.colors == []
+    assert filters.category_prefix is None and filters.price_max is None
+
+
+def test_search_filter_defaults_are_not_shared():
+    SearchFilters().catalogs.append("extended-2023")
+    assert SearchFilters().catalogs == ["project-2020"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"catalogs": []}, {"price_min": 20, "price_max": 10}, {"colors": ["teal"]}],
+)
+def test_search_filters_reject_impossible_values(fields):
+    with pytest.raises(ValidationError):
+        SearchFilters(**fields)
+
+
+@pytest.mark.parametrize("fields", [{}, {"text": "   "}, {"image": b""}])
+def test_search_request_needs_text_or_image(fields):
+    with pytest.raises(ValidationError, match="text or an image"):
+        SearchRequest(**fields)
+
+
+@pytest.mark.parametrize("fields", [{"text": "train"}, {"image": b"\xff\xd8"}])
+def test_search_request_with_text_or_image(fields):
+    request = SearchRequest(**fields)
+    assert request.k == 8 and request.sort == "relevance"
+    assert request.filters.catalogs == ["project-2020"]
+
+
+@pytest.mark.parametrize("k", [0, 51])
+def test_search_request_k_outside_1_to_50_raises(k):
+    with pytest.raises(ValidationError):
+        SearchRequest(text="train", k=k)
+
+
+@pytest.mark.parametrize("k", [1, 50])
+def test_search_request_k_bounds_are_inclusive(k):
+    assert SearchRequest(text="train", k=k).k == k
+
+
+def test_hit_price_year_must_match_its_catalog():
+    price = Price(low=5, high=5, raw="$5.00", listed_year=2023)
+    hit = Hit(product_id="B07ABCDEF1", catalog="extended-2023", score=0.9, title="X", price=price)
+    assert hit.category_path == [] and hit.color_primary is None
+    with pytest.raises(ValidationError, match="listed_year"):
+        Hit(product_id="B07ABCDEF1", catalog="project-2020", score=0.9, title="X", price=price)
+
+
+# --- pricing -------------------------------------------------------------------------------
+
+
+def test_comparable_labels_are_the_eight_contract_values():
+    assert (
+        get_args(ComparableLabel)
+        == COMPARABLE_LABELS
+        == (
+            "same_new",
+            "same_used",
+            "same_bundle",
+            "comparable",
+            "different_model",
+            "accessory",
+            "not_comparable",
+            "unclear",
+        )
+    )
+    assert MAX_JUDGE_CANDIDATES == 50 and MIN_COMPARABLES == 3
+
+
+def test_refused_price_stats_cannot_carry_numbers():
+    with pytest.raises(ValidationError, match="refused"):
+        PriceStats(
+            basis="new",
+            count=2,
+            lowest=None,
+            median=19.99,
+            highest=None,
+            kept_ids=["B07ABCDEF1", "B07ABCDEF2"],
+            refused="fewer than 3 comparables",
+        )
+
+
+def test_refused_price_stats_without_numbers():
+    stats = PriceStats(
+        basis=None,
+        count=0,
+        lowest=None,
+        median=None,
+        highest=None,
+        kept_ids=[],
+        refused="fewer than 3 comparables",
+    )
+    assert stats.median is None
+
+
+def test_price_stats_need_numbers_and_three_comparables_unless_refused():
+    ids = ["B07ABCDEF1", "B07ABCDEF2", "B07ABCDEF3"]
+    good = PriceStats(
+        basis="new", count=3, lowest=10, median=20, highest=30, kept_ids=ids, refused=None
+    )
+    assert good.median == 20
+    missing = good.model_dump() | {"median": None}
+    too_few = good.model_dump() | {"count": 2, "kept_ids": ids[:2]}
+    for fields in (missing, too_few):
+        with pytest.raises(ValidationError):
+            PriceStats(**fields)
+
+
+# --- partners ------------------------------------------------------------------------------
+
+
+def test_partner_report_holds_at_most_50_records():
+    assert len(report(50).records) == 50
+    with pytest.raises(ValidationError):
+        report(51)
+
+
+def test_partner_limits_defaults():
+    limits = PartnerLimits()
+    assert (limits.max_steps, limits.max_catalog_calls) == (6, 8)
+    assert (limits.max_listings_per_call, limits.timeout_s) == (50, 60)
+    with pytest.raises(ValidationError):
+        PartnerLimits(max_listings_per_call=51)
+
+
+# --- tool inputs ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("count", [0, 11])
+def test_get_products_takes_1_to_10_ids(count):
+    ids = [f"B07ABCDE{n:02d}" for n in range(count)]
+    with pytest.raises(ValidationError):
+        GetProductsInput(ids=ids)
+
+
+def test_get_products_takes_10_ids():
+    assert len(GetProductsInput(ids=[f"B07ABCDE{n:02d}" for n in range(10)]).ids) == 10
+
+
+def test_search_tool_needs_text_or_the_shopper_photo():
+    with pytest.raises(ValidationError, match="text or the shopper's photo"):
+        SearchToolInput(filters=SearchFilters())
+    assert SearchToolInput(use_shopper_photo=True, filters=SearchFilters()).text is None
+
+
+def test_tool_schema_lists_calculate_ops_as_an_enum():
+    schema = tool_schema(CalculateInput)
+    assert schema["type"] == "object"
+    assert "sum" in schema["properties"]["op"]["enum"]
+    assert len(schema["properties"]["op"]["enum"]) == 11
+
+
+@pytest.mark.parametrize("model", [SearchToolInput, FacetsToolInput])
+def test_tool_schema_inlines_nested_models(model):
+    schema = tool_schema(model)
+    text = json.dumps(schema)
+    assert "$ref" not in text and "$defs" not in text and '"title"' not in text
+    assert schema["additionalProperties"] is False and "filters" in schema["required"]
+    filters = schema["properties"]["filters"]
+    assert filters["type"] == "object" and filters["additionalProperties"] is False
+    catalogs = filters["properties"]["catalogs"]
+    assert "extended-2023" in catalogs["items"]["enum"]
+    assert catalogs["default"] == ["project-2020"]
+
+
+# --- events --------------------------------------------------------------------------------
+
+EVENTS = [
+    StepEvent(label="Searching the catalog"),
+    ToolCallEvent(call_id="c1", name="search", arguments={"text": "train", "k": 8}),
+    ToolResultEvent(call_id="c1", name="search", summary="8 hits", product_ids=["B07ABCDEF1"]),
+    TextEvent(delta="We carry "),
+    CitationEvent(product_id="B07ABCDEF1", catalog="project-2020"),
+    CitationEvent(product_id="gid://shopify/p/1", catalog="partner"),
+    SuggestPartnersEvent(reason="We don't carry that brand."),
+    PartnerReportEvent(report=SignedPartnerReport(report=report(2), signature="sig")),
+    DoneEvent(cost_usd=0.0031),
+    ErrorEvent(message="The model timed out."),
+]
+
+
+@pytest.mark.parametrize("event", EVENTS, ids=lambda event: event.type)
+def test_parse_event_round_trips(event):
+    assert parse_event(event.model_dump()) == event
+    assert parse_event(json.loads(event.model_dump_json())) == event
+
+
+def test_every_event_type_is_covered():
+    assert {event.type for event in EVENTS} == {
+        "step",
+        "tool_call",
+        "tool_result",
+        "text",
+        "citation",
+        "suggest_partners",
+        "partner_report",
+        "done",
+        "error",
+    }
+
+
+def test_parse_event_rejects_an_unknown_type():
+    with pytest.raises(ValidationError):
+        parse_event({"type": "nope", "label": "x"})
+
+
+# --- ledger --------------------------------------------------------------------------------
+
+
+def test_ledger_entry_defaults_and_free_calls_cost_nothing():
+    fields = {
+        "time": WHEN,
+        "who": "agent",
+        "purpose": "answer",
+        "provider": "roar",
+        "model": "gemma-4-26b",
+        "request_id": None,
+        "cost_usd": 0,
+        "cost_source": "free",
+    }
+    entry = LedgerEntry(**fields)
+    assert (entry.input_tokens, entry.output_tokens, entry.pixels) == (0, 0, 0)
+    with pytest.raises(ValidationError, match="free"):
+        LedgerEntry(**(fields | {"cost_usd": 0.01}))
+
+
+# --- protocols -----------------------------------------------------------------------------
+
+
+class _Embedder:
+    model = "fake"
+    dim = 4
+
+    def embed_documents(self, texts):
+        return [[0.0] * 4 for _ in texts]
+
+    def embed_images(self, images):
+        return [[0.0] * 4 for _ in images]
+
+    def embed_query(self, text):
+        return [0.0] * 4
+
+
+class _Retriever:
+    def search(self, request):
+        return []
+
+    def facets(self, request):
+        return []
+
+    def get_products(self, ids):
+        return []
+
+
+class _PartnerCatalog:
+    def search(self, query, *, image=None, price_max=None, limit=20):
+        return []
+
+    def get(self, partner_id):
+        return None
+
+
+def test_protocols_match_structurally():
+    assert isinstance(_Embedder(), Embedder)
+    assert isinstance(_Retriever(), Retriever)
+    assert isinstance(_PartnerCatalog(), PartnerCatalog)
+    assert not isinstance(_Retriever(), Embedder)
+
+
+def test_the_openai_client_is_a_chat_client():
+    # Built offline: constructing the client makes no request.
+    assert isinstance(OpenAI(api_key="test", base_url="http://localhost:9/v1"), ChatClient)
+    assert not isinstance(_Retriever(), ChatClient)
