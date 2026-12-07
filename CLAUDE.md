@@ -90,6 +90,9 @@ only, never keys. Update it at stopping points and before the session ends. Thei
   folders exist.
 - Open a pull request with `gh pr create` when a mission or milestone is done: what changed, the
   results, any cost. Never push to `main`; Nguyen merges.
+- CI's `folders` check fails a pull request that touches anything outside the seat's folders
+  (`ARCHITECTURE.md` 12.1). Before pushing, run
+  `python3 tools/check_folders.py --branch "$(git branch --show-current)"` to catch it early.
 - Never commit `.env`, `data/`, images or `.notes/`.
 
 ## 7. Scope and money

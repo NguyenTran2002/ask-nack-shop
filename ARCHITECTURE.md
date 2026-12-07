@@ -216,7 +216,10 @@ ask-nack-shop/
 ```
 
 - A seat edits only its own folders (code, unit tests, reports) on its own branch. A needed change
-  anywhere else goes in a "Note for the lead" in the pull request.
+  anywhere else (including a new dependency) goes in a "Note for the lead" in the pull request.
+- **CI enforces it:** `tools/check_folders.py` (workflow `folders`) fails any pull request from a
+  `cecilia/`, `adi/` or `kevin/` branch that touches a file outside that seat's folders, and any
+  branch not named after a seat. The setup phase pre-adds each seat's expected dependencies.
 - Shared helpers a seat needs from another area go through the contracts, never by importing
   another seat's internals.
 

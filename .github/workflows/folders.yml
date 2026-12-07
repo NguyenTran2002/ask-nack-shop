@@ -1,0 +1,19 @@
+name: folders
+
+# Each seat's pull request may change only that seat's folders (ARCHITECTURE.md Section 12.1).
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  own-folders:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check changed files against the seat's folders
+        run: python3 tools/check_folders.py --branch "$GITHUB_HEAD_REF" --base "origin/$GITHUB_BASE_REF"
