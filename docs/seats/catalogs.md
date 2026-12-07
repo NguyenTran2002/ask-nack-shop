@@ -45,9 +45,9 @@ mission below needs none of it.
 
 ## Raw sources (pinned)
 
-- **2020:** Hugging Face mirror `calmgoose/amazon-product-data-2020` at revision
-  `64395d783fa32975e036504bbcbe1f32a787da46`, parquet at `refs/convert/parquet`,
-  `default/train/0000.parquet` (10,002 rows). The original is Kaggle's "Amazon Product Dataset
+- **2020:** Hugging Face mirror `calmgoose/amazon-product-data-2020`, pinned Parquet file
+  (10,002 rows): `https://huggingface.co/datasets/calmgoose/amazon-product-data-2020/resolve/62cbb18b25402f16f351ceae796f71d0010134db/default/train/0000.parquet`
+  (sha256 `e35c8d88821860cbd3ddd8108f5f626265f68f475c56134df28f1767c62e4567`; save it as `data/raw/2020/0000.parquet` and check the hash). The original is Kaggle's "Amazon Product Dataset
   2020" by PromptCloud: cite Kaggle. If you have a Kaggle account, checking that the mirror
   matches the original row for row is a welcome bonus.
 - **2023:** `McAuley-Lab/Amazon-Reviews-2023` at revision

@@ -76,8 +76,14 @@ only, never keys. Update it at stopping points and before the session ends. Thei
 
 ## 5. Setup, done for them
 
-1. Check `uv --version`, `gh auth status` and, for Adi, `docker info`.
-2. Clone, then `git switch -c <their branch>` (or switch to it if it exists on origin).
+1. Check `git --version`, `git config user.name`, `git config user.email` (set both if empty, or
+   the first commit fails), `uv --version` and `gh auth status`. If one is missing, walk them
+   through installing it for their OS (uv: the official installer at docs.astral.sh/uv; GitHub
+   CLI: cli.github.com, then `gh auth login`). Docker (`docker info`) is needed only once the code
+   lands, for the local Atlas image; Adi's first mission doesn't need it.
+2. They cloned the repo to get here (after accepting Nguyen's GitHub invite). Then
+   `git switch -c <their branch>` (or switch to it if it exists on origin) and
+   `git push -u origin <their branch>` once there's a first commit.
 3. Create `.env` from `.env.example` if missing; have them paste their own keys. Never print, log
    or commit a key, and never echo `.env`.
 4. Keys per seat: Cecilia none; Adi his own `VOYAGE_API_KEY` and the Atlas connection strings
@@ -87,12 +93,13 @@ only, never keys. Update it at stopping points and before the session ends. Thei
 
 - Work on their seat branch; commit as you go with clear messages; push the branch.
 - Seat output goes in `reports/<seat folder>/` (`catalogs`, `retrieval`, `partners`) until code
-  folders exist.
+  folders exist, **including any scripts a first mission needs** (e.g. `reports/catalogs/scripts/`).
+  Never add files at the repo root or in `tools/`: the folder check would fail.
 - Open a pull request with `gh pr create` when a mission or milestone is done: what changed, the
   results, any cost. Never push to `main`; Nguyen merges.
 - CI's `folders` check fails a pull request that touches anything outside the seat's folders
   (`ARCHITECTURE.md` 12.1). Before pushing, run
-  `python3 tools/check_folders.py --branch "$(git branch --show-current)"` to catch it early.
+  `uv run tools/check_folders.py --branch "$(git branch --show-current)"` to catch it early.
 - Never commit `.env`, `data/`, images or `.notes/`.
 
 ## 7. Scope and money

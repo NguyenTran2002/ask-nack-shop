@@ -52,9 +52,9 @@ mission below. Offer the short product debrief while the downloads run, not befo
 Done when all reachable 2020 main photos are in `data/images/project/<product_id>.jpg` with a
 checksum list, failures are listed, and the report recommends settings for the 2023 run.
 
-1. **Build the 2020 main-photo list** from the raw file: Hugging Face mirror
-   `calmgoose/amazon-product-data-2020` at revision `64395d783fa32975e036504bbcbe1f32a787da46`,
-   parquet at `refs/convert/parquet`, `default/train/0000.parquet` (10,002 rows). Product id = the
+1. **Build the 2020 main-photo list** from the raw file (10,002 rows), pinned:
+   `https://huggingface.co/datasets/calmgoose/amazon-product-data-2020/resolve/62cbb18b25402f16f351ceae796f71d0010134db/default/train/0000.parquet`
+   (sha256 `e35c8d88821860cbd3ddd8108f5f626265f68f475c56134df28f1767c62e4567`; save it as `data/raw/2020/0000.parquet` and check the hash). Product id = the
    ASIN from the `/dp/` part of `Product Url`.
 2. **Test concurrency levels** on a few hundred images. Measure throughput, the error and timeout
    rate, any throttling, and bytes per image. Earlier small samples averaged about 35 KB for 2020
@@ -65,6 +65,8 @@ checksum list, failures are listed, and the report recommends settings for the 2
 5. **Run the full 2020 download,** resumable (skip files already present), with a checksum list.
 6. **2023:** its product list arrives with tonight's setup-phase manifest. Then download those
    into `data/images/extended/<product_id>.jpg` the same way.
+
+Open a pull request once steps 1–5 and the report are done; step 6 goes in a later one.
 
 Raw files go in `data/raw/2020/` and `data/raw/2023/`; everything under `data/` is git-ignored.
 2023 source: `McAuley-Lab/Amazon-Reviews-2023` at revision
@@ -90,12 +92,12 @@ it for the download mission. To install it:
    `NACK_SECRET_PASSPHRASE='<passphrase>' uv run tools/secrets_open.py <path-to>/adi.env.enc`.
    It writes `MONGO_URI_PROJECT` and `MONGO_URI_EXTENDED` into `.env`, prints only key names, and
    leaves `.env` readable by Adi only.
-3. Never print, echo or repeat the connection strings or the passphrase. Once `.env` works, delete
-   the `.enc` file from wherever he saved it.
-4. Check it without printing secrets:
+3. Check it without printing secrets:
    `uv run tools/check_atlas.py --key MONGO_URI_EXTENDED --db adsp32027_extended --write-test --index-test`
    (and the same with `MONGO_URI_PROJECT` and `adsp32027_project`). It pings, lists his roles, and
    creates then removes a scratch document and a scratch vector index.
+4. Only after both checks pass, delete the `.enc` file from wherever he saved it. Never print,
+   echo or repeat the connection strings or the passphrase.
 
 The scripts use scrypt plus AES-256-GCM (`tools/secrets_seal.py`, `tools/secrets_open.py`).
 

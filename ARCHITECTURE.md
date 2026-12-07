@@ -64,7 +64,7 @@ RUNTIME
 
 ### 4.1 Project catalog (2020)
 
-- **Source (pinned):** Hugging Face mirror `calmgoose/amazon-product-data-2020` at revision `64395d783fa32975e036504bbcbe1f32a787da46` (Parquet, 10,002 rows). The original is Kaggle's "Amazon Product Dataset 2020" (PromptCloud); cite Kaggle.
+- **Source (pinned):** Hugging Face mirror `calmgoose/amazon-product-data-2020`, Parquet file at the convert branch's commit `62cbb18b25402f16f351ceae796f71d0010134db` (`https://huggingface.co/datasets/calmgoose/amazon-product-data-2020/resolve/62cbb18b25402f16f351ceae796f71d0010134db/default/train/0000.parquet`, sha256 `e35c8d88821860cbd3ddd8108f5f626265f68f475c56134df28f1767c62e4567`, 10,002 rows). The original is Kaggle's "Amazon Product Dataset 2020" (PromptCloud); cite Kaggle.
 - **Measured facts** (December 7, 2026): 28 columns, 13 empty (brand among them). ASIN from the product URL for every row (10,001 unique: 1 duplicate). Two-thirds Toys & Games. Category path for 92% (853 leaf categories). Manufacturer recommended age for 60%, all parseable with four simple patterns. Prices: 9,510 single, 229 ranges, 107 missing, 156 messy. Every listing carries one placeholder-pixel image URL; 34,094 real image URLs, all JPEG at most 500 × 500. Boilerplate "Make sure this fits…" in 7,357 rows. Spec keys often lost their spaces. Missing values arrive as NaN. None of the brief's example products (KitchenAid, AirPods, Echo Dot, Fitbit, Galaxy S21, Nest Mini) is in this dataset.
 - **Cleaning is the Catalogs seat's,** mechanical only, starting from its quirks report. The raw file is never modified.
 
