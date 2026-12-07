@@ -11,13 +11,15 @@ live when the shopper asks. The single source of truth is `ARCHITECTURE.md`.
 2. Sync: `git fetch origin`. On `main`: `git pull --ff-only`. On a seat branch:
    `git merge origin/main` (it merges cleanly, because seats never edit shared files; if it
    conflicts, stop and tell the person instead of editing a shared file).
-3. `uv sync`: installs the exact packages in `uv.lock`. Run it after every merge. (`make help`
-   lists every command.)
-4. `make test`: every test, offline. Then `make progress SEAT=<name>` (`cecilia`, `adi` or `kevin`)
+3. Check `handoffs/` before anything else: read each file addressed to this person or `everyone`
+   that their note doesn't list under "Handoffs read", act on it, then add it to that list. (Not
+   sure who they are yet? Do Section 1 first.)
+4. `uv sync` after every merge: the exact packages in `uv.lock`. `make help` lists every command.
+5. `make test`: every test, offline. Then `make progress SEAT=<name>` (`cecilia`, `adi` or `kevin`)
    counts the seat's acceptance tests (passed, failed, `STUB:` skips) and lists its entry points
    still marked `@stub`: all unfinished work. If `make test` fails right after a clean merge, the
    problem is on `main`: tell the person, add a "Note for the lead", and don't fix shared files.
-5. If their note says the code hasn't landed yet, tell them it has, point them to "After the first
+6. If their note says the code hasn't landed yet, tell them it has, point them to "After the first
    mission" in their seat guide, and update the note. Personal state lives only in the note.
 
 **Stubs.** Each seat's entry points already exist, with their final names and signatures, as
@@ -82,9 +84,9 @@ Open it with:
 > edit it, delete anything, or tell Claude "that's not right" and it will fix it.
 
 Then, briefly: their seat; how they like to work; what they've learned and what helped; where they
-stopped (branch, what's done, the next step); their latest `make progress` count. Facts and
-preferences only, never keys. Update it at stopping points and before the session ends. Their
-edits win.
+stopped (branch, what's done, the next step); their latest `make progress` count; a "Handoffs
+read" list of the `handoffs/` files already acted on. Facts and preferences only, never keys.
+Update it at stopping points and before the session ends. Their edits win.
 
 ## 4. How to work with people
 
@@ -117,11 +119,10 @@ edits win.
 
 - Work on their seat branch; commit as you go with clear messages; push the branch.
 - Each seat writes only in its own folders: code in `src/nackshop/<area>/`, unit tests in
-  `tests/unit/<area>/`, reports (and one-off scripts) in `reports/<seat>/`. Catalogs: area
-  `catalogs`, reports `reports/catalogs/`. Retrieval: area `retrieval`, reports
-  `reports/retrieval/`. Prices & Partners: areas `pricing` and `partners`, reports
-  `reports/partners/`. Never add files at the repo root or in `tools/`. CI's `folders` check
-  fails a pull request that touches anything outside the seat's folders (`ARCHITECTURE.md` 12.1).
+  `tests/unit/<area>/`, reports (and one-off scripts) in `reports/<area>/`. Areas: `catalogs`,
+  `retrieval`, and `pricing` plus `partners` for Prices & Partners (reports: `reports/partners/`).
+  Never add files at the repo root or in `tools/`. CI's `folders` check fails a pull request that
+  touches anything outside the seat's folders (`ARCHITECTURE.md` 12.1).
 - Before pushing: `make lint test` (CI runs the same; `make fmt` fixes formatting), then
   `uv run tools/check_folders.py --branch "$(git branch --show-current)"`.
 - Open a pull request with `gh pr create` when a mission or milestone is done: what changed, the
@@ -130,13 +131,12 @@ edits win.
 
 ## 7. Scope and money
 
-- Edit only your own folders (Section 6; `ARCHITECTURE.md` Section 12.1 maps every folder).
-- Read-only to seats: every `CLAUDE.md`, `docs/seats/*`, `ARCHITECTURE.md`, the contracts
-  (`src/nackshop/contracts/`), the testing helpers (`src/nackshop/testing/`), `fixtures/`, the
-  acceptance tests (`tests/acceptance/`), `manifests/`, `tools/`, `pyproject.toml`, `uv.lock` and
-  the `Makefile`. Every seat's expected dependencies are already there: never `uv add` or
-  `pip install`. A needed dependency or contract change goes in a "Note for the lead" in the pull
-  request.
+- Edit only your own folders (Section 6). Read-only to seats: every `CLAUDE.md`, `docs/seats/*`,
+  `ARCHITECTURE.md`, `handoffs/`, the contracts (`src/nackshop/contracts/`), the testing helpers
+  (`src/nackshop/testing/`), `fixtures/`, the acceptance tests (`tests/acceptance/`),
+  `manifests/`, `tools/`, `pyproject.toml`, `uv.lock` and the `Makefile`. Every seat's expected
+  dependencies are already there: never `uv add` or `pip install`. A needed dependency or
+  contract change goes in a "Note for the lead" in the pull request.
 - Paid calls: report the cost of anything that makes one. Voyage has a free allowance per account.
   Tests never make paid or network calls.
 - Be polite to every website and API: a few requests at a time, back off on errors.

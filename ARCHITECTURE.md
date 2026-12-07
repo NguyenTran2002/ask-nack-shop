@@ -199,6 +199,7 @@ ask-nack-shop/
 ├── ARCHITECTURE.md · CLAUDE.md · README.md        Nguyen (read-only to seats)
 ├── pyproject.toml · uv.lock · Makefile · .github/  Nguyen (shared files; read-only to seats)
 ├── docs/                                          Nguyen; docs/seats/* read-only to seats
+├── handoffs/                                      Nguyen (lead-to-seat updates, checked after every pull); read-only to seats
 ├── manifests/                                     Nguyen (2020 and 2023 product lists, the color table)
 ├── fixtures/                                      Nguyen (test data, synthetic photos); read-only to seats
 ├── tools/                                         Nguyen (secrets_seal.py, secrets_open.py)
@@ -231,6 +232,7 @@ ask-nack-shop/
 - One repo, private on GitHub. Nguyen works on `main`. Each seat works on its own branch and opens pull requests to `main`; Nguyen merges.
 - Contracts, fixtures, acceptance tests, every `CLAUDE.md` and `docs/seats/*` are read-only to seats. A problem there goes in a "Note for the lead" in the pull request.
 - Each teammate's Claude keeps a git-ignored note in `.notes/<first-name>.md`.
+- Lead-to-seat updates arrive as files in `handoffs/` (`YYYY-MM-DD-<who>.md` or `YYYY-MM-DD-<who>-<topic>.md`; `who` is `cecilia`, `adi`, `kevin` or `everyone`), written by Nguyen and read-only to seats. Each teammate's Claude checks the folder after every pull and records what it has acted on in the note.
 - Acceptance tests per seat skip while their target is a stub; a skip is unfinished work, not a pass.
 - Tests never make network or paid calls. Run all Python through `uv run`.
 - Never commit `.env`, `data/`, images or keys.
