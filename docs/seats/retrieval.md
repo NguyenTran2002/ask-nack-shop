@@ -10,9 +10,10 @@ mission below needs none of it.
 
 ## Download first
 
-This seat starts differently from the others. The photo download takes hours and everything you
-measure depends on it, so: say a one-line hello, then, **once Adi says go**, start the download
-mission below. Offer the short product debrief while the downloads run, not before.
+This seat starts differently from the others: everything you measure depends on the photos. The
+download takes minutes (about 4 on Nguyen's machine), so: say a one-line hello, then, **once Adi
+says go**, start the download mission below. Offer the short product debrief right after it
+starts.
 
 ## What you own
 
@@ -49,28 +50,45 @@ mission below. Offer the short product debrief while the downloads run, not befo
 ## First mission: download every main photo, fast and politely
 
 **Deliverable:** `reports/retrieval/download.md` with the numbers, and the 2020 photos on disk.
-Done when all reachable 2020 main photos are in `data/images/project/<product_id>.jpg` with a
-checksum list, failures are listed, and the report recommends settings for the 2023 run.
+Done when all reachable 2020 main photos are in `data/images/project/<product_id>.jpg`, checked,
+with `checksums.tsv` and `failures.tsv`, and the report recommends a setting for the 2023 run.
 
-1. **Build the 2020 main-photo list** from the raw file (10,002 rows), pinned:
-   `https://huggingface.co/datasets/calmgoose/amazon-product-data-2020/resolve/62cbb18b25402f16f351ceae796f71d0010134db/default/train/0000.parquet`
-   (sha256 `e35c8d88821860cbd3ddd8108f5f626265f68f475c56134df28f1767c62e4567`; save it as `data/raw/2020/0000.parquet` and check the hash). Product id = the
-   ASIN from the `/dp/` part of `Product Url`.
-2. **Test concurrency levels** on a few hundred images. Measure throughput, the error and timeout
-   rate, any throttling, and bytes per image. Earlier small samples averaged about 35 KB for 2020
-   photos and about 18 KB for 2023 "large" photos.
-3. **Pick a setting.** Be polite to Amazon's CDN: a few requests at a time, and back off on errors.
-4. **Check storage.** Free disk space against the whole job, about 1.7 GB (estimates: about
-   0.35 GB for the 10K 2020 photos, about 1.35 GB for the 75K 2023 photos).
-5. **Run the full 2020 download,** resumable (skip files already present), with a checksum list.
-6. **2023:** its product list arrives with tonight's setup-phase manifest. Then download those
-   into `data/images/extended/<product_id>.jpg` the same way.
+**The downloader is in the repo:** `tools/fetch_images.py`, a standalone uv script. The 2020 photo
+list is `manifests/project-2020.csv`: 10,001 products, with columns
+`product_id,source_row,main_image_url`; 12 of them have no photo. Run it from the repo root:
 
-Open a pull request once steps 1–5 and the report are done; step 6 goes in a later one.
+```bash
+uv run tools/fetch_images.py --manifest manifests/project-2020.csv --out data/images/project \
+  --concurrency 2 --progress-every 500 --stats-json data/images/project-fetch-stats.json
+```
 
-Raw files go in `data/raw/2020/` and `data/raw/2023/`; everything under `data/` is git-ignored.
-2023 source: `McAuley-Lab/Amazon-Reviews-2023` at revision
-`2b6d039ed471f2ba5fd2acb718bf33b0a7e5598e` (research use only; never redistribute publicly).
+- **Resumable:** run it again to continue; photos already on disk are skipped.
+- **Polite:** it backs off, honors `Retry-After`, slows down on errors and stops if errors spike.
+- **Writes** `checksums.tsv` and `failures.tsv` in the output folder.
+- **Exit status 1** just means some links were dead.
+- **On Nguyen's machine** at concurrency 2: about 4 minutes; 9,962 photos, about 35 KB each (about
+  0.35 GB); 27 dead links (404); 12 products with no photo; no throttling.
+- **It is the lead's** (`tools/` is read-only to seats). Tune it through its options; if it needs a
+  code change, describe it in a "Note for the lead" in your pull request.
+
+1. **Check free disk space** against the whole job, about 2.9 GB: about 0.35 GB for the 2020
+   photos, and about 2.6 GB estimated for the 75K 2023 photos (not measured at scale yet;
+   assumed similar in size).
+2. **Run the 2020 download** on your own machine and network, with the command above.
+3. **Verify:** the checksums match the files, every file opens as an image, and the counts match
+   the numbers above, give or take. A short script under `reports/retrieval/` is fine.
+4. **Measure your own setup** at concurrency 2, 4 and 8 on a few hundred photos each (pick a slice
+   with `--offset` and `--limit`): throughput, errors and timeouts, bytes per photo, and whether
+   anything throttles. Write each trial to its own scratch folder under `data/` (and its own
+   `--stats-json`), because photos already on disk are skipped.
+5. **Write `reports/retrieval/download.md`** with the numbers and a recommended setting for the
+   2023 run (75K photos), then open a pull request.
+6. **2023:** when `manifests/extended-2023.csv` lands (possibly overnight), download those photos
+   into `data/images/extended/` with the same tool. This goes in a later pull request.
+
+Everything under `data/` is git-ignored. 2023 source (for your shopper test photos):
+`McAuley-Lab/Amazon-Reviews-2023` at revision `2b6d039ed471f2ba5fd2acb718bf33b0a7e5598e`
+(research use only; never redistribute publicly).
 
 ## After the code lands
 
