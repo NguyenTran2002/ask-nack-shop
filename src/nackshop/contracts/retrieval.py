@@ -55,7 +55,7 @@ class SearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str | None = None
-    image: bytes | None = None
+    image: bytes | None = Field(default=None, repr=False)  # a logged repr never shows the photo
     filters: SearchFilters = Field(default_factory=SearchFilters)
     sort: Sort = "relevance"
     k: int = Field(default=8, ge=1, le=50)

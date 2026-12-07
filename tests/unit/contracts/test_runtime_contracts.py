@@ -35,6 +35,7 @@ from nackshop.contracts.pricing import (
     MAX_JUDGE_CANDIDATES,
     MIN_COMPARABLES,
     ComparableLabel,
+    Listing,
     PriceStats,
 )
 from nackshop.contracts.products import Price
@@ -112,6 +113,14 @@ def test_search_request_with_text_or_image(fields):
     assert request.filters.catalogs == ["project-2020"]
 
 
+def test_search_request_repr_leaves_out_the_photo():
+    photo = b"\xff\xd8\xff\xe0" + b"shopper-photo-bytes"
+    request = SearchRequest(text="train", image=photo)
+    for shown in (repr(request), str(request)):
+        assert "shopper-photo-bytes" not in shown and "\\xff\\xd8" not in shown
+    assert request.image == photo
+
+
 @pytest.mark.parametrize("k", [0, 51])
 def test_search_request_k_outside_1_to_50_raises(k):
     with pytest.raises(ValidationError):
@@ -152,10 +161,31 @@ def test_comparable_labels_are_the_eight_contract_values():
     assert MAX_JUDGE_CANDIDATES == 50 and MIN_COMPARABLES == 3
 
 
+def listing(source: str, year: int | None) -> Listing:
+    return Listing(listing_id="B07ABCDEF1", title="X", price=9.99, source=source, listed_year=year)
+
+
+@pytest.mark.parametrize(
+    ("source", "year"), [("project-2020", 2020), ("extended-2023", 2023), ("partner", None)]
+)
+def test_listing_carries_its_sources_listing_year(source, year):
+    assert listing(source, year).listed_year == year
+
+
+@pytest.mark.parametrize(
+    ("source", "year"),
+    [("project-2020", 2023), ("project-2020", None), ("extended-2023", 2020), ("partner", 2023)],
+)
+def test_listing_year_must_match_its_source(source, year):
+    with pytest.raises(ValidationError, match="listed_year is"):
+        listing(source, year)
+
+
 def test_refused_price_stats_cannot_carry_numbers():
     with pytest.raises(ValidationError, match="refused"):
         PriceStats(
             basis="new",
+            listed_year=2020,
             count=2,
             lowest=None,
             median=19.99,
@@ -168,6 +198,7 @@ def test_refused_price_stats_cannot_carry_numbers():
 def test_refused_price_stats_without_numbers():
     stats = PriceStats(
         basis=None,
+        listed_year=None,
         count=0,
         lowest=None,
         median=None,
@@ -181,7 +212,14 @@ def test_refused_price_stats_without_numbers():
 def test_price_stats_need_numbers_and_three_comparables_unless_refused():
     ids = ["B07ABCDEF1", "B07ABCDEF2", "B07ABCDEF3"]
     good = PriceStats(
-        basis="new", count=3, lowest=10, median=20, highest=30, kept_ids=ids, refused=None
+        basis="new",
+        listed_year=2020,
+        count=3,
+        lowest=10,
+        median=20,
+        highest=30,
+        kept_ids=ids,
+        refused=None,
     )
     assert good.median == 20
     missing = good.model_dump() | {"median": None}
@@ -189,6 +227,23 @@ def test_price_stats_need_numbers_and_three_comparables_unless_refused():
     for fields in (missing, too_few):
         with pytest.raises(ValidationError):
             PriceStats(**fields)
+
+
+@pytest.mark.parametrize("year", [2020, 2023, None])
+def test_price_stats_carry_one_listing_year(year):
+    stats = PriceStats(
+        basis="used",
+        listed_year=year,
+        count=3,
+        lowest=10,
+        median=20,
+        highest=30,
+        kept_ids=["a", "b", "c"],
+        refused=None,
+    )
+    assert stats.listed_year == year
+    with pytest.raises(ValidationError, match="listed_year is"):
+        PriceStats(**(stats.model_dump() | {"listed_year": 2021}))
 
 
 # --- partners ------------------------------------------------------------------------------

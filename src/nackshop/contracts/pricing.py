@@ -1,14 +1,14 @@
 """Price statistics and the comparables judge (ARCHITECTURE.md 7.3 and 7.5).
 
 The judge labels candidates; plain code computes the numbers from the kept listings, refuses
-below MIN_COMPARABLES, and never mixes new with used.
+below MIN_COMPARABLES, and never mixes new with used or one listing year with another.
 """
 
 from typing import Literal, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from nackshop.contracts.products import PRODUCT_ID_PATTERN
+from nackshop.contracts.products import LISTED_YEAR, PRODUCT_ID_PATTERN
 
 ComparableLabel = Literal[
     "same_new",  # the same product, new
@@ -27,7 +27,9 @@ MIN_COMPARABLES = 3  # fewer kept listings than this: refuse
 
 
 class Listing(BaseModel):
-    """One priced listing, from our catalogs or a partner, as the judge sees it."""
+    """One priced listing, from our catalogs or a partner, as the judge sees it. `listed_year`
+    is its catalog's listing year (LISTED_YEAR: 2020 or 2023), or None for a partner's live
+    price."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -35,8 +37,18 @@ class Listing(BaseModel):
     title: str
     price: float = Field(gt=0, allow_inf_nan=False)
     source: Literal["project-2020", "extended-2023", "partner"]
+    listed_year: int | None
     condition_hint: str | None = None  # e.g. "Used - Like New", as the source says it
     url: str | None = None
+
+    @model_validator(mode="after")
+    def _year_matches_source(self) -> Self:
+        expected = None if self.source == "partner" else LISTED_YEAR[self.source]
+        if self.listed_year != expected:
+            raise ValueError(
+                f"listed_year is {self.listed_year}, but {self.source} listings carry {expected}"
+            )
+        return self
 
 
 class JudgedListing(BaseModel):
@@ -58,18 +70,34 @@ class PriceStatsRequest(BaseModel):
 
 
 class PriceStats(BaseModel):
-    """Statistics over the kept listings, all new or all used (`basis`). When `refused` says why
-    there are none, the three numbers are None."""
+    """Statistics over the kept listings: all new or all used (`basis`), and all from one listing
+    year (`listed_year`: 2020 or 2023 for our catalogs, None for partners' live prices), so every
+    number is shown with its year. A PriceStats never mixes new with used, nor one year with
+    another. When `refused` says why there are none, the three numbers are None.
+
+    The 2020-to-2023 change for one product is not a PriceStats: it comes from `get_products`
+    (both records) plus `calculate`."""
 
     model_config = ConfigDict(extra="forbid")
 
     basis: Literal["new", "used"] | None
+    listed_year: int | None  # the listing year of every kept listing
     count: int = Field(ge=0)  # the number of kept listings
     lowest: float | None = Field(gt=0, allow_inf_nan=False)
     median: float | None = Field(gt=0, allow_inf_nan=False)
     highest: float | None = Field(gt=0, allow_inf_nan=False)
     kept_ids: list[str]
     refused: str | None
+
+    @field_validator("listed_year")
+    @classmethod
+    def _a_catalog_year(cls, value: int | None) -> int | None:
+        if value is not None and value not in LISTED_YEAR.values():
+            raise ValueError(
+                f"listed_year is {value}, not a catalog's listing year "
+                f"({sorted(LISTED_YEAR.values())}) or None"
+            )
+        return value
 
     @model_validator(mode="after")
     def _numbers_follow_refusal(self) -> Self:
