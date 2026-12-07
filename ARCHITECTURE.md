@@ -113,7 +113,7 @@ RUNTIME
 
 - **Free-tier limits** (checked in MongoDB's docs): 512 MB, 3 search indexes, 100 operations per second, 10 GB out per week, paused after 30 days with no connections. Our ceiling: 350 MB per cluster.
 - **Sizes (estimated):** project catalog about 45–70 MB; extended range at 75K products about 330 MB at 1,024 dimensions.
-- **Users, scoped per database:** an API user (read the catalogs, read-write `adsp32027_live`); Adi (read-write on the catalog databases on both clusters, enough to build search indexes). Network access 0.0.0.0/0 with strong passwords (Cloud Run has no fixed IP).
+- **Users, scoped per database:** an API user (read the catalogs, read-write `adsp32027_live`); Adi (read-write on the catalog databases on both clusters, enough to build search indexes). Names: cluster A `adsp-api-project` and `adsp-adi-project`; cluster B `adsp-api` and `adsp-adi`. Passwords travel only as sealed files (`tools/secrets_seal.py`). Network access 0.0.0.0/0 with strong passwords (Cloud Run has no fixed IP).
 - **Development:** Atlas's local Docker image `mongodb/mongodb-atlas-local` (same vector and keyword search), so nobody needs the shared clusters to develop.
 - **Never touched:** the "Personal" cluster other projects depend on.
 
