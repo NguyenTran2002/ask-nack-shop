@@ -90,6 +90,10 @@ it for the download mission. To install it:
    leaves `.env` readable by Adi only.
 3. Never print, echo or repeat the connection strings or the passphrase. Once `.env` works, delete
    the `.enc` file from wherever he saved it.
+4. Check it without printing secrets:
+   `uv run tools/check_atlas.py --key MONGO_URI_EXTENDED --db adsp32027_extended --write-test --index-test`
+   (and the same with `MONGO_URI_PROJECT` and `adsp32027_project`). It pings, lists his roles, and
+   creates then removes a scratch document and a scratch vector index.
 
 The scripts use scrypt plus AES-256-GCM (`tools/secrets_seal.py`, `tools/secrets_open.py`).
 
