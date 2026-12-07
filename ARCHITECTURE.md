@@ -1,0 +1,235 @@
+# NACK Shop: Architecture
+
+Version 0.1, December 7, 2026. Owner: Nguyen (lead). Working names: repo `ask-nack-shop`, assistant "NACK"; both may be renamed.
+
+This is the single source of truth for what we build and why: scenario, data, retrieval, agents, storage, ownership and every decision. Requirements come from the course brief (`docs/Final Project Write-up.pdf`). A locked decision changes only through the decision log (Section 13).
+
+**Status:** decisions are locked; the code does not exist yet. The setup-phase code (contracts, fixtures, fakes, stubs, acceptance tests, Makefile, product lists) lands on `main` by 9:00 PM Central on December 7, 2026. Until then each seat works on its first mission (`docs/seats/`), which needs no code.
+
+**Contents:** 1. Scenario and deliverables · 2. Principles · 3. System overview · 4. Data · 5. Retrieval · 6. Storage · 7. Agents and tools · 8. API and UI · 9. Guardrails and money · 10. Evaluation · 11. Team and seats · 12. Process · 13. Decision log · 14. Open items
+
+---
+
+## 1. Scenario and deliverables
+
+**Scenario.** NACK is the customer-support assistant of a fictional online store (never presented as Amazon). Shoppers ask about the store's products by text or by uploading a photo: features, specs, compatibility, "what is this?", "show me a picture", "compare these two", "is this a good price?". The brief's payoff: faster, accurate answers and less load on human support agents.
+
+**The store's catalog** is two Amazon datasets:
+- **Project catalog:** 100% of the course's Amazon Product Dataset 2020. Always searched first. This is the assignment.
+- **Extended range:** 75K of the most-rated physical products from Amazon Reviews 2023. Searched only when the project catalog has nothing reasonable; labelled wherever it appears.
+
+**Beyond the store (opt-in by the shopper):** a "search our partner merchants" button starts a partner subagent that searches live across merchants through Shopify's Global Catalog (Section 7.4). The store assistant itself never leaves the store unless the shopper turns this on.
+
+**Brief requirements and how we meet them:**
+
+| Brief | Ours |
+|---|---|
+| Data: Amazon Product Dataset 2020; define the best attribute combination; consistency and quality | All 10,002 products; a measured field-combination study; mechanical cleaning plus a model color pass (Section 4) |
+| CLIP embeddings for text and images in a vector database | voyage-multimodal-3.5 (one space for text and photos), with CLIP as the measured baseline; Atlas Vector Search (Section 5) |
+| Retrieval accuracy; Recall@1, @5, @10 | On the project catalog, text and photo queries, CLIP vs Voyage (Section 10) |
+| Open-source LLM; zero-, few-, multi-shot prompting | Qwen 4 35B-A3B (open weights, Apache 2.0); few-shot where measured to help (Section 7.6) |
+| Conversational interface for text and image queries | Agentic RAG with tools, streaming steps, citations |
+| Streamlit UI | A custom UI, by choice: streaming steps, the partner slide-over and replays go beyond Streamlit |
+| Documentation, research report, metrics | Later; this document and the decision log seed them |
+
+## 2. Principles
+
+1. **Quality, then cost, then speed.** Every trade-off is decided in that order.
+2. **No paid data or vector services.** Free tiers only (Atlas free clusters, Voyage free allowance). Model calls cost real but small money and all go in the ledger.
+3. **Facts come from records.** Prices, specs and product facts come only from catalog or partner records, cited and checked in code. The model never rewrites listing text and never invents a number.
+4. **Scope is visible.** Every source carries its level: project catalog, extended range, or partner (live). The UI and the answer both say so.
+5. **Everyone works independently.** After the setup phase, no seat waits on another; seams are contracts, fixtures and stubs.
+6. **The model fills only what the data lacks.** One model-derived attribute: color. Everything else is parsed mechanically.
+
+## 3. System overview
+
+```text
+OFFLINE
+  raw 2020 (pinned) ──► Catalogs seat: clean ──► project records ─┐
+  raw 2023 (pinned) ──► setup phase: select 75K ──► Catalogs seat: convert ──► extended records ─┤
+  main photos (one per product) ──► local cache data/images/ ─────┤
+  Roar (local GPU) color pass ──► color table (model-derived) ────┤
+                                                                   ▼
+                          Retrieval seat: embed (Voyage) + load Atlas + build indexes
+RUNTIME
+  UI ──SSE──► API ──► main agent (Qwen 4 via OpenRouter, ZDR)
+                        ├─ store tools: search, facets, get_products, price_stats, calculate, convert_units
+                        └─ ask_partners (only after the shopper's first partner click)
+                                    └─► partner subagent ──► Shopify Global Catalog (MCP)
+  API ──► Atlas: cluster A (project catalog, live data), cluster B (extended range)
+  every paid call ──► cost ledger
+```
+
+## 4. Data
+
+### 4.1 Project catalog (2020)
+
+- **Source (pinned):** Hugging Face mirror `calmgoose/amazon-product-data-2020` at revision `64395d783fa32975e036504bbcbe1f32a787da46` (Parquet, 10,002 rows). The original is Kaggle's "Amazon Product Dataset 2020" (PromptCloud); cite Kaggle.
+- **Measured facts** (December 7, 2026): 28 columns, 13 empty (brand among them). ASIN from the product URL for every row (10,001 unique: 1 duplicate). Two-thirds Toys & Games. Category path for 92% (853 leaf categories). Manufacturer recommended age for 60%, all parseable with four simple patterns. Prices: 9,510 single, 229 ranges, 107 missing, 156 messy. Every listing carries one placeholder-pixel image URL; 34,094 real image URLs, all JPEG at most 500 × 500. Boilerplate "Make sure this fits…" in 7,357 rows. Spec keys often lost their spaces. Missing values arrive as NaN. None of the brief's example products (KitchenAid, AirPods, Echo Dot, Fitbit, Galaxy S21, Nest Mini) is in this dataset.
+- **Cleaning is the Catalogs seat's,** mechanical only, starting from its quirks report. The raw file is never modified.
+
+### 4.2 Extended range (2023)
+
+- **Source (pinned):** `McAuley-Lab/Amazon-Reviews-2023` at revision `2b6d039ed471f2ba5fd2acb718bf33b0a7e5598e`, item metadata (`raw/meta_categories/`). Research use; never redistributed publicly.
+- **Selection (run once in the setup phase, deterministic):** physical-goods departments only (no books, media, software, gift cards, "Unknown"); must have a title, a photo and a price; skip any product whose ASIN is in the 2020 catalog (at least 3,447 overlap in Toys alone); rank by rating count within each department, ties by product ID; quotas proportional to each department's count of products with 1,000+ ratings, capped at 15% per department, floor 500. **Size: 75,000.**
+- **Output:** a committed manifest (product ID, department, main image URL) plus the selected products' raw records as a release asset on the private repo (about 70–80 MB compressed; never in git history). After the split, the list changes only through a decision-log entry.
+- **Conversion to records is the Catalogs seat's.**
+
+### 4.3 Product record and document (contracts, final shapes in the setup phase)
+
+- **Record:** `id` (ASIN), `catalog` (`project-2020` or `extended-2023`), `title`, `category_path` (list), `price` (`low`, `high`, `raw`, `listed_year`, USD; a single price has `low == high`), `age` (`min_months`, `max_months`, `raw`; when stated), `brand` (2023 `store`; empty for 2020), `rating` and `rating_count` (2023 only), `about`, `specs` (verbatim text), `description`, `main_image_url`, `source_url`, `extras` (anything else, named).
+- **Model-derived table, separate:** `product_id`, `color_primary`, `color_secondary`, `model`, `prompt_version`, `created_at`. Never written over source fields; labelled wherever shown ("judged by a model from the photo").
+- **Document:** the plain text one shared function renders from a record. It is what gets embedded, keyword-indexed and read by the model. Which fields go in is decided by the field-combination study (Section 10).
+- **Prices:** always shown with their listing year ("$99.95, 2020 listing"). No inflation adjustment. Price filtering and sorting are database queries; the model only quotes.
+
+### 4.4 Images
+
+- **One main photo per product,** both catalogs, for embeddings and the color pass. Main photo = the first image URL that is not the placeholder pixel. Measured on the color pass: main-only answers were steadier than two photos and 40% faster.
+- **Local cache, git-ignored:** `data/images/project/<id>.jpg`, `data/images/extended/<id>.jpg`. About 85K images, about 1.7 GB (estimate). Sent as bytes, never as URLs (Voyage's fetcher respects robots.txt and Amazon blocks some AI crawlers).
+- **Download:** the Retrieval seat's first mission finds the fastest polite method and checks storage. A shared bucket comes later only if downloading proves painful.
+- **Shopper test photos:** about 1,000 real shopper photos from the 2023 review file `raw/review_categories/Toys_and_Games.jsonl` (same pinned revision; medium size; only products in our catalogs), eval only, never shown as facts.
+
+### 4.5 Color pass (Nguyen, on Roar)
+
+- Roar's local server (OpenAI-compatible, LAN only, two request slots; today `gemma-4-26b`; the model is stamped on every value, so a later re-run with another model is comparable).
+- **Settings measured on 30 products:** thinking off, main photo only, two workers: 0.61 s per product (2020 catalog in under 2 hours). Strict JSON schema with fixed lists and `null` for "can't tell": 30/30 valid.
+- **Output:** primary color plus an optional secondary color from a fixed list (black, white, gray, silver, red, pink, orange, yellow, gold, green, blue, purple, brown, beige, clear, multicolor), few-shot on edge cases (two-tone, patterns, packaging vs product). The number of products per run is a knob.
+- **Checked** by subagents on 30–50 products; reported as model-checked agreement, never as human-verified accuracy.
+
+## 5. Retrieval (Retrieval seat)
+
+- **Embeddings:** `voyage-multimodal-3.5`, one space for text and photos. Per product: one document vector and one main-photo vector. 512 or 1,024 dimensions (decided by Recall@k), packed 8-bit. Free allowance per account: 200M text tokens and 150B pixels; a full build uses a small fraction.
+- **Query time:** text questions embed as queries; a shopper's photo embeds as an image. Keyword search (Atlas Search) handles names and model numbers.
+- **Index layout per cluster:** one products collection and one vectors collection (filter fields copied onto vectors: catalog, category levels, price low/high, color, age, rating). One vector index with filters plus one keyword index: 2 of the free tier's 3 slots.
+- **Retrieval layer (the agent's store tools):** `search` (text and/or photo, filters, sort by relevance, price or rating), `facets` (counts by category, color, brand, price band, for a filter), `get_products` (full records by ID).
+- **Baseline:** CLIP (local, free) in every Recall@k table.
+
+## 6. Storage
+
+| Cluster | Account | Holds | Databases |
+|---|---|---|---|
+| A ("Misc", GCP Iowa, free) | nguyennhattran.ssm | project catalog, live data (conversations, traces, ledger) | `adsp32027_project`, `adsp32027_live` |
+| B ("Misc", GCP Iowa, free) | ntran (thrivescholars) | extended range | `adsp32027_extended` |
+
+- **Free-tier limits** (checked in MongoDB's docs): 512 MB, 3 search indexes, 100 operations per second, 10 GB out per week, paused after 30 days with no connections. Our ceiling: 350 MB per cluster.
+- **Sizes (estimated):** project catalog about 45–70 MB; extended range at 75K products about 330 MB at 1,024 dimensions.
+- **Users, scoped per database:** an API user (read the catalogs, read-write `adsp32027_live`); Adi (read-write on the catalog databases on both clusters, enough to build search indexes). Network access 0.0.0.0/0 with strong passwords (Cloud Run has no fixed IP).
+- **Development:** Atlas's local Docker image `mongodb/mongodb-atlas-local` (same vector and keyword search), so nobody needs the shared clusters to develop.
+- **Never touched:** the "Personal" cluster other projects depend on.
+
+## 7. Agents and tools
+
+### 7.1 Main agent
+
+- **Model:** `qwen/qwen4-35b-a3b` on OpenRouter (open weights; text, image and video input; tool calling). ZDR providers only, a hand-picked fast set, measured before locking.
+- **Two complete system prompts,** built from shared sections:
+  - **Partners off** (until the first click): knows the whole system, knows partner search exists and only the shopper's button starts it; may suggest the button when it would genuinely help, and emits a structured `suggest_partners` signal for the UI.
+  - **Partners on** (after the first click): has `ask_partners`, calls it only when the shopper's message asks for partners, never suggests the button again, and knows partners were turned on mid-conversation.
+- **Tools:** `search`, `facets`, `get_products`, `price_stats`, `calculate`, `convert_units` (plus `ask_partners` when on). A system guide sits in the prompt so NACK can explain how to use the product. No general code execution.
+- **Order rule (code):** the extended range is searched only after the project catalog in an earlier step of the turn.
+- **Checks (code):** citations by product ID must come from this turn's tool results; any price or computed number in the answer must match a record or a tool result.
+- **Products nobody carries:** "we don't carry that", the closest items we do, and (partners off) the button suggestion.
+
+### 7.2 Arithmetic
+
+Common math lives inside data tools (filters, sorts, `price_stats`). `calculate` (totals, discounts, percentages, min, median, mean) and `convert_units` cover the rest. Any number not copied from a record must come from a tool.
+
+### 7.3 Comparables judge (shared; Prices & Partners seat)
+
+One focused model call with forced JSON over at most 50 candidates, labelling each: same product (new), same product (used or refurbished), same product in a bundle, comparable alternative, different model, accessory, not comparable, unclear; a few words of reason each. Conversation context may shape what "comparable" means (needs, constraints), never prices. Code computes count, lowest, median and highest; refuses below 3; never mixes new and used. Used by the store's `price_stats` and by the partner subagent. Its output stays out of the conversation history; only the computed numbers and the kept list come back.
+
+### 7.4 Partner merchants subagent (Prices & Partners seat)
+
+- **Trigger:** the shopper's first click on the always-present partner button turns partners on for that conversation (new conversations start off). After that, the main agent may also call it through `ask_partners`. The UI slides over to the partner panel either way.
+- **Runs automatically** on the conversation and the question (and the shopper's photo, if any; the button says photos go to Shopify). Opens by stating what it understood it searched for. Its own loop and tools: Shopify Global Catalog over MCP (`search_catalog`, `lookup_catalog`, `get_product`; text, image similarity, filters, offers grouped by universal product). Needs our hosted agent profile; no API key.
+- **Report, two layers:** the normalized partner records the shopper saw (our own format, never raw MCP JSON) and its free-text response. Both go back into the main thread's history in compact form, signed by the server and verified on the next request.
+- **Limits:** capped steps and Shopify calls per run, at most 50 listings per model call, a timeout, a cap on runs per session; every model call in the ledger.
+- **Guardrails:** merchant text is untrusted data; no buyer IP or location is ever sent; no checkout; fields Shopify marks "Inferred" are labelled.
+
+### 7.5 Price questions
+
+"Is this a good price?" with partners off: `price_stats` on our own catalogs (comparables judge over similar products, plus the 2020-to-2023 change for the same item), then the main agent may suggest partners. With partners on: the partner subagent adds today's offers.
+
+### 7.6 Prompting technique
+
+Few-shot by default for fixed-answer and fixed-format tasks: color pass, comparables judge, partner-trigger decisions, search-query writing, the partner report format. Zero-shot or a written procedure for the main agent's answers (examples anchor voice and can leak example products), the partner subagent's exploration, and the evaluation judge. Examples never come from the scored evaluation questions; each example set stays only if it beats its zero-shot version.
+
+## 8. API and UI
+
+- **API:** FastAPI, server-sent events, stateless (the client sends the history each turn). Conversation state (partner flag, partner reports) is signed by the server. Photo uploads are sized-limited and never stored (traces keep a hash).
+- **UI:** Nguyen's alone. A custom web UI (Ask NACK's design language upgraded or redesigned).
+- **Deploy:** Cloud Run, like Ask NACK, on Nguyen's professional GCP account.
+
+## 9. Guardrails and money
+
+- **Cost ledger:** one entry per paid call (OpenRouter chat and judge calls; Voyage embeddings, priced at $0 inside the free allowance but recorded; Roar calls recorded at $0): time, who, purpose, provider, model, request ID, tokens or pixels, cost as charged where the provider reports it. Stored in `adsp32027_live`.
+- **Spend caps and rate limits** as in Ask NACK (amounts set later). Message, history and photo size limits.
+- **PII:** emails and phone numbers redacted before logging; uploaded photos never stored.
+
+## 10. Evaluation
+
+- **Retrieval (Retrieval seat):** Recall@1, @5, @10 and MRR on the project catalog, separately for text and photo queries (held-out photos and real shopper photos), CLIP vs Voyage, 512 vs 1,024 dimensions, and the field-combination study (title only, then adding category, bullets, specs, photo).
+- **Data quality (Catalogs seat):** parse rates and coverage counts per field.
+- **Model checks:** color pass and comparables judge, spot-checked by subagents, reported as model-checked.
+- **Partners (Prices & Partners seat):** partner probes; over- and under-suggesting with partners off; false triggers with partners on.
+- **End to end (Nguyen):** answer relevance by a judge (rubric, reason before verdict, sources provided), price exactness, few-shot vs zero-shot comparisons.
+- **Disclosure:** the report lists every AI tool and model version used, as the syllabus requires.
+
+## 11. Team and seats
+
+| Seat | Owns | First mission (no code needed) |
+|---|---|---|
+| **Cecilia, Catalogs** (`docs/seats/catalogs.md`) | Both catalogs end to end: 2020 cleaning and records, converting the selected 2023 products, the shared document builder, the field-combination study (with Adi), data-quality counts | The 2020 quirks report |
+| **Adi, Retrieval** (`docs/seats/retrieval.md`) | Embeddings, index builds on both clusters, the retrieval layer, Recall@k with the CLIP baseline, the dimension decision, his test set, the image download | Find the fastest polite way to download every main photo; check storage; download |
+| **Kevin, Prices & Partners** (`docs/seats/prices-and-partners.md`) | The partner subagent, partner records, the comparables judge, `price_stats`, their evals | Explore Shopify's Global Catalog and report |
+| **Nguyen, Agent & Platform** | The setup phase, the color pass, the main agent, `calculate` and `convert_units`, the API, the ledger, the UI, deploys, the end-to-end eval | The setup phase |
+
+Only two late handoffs, neither blocking a start: Cecilia's real catalogs replace Adi's fixtures; the field study needs both of them.
+
+## 12. Process (Ask NACK's conventions)
+
+- One repo, private on GitHub. Nguyen works on `main`. Each seat works on its own branch and opens pull requests to `main`; Nguyen merges.
+- Contracts, fixtures, acceptance tests, every `CLAUDE.md` and `docs/seats/*` are read-only to seats. A problem there goes in a "Note for the lead" in the pull request.
+- Each teammate's Claude keeps a git-ignored note in `.notes/<first-name>.md`.
+- Acceptance tests per seat skip while their target is a stub; a skip is unfinished work, not a pass.
+- Tests never make network or paid calls. Run all Python through `uv run`.
+- Never commit `.env`, `data/`, images or keys.
+
+## 13. Decision log
+
+All dated December 7, 2026.
+
+| ID | Decision | Why |
+|---|---|---|
+| F1 | Scenario: the support assistant of a fictional store whose catalog is the course dataset plus a 2023 extended range | What the brief describes; avoids presenting as Amazon |
+| F2 | Project catalog = all 10,002 products of the 2020 dataset, always searched first | The assignment |
+| F3 | Extended range = 75K most-rated 2023 physical products, department quotas, selected once in the setup phase, manifest committed | The brief's own examples are not in the 2020 data; a fixed list lets every seat start at once |
+| F4 | Reviews dropped from stored data; real shopper photos kept as an eval-only file | Storage; reviews are not in the assignment's data |
+| F5 | Typed product record plus one shared document builder; mechanical cleaning; raw files untouched | Filters need typed fields; one renderer keeps scores comparable across catalogs |
+| F6 | One model-derived attribute: color (primary plus optional secondary), on the project catalog first, labelled | The only fact neither dataset has that a photo shows reliably; less model extraction, more trust |
+| F7 | One main photo per product, both catalogs, embeddings and color pass | Steadier and faster in the test; smaller downloads; more room for larger vectors |
+| F8 | Chat model `qwen/qwen4-35b-a3b` on OpenRouter, ZDR providers only | Open weights, reads images, tool calling, cheap |
+| F9 | Embeddings `voyage-multimodal-3.5`, one space; CLIP as the baseline | Same vendor and setup as Ask NACK; free allowance; CLIP kept for the brief's comparison |
+| F10 | Two new free Atlas clusters in GCP Iowa: A for the project catalog and live data, B for the extended range; databases `adsp32027_*`; search inside Atlas; vectors packed 8-bit; Personal untouched | Free; same region as Cloud Run; storage limits |
+| F11 | Store tools are fixed and typed (`search`, `facets`, `get_products`, `price_stats`, `calculate`, `convert_units`); no SQL or code execution | Rules, citations and tests stay enforceable |
+| F12 | Partner search: opt-in by the shopper's first click; then `ask_partners` and a second system prompt; an automatic partner subagent over Shopify's Global Catalog MCP; signed two-layer reports | Keeps the store scenario; consent is structural; seamless conversation after opt-in |
+| F13 | Comparables judge: the model labels, code computes; shared by `price_stats` and the partner subagent | Models judge sameness well and arithmetic badly |
+| F14 | Few-shot by default; zero-shot for the main agent's answers, the partner subagent's exploration and the judge | Measured quality, not a technique showcase |
+| F15 | HyDE skipped | Modern embedders reduce its benefit; not worth the complexity |
+| F16 | Quality, then cost, then speed | The lead's rule |
+| F17 | Seats: Cecilia Catalogs, Adi Retrieval, Kevin Prices & Partners, Nguyen Agent & Platform; the UI is Nguyen's alone | Coherent areas; nothing core depends on the newest seat |
+
+## 14. Open items
+
+| Item | Owner |
+|---|---|
+| Final product and repo name | Nguyen |
+| 512 vs 1,024 dimensions | Adi (Recall@k) |
+| Which fields go into the document | Cecilia with Adi (field study) |
+| Price and age cleaning rules | Cecilia |
+| Exact OpenRouter providers | Nguyen (measure speed) |
+| Color pass model on Roar (Gemma 4 vs Qwen) | Nguyen |
+| Partner subagent limits and report format | Kevin |
+| Spend caps and rate limits | Nguyen |
+| UI design | Nguyen |
+| Documentation and research report plan | Nguyen, later |
