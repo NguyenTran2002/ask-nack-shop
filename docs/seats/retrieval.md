@@ -37,7 +37,9 @@ mission below. Offer the short product debrief while the downloads run, not befo
 - **Storage:** Atlas Vector Search with filters, plus an Atlas Search keyword index. A free
   cluster allows 3 search indexes in total, so plan for 2 and keep 1 spare. Vectors are stored
   packed, 8-bit.
-- **Dimensions:** 512 or 1,024, decided by your Recall@k numbers.
+- **Dimensions:** 512 or 1,024, decided by your Recall@k numbers. `voyage-multimodal-3.5` accepts
+  `output_dimension` (512 works) and `output_dtype: "int8"` natively (checked 2026-12-07), so you
+  can store Voyage's own 8-bit vectors instead of quantizing them yourself.
 - **Clusters:** `adsp32027_project` and `adsp32027_live` on cluster A; `adsp32027_extended` on
   cluster B. Both are free Atlas clusters in GCP Iowa.
 - **Development** uses Atlas's local Docker image, `mongodb/mongodb-atlas-local`, which has the
