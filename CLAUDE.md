@@ -94,8 +94,9 @@ only, never keys. Update it at stopping points and before the session ends. Thei
 
 ## 7. Scope and money
 
-- Edit only your own area. Read-only to seats: every `CLAUDE.md`, `docs/seats/*`,
-  `ARCHITECTURE.md`, and (once code lands) contracts, fixtures, acceptance tests and shared files.
+- Edit only your own folders (`ARCHITECTURE.md` Section 12.1 maps every folder to its owner).
+  Read-only to seats: every `CLAUDE.md`, `docs/seats/*`, `ARCHITECTURE.md`, and (once code lands)
+  contracts, fixtures, acceptance tests and shared files.
 - Paid calls: report the cost of anything that makes one. Voyage has a free allowance per account.
   Tests never make paid or network calls.
 - Be polite to every website and API: a few requests at a time, back off on errors.

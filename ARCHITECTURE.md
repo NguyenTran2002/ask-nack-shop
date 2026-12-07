@@ -188,6 +188,40 @@ Only two late handoffs, neither blocking a start: Cecilia's real catalogs replac
 
 ## 12. Process (Ask NACK's conventions)
 
+### 12.1 Folders and ownership
+
+Everyone works in their own folders. Code folders appear with the setup-phase code tonight; the
+names below are locked now so nobody's work collides.
+
+```text
+ask-nack-shop/
+├── ARCHITECTURE.md · CLAUDE.md · README.md        Nguyen (read-only to seats)
+├── pyproject.toml · uv.lock · Makefile · .github/  Nguyen (shared files; read-only to seats)
+├── docs/                                          Nguyen; docs/seats/* read-only to seats
+├── manifests/                                     Nguyen (2020 and 2023 product lists)
+├── tools/                                         Nguyen (secrets_seal.py, secrets_open.py)
+├── src/nackshop/
+│   ├── contracts/  testing/                       Nguyen (contracts, fakes); read-only to seats
+│   ├── catalogs/                                  Cecilia (cleaning, conversion, document builder)
+│   ├── retrieval/                                 Adi (embeddings, index builds, search, Recall@k)
+│   ├── partners/                                  Kevin (Shopify client, partner subagent)
+│   ├── pricing/                                   Kevin (comparables judge, price_stats)
+│   ├── enrichment/                                Nguyen (color pass)
+│   └── agent/  api/  ledger/                      Nguyen
+├── web/                                           Nguyen (the UI)
+├── tests/acceptance/<area>/                       Nguyen; read-only to seats
+├── tests/unit/<area>/                             the area's owner
+├── reports/catalogs/ · retrieval/ · partners/     Cecilia · Adi · Kevin
+└── data/                                          local only, git-ignored (raw files, images, outputs)
+```
+
+- A seat edits only its own folders (code, unit tests, reports) on its own branch. A needed change
+  anywhere else goes in a "Note for the lead" in the pull request.
+- Shared helpers a seat needs from another area go through the contracts, never by importing
+  another seat's internals.
+
+### 12.2 Working together
+
 - One repo, private on GitHub. Nguyen works on `main`. Each seat works on its own branch and opens pull requests to `main`; Nguyen merges.
 - Contracts, fixtures, acceptance tests, every `CLAUDE.md` and `docs/seats/*` are read-only to seats. A problem there goes in a "Note for the lead" in the pull request.
 - Each teammate's Claude keeps a git-ignored note in `.notes/<first-name>.md`.
