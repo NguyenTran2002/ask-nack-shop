@@ -67,14 +67,18 @@ def check(name: str, uri: str, db: str | None, write: bool, index: bool) -> bool
             coll = client[db][SCRATCH]
             coll.insert_one({"check": True, "v": [0.1, 0.2]})
             model = SearchIndexModel(
-                definition={"fields": [{"type": "vector", "path": "v", "numDimensions": 2, "similarity": "cosine"}]},
+                definition={
+                    "fields": [
+                        {"type": "vector", "path": "v", "numDimensions": 2, "similarity": "cosine"}
+                    ]
+                },
                 name="atlas_check_index",
                 type="vectorSearch",
             )
             coll.create_search_index(model)
             time.sleep(2)
-            names = [i["name"] for i in coll.list_search_indexes()]
-            print(f"  create vector search index in {db}: allowed (listed: {'atlas_check_index' in names})")
+            listed = "atlas_check_index" in [i["name"] for i in coll.list_search_indexes()]
+            print(f"  create vector search index in {db}: allowed (listed: {listed})")
             coll.drop_search_index("atlas_check_index")
         except OperationFailure as e:
             print(f"  create vector search index in {db}: denied ({e.code}: {str(e)[:120]})")

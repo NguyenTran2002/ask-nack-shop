@@ -49,7 +49,11 @@ def merge(env_path: Path, new: dict[str, str]) -> None:
     lines = env_path.read_text().splitlines() if env_path.exists() else []
     done = set()
     for i, line in enumerate(lines):
-        k = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else None
+        k = (
+            line.split("=", 1)[0].strip()
+            if "=" in line and not line.lstrip().startswith("#")
+            else None
+        )
         if k in new:
             lines[i] = f"{k}={new[k]}"
             done.add(k)
