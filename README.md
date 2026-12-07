@@ -10,8 +10,8 @@ Course: ADSP 32027, Generative AI: Principles & Applications, Final Project
 
 ## Quick start
 
-You need git, [uv](https://docs.astral.sh/uv/) and the GitHub CLI (`gh`). Docker only for the
-local Atlas tests (`make up`, `make test-atlas`).
+You need git, `make`, [uv](https://docs.astral.sh/uv/) and the GitHub CLI (`gh`); on Windows,
+work inside WSL. Docker only for the local Atlas tests (`make up`, `make test-atlas`).
 
 ```bash
 gh repo clone NguyenTran2002/ask-nack-shop   # after accepting the GitHub invite

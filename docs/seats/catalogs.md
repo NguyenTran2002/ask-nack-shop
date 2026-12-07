@@ -29,8 +29,8 @@ mission" lists your stubs, your tests and the commands.
   physical products, department quotas) and commits the product list as a manifest.
 - **The color pass.** Nguyen runs it on his own hardware and writes it to a separate table.
 - **Embeddings, indexes and search.** That is Adi's seat.
-- **Downloading images.** Adi's first mission finds the fastest polite way; you only need the
-  image URLs.
+- **Downloading images.** Adi's first mission runs, checks and tunes the lead's photo downloader
+  (`tools/fetch_images.py`) and measures the numbers; you only need the image URLs.
 
 ## Locked rules
 
@@ -73,7 +73,7 @@ Earlier measurements to verify, not copy (load with pandas through `uv run`):
 | Category | Path present for 9,172 (92%); 853 distinct leaf categories; depth 2-7; vague leaves like "Accessories" (208); 830 uncategorized |
 | Boilerplate | "Make sure this fits by entering your model number." in 7,357 About Product fields |
 | Spec keys | Lost their spaces ("ShippingWeight", "Itemmodelnumber") |
-| Images | A transparent-pixel placeholder (a 1x1 GIF named .jpg) in 9,776 rows, always the last URL; Amazon's "No image available" picture as the only image of 12 listings; 34,094 real image URLs, all JPEG, at most 500x500 |
+| Images | A transparent-pixel placeholder (a 1x1 GIF named .jpg) in 9,776 rows, always the last URL; Amazon's "No image available" picture as the only image of 12 listings; 25 site graphics under `/images/G/` (size charts); 34,057 product photo URLs under `/images/I/`, all JPEG, at most 500x500 |
 | Missing values | Arrive as NaN (float), not empty strings |
 | Columns | The pinned Parquet conversion has 15 columns: the 13 empty ones of the original 28 (brand among them) are absent |
 | Brand | Licensed franchises (Batman, Kirby, Thor, Ninja Turtles) blur maker and franchise |
@@ -86,7 +86,8 @@ other currencies, specs that contradict each other.
 ## After the first mission: your code
 
 Every session: `git merge origin/main`, `uv sync`, `make test`, then `make progress SEAT=cecilia`
-(`CLAUDE.md` Section 0). Your work needs no Docker and no keys.
+(your acceptance-test counts, plus your entry points still marked `@stub`; `CLAUDE.md`
+Section 0). Your work needs no Docker and no keys.
 
 **Your stubs,** in `src/nackshop/catalogs/`. Each raises `NotImplementedError` and carries
 `@stub`. Write the real code, then delete the `@stub` line: your acceptance tests un-skip and must

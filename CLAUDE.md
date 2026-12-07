@@ -14,9 +14,9 @@ live when the shopper asks. The single source of truth is `ARCHITECTURE.md`.
 3. `uv sync`: installs the exact packages in `uv.lock`. Run it after every merge. (`make help`
    lists every command.)
 4. `make test`: every test, offline. Then `make progress SEAT=<name>` (`cecilia`, `adi` or `kevin`)
-   counts that seat's acceptance tests: passed, failed, and `STUB:` skips (unfinished work). If
-   `make test` fails right after a clean merge, the problem is on `main`: tell the person and put
-   it in a "Note for the lead"; don't fix shared files.
+   counts the seat's acceptance tests (passed, failed, `STUB:` skips) and lists its entry points
+   still marked `@stub`: all unfinished work. If `make test` fails right after a clean merge, the
+   problem is on `main`: tell the person, add a "Note for the lead", and don't fix shared files.
 5. If their note says the code hasn't landed yet, tell them it has, point them to "After the first
    mission" in their seat guide, and update the note. Personal state lives only in the note.
 
@@ -99,11 +99,11 @@ edits win.
 
 ## 5. Setup, done for them
 
-1. Check `git --version`, `git config user.name`, `git config user.email` (set both if empty, or
-   the first commit fails), `uv --version` and `gh auth status`. If one is missing, walk them
-   through installing it for their OS (uv: the official installer at docs.astral.sh/uv; GitHub
-   CLI: cli.github.com, then `gh auth login`). Docker (`docker info`) is needed only for local
-   Atlas (`make up`), which the Retrieval seat's tests use; Adi's first mission doesn't need it.
+1. Check `git --version`, `git config user.name` and `user.email` (set both if empty, or the
+   first commit fails), `make --version`, `uv --version` and `gh auth status`. If one is missing,
+   walk them through installing it for their OS (make: macOS `xcode-select --install`, Windows:
+   work inside WSL; uv: docs.astral.sh/uv; GitHub CLI: cli.github.com, then `gh auth login`).
+   Docker (`docker info`) is needed only for local Atlas (`make up`); Adi's first mission doesn't.
 2. They cloned the repo to get here (after accepting Nguyen's GitHub invite). Then
    `git switch -c <their branch>` (or switch to it if it exists on origin) and
    `git push -u origin <their branch>` once there's a first commit.

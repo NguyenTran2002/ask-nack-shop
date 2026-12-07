@@ -76,7 +76,8 @@ Keep requests modest: a few hundred calls in total at most. Never send an IP add
 ## After the first mission: your code
 
 Every session: `git merge origin/main`, `uv sync`, `make test`, then `make progress SEAT=kevin`
-(`CLAUDE.md` Section 0). Your work needs no Docker and no keys: tests run on a scripted model, a
+(your acceptance-test counts, plus your entry points still marked `@stub`; `CLAUDE.md`
+Section 0). Your work needs no Docker and no keys: tests run on a scripted model, a
 fake partner catalog and an in-memory store retriever.
 
 **Your stubs.** Each raises `NotImplementedError` and carries `@stub`. Write the real code, then

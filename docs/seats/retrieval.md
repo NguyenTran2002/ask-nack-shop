@@ -95,7 +95,8 @@ Everything under `data/` is git-ignored. 2023 source (for your shopper test phot
 ## After the first mission: your code
 
 Every session: `git merge origin/main`, `uv sync`, `make test`, then `make progress SEAT=adi`
-(`CLAUDE.md` Section 0). Your tests need Docker, for the local Atlas image.
+(your acceptance-test counts, plus your entry points still marked `@stub`; `CLAUDE.md`
+Section 0). Your tests need Docker, for the local Atlas image.
 
 **Your stubs,** in `src/nackshop/retrieval/`. Each raises `NotImplementedError` and carries
 `@stub`. Write the real code, then delete the `@stub` line: your acceptance test un-skips and must
@@ -132,7 +133,23 @@ Your own unit tests go in `tests/unit/retrieval/`; reports in `reports/retrieval
 **Contracts** (read-only), in `src/nackshop/contracts/retrieval.py`: `Embedder`, `Retriever`,
 `SearchRequest`, `SearchFilters`, `Sort`, `Hit`, `FacetRequest`, `FacetCount`, `IndexStats`.
 Records and colors: `src/nackshop/contracts/products.py` and `colors.py`. The photo cache path:
-`image_path(catalog, product_id, data_dir)` in `src/nackshop/contracts/ids.py`.
+`image_path(catalog, product_id, data_dir)` in `src/nackshop/contracts/ids.py`. Records read back
+from MongoDB carry an `_id` field: drop it before validating as `ProductRecord` or `ColorRecord`.
+The contracts forbid unknown fields on purpose; don't loosen them.
+
+**Filter rules** (`FixtureRetriever` follows the same ones):
+
+- Price filters overlap with a product's price range: `price_max` keeps a product if its low
+  price is at most the max; `price_min` keeps it if its high price is at least the min. A product
+  with no price fails any price filter.
+- `colors` matches the primary or the secondary color.
+- `min_rating` and `age_months` exclude products with no rating or no age.
+
+**Shared photos.** Some products share a main photo. In 2020, 9,989 products have a photo but
+there are only 9,924 distinct main photo URLs; in the 2023 dry run about 15% share one (variants
+listed under separate parent IDs). So identical photo vectors will show up, and they matter for
+photo Recall@k: decide how to count them, and dedupe or group them in search results. Say what
+you chose in your report.
 
 **Fakes and test data** (`nackshop.testing`, files in `fixtures/`, read-only):
 
