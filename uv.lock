@@ -879,6 +879,7 @@ clip = [
     { name = "torch" },
 ]
 dev = [
+    { name = "orjson" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -909,6 +910,7 @@ clip = [
     { name = "torch", specifier = ">=2.15" },
 ]
 dev = [
+    { name = "orjson", specifier = ">=3.13" },
     { name = "pytest", specifier = ">=9.2" },
     { name = "ruff", specifier = ">=0.17" },
 ]

@@ -35,6 +35,8 @@ dependencies = [
 dev = [
     "pytest>=9.2",
     "ruff>=0.17",
+    # The 2023 selection script (manifests/select_extended_2023.py), imported by its unit tests
+    "orjson>=3.13",
 ]
 # The CLIP baseline (ARCHITECTURE.md Section 5), local only: `uv sync --group clip`. Not in CI.
 clip = [
