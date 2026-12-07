@@ -5,9 +5,8 @@ fictional store (never presented as Amazon). When a shopper chooses to, NACK can
 partner merchants live. That part is yours. Branch: `kevin/partners`. Your output goes in
 `reports/partners/` on your branch, then a pull request to `main`.
 
-**Right now the repo holds docs only.** The setup-phase code (contracts, fixtures, stubs, tests,
-`Makefile`, product lists) lands on `main` by 9:00 PM Central tonight (2026-12-07). Your first
-mission below needs none of it.
+The setup-phase code is on `main`. Start with the first mission below; then "After the first
+mission" lists your stubs, your tests and the commands.
 
 **Kevin is new to a seat.** His Claude should explain more than usual, and ask what he already
 knows (MCP, agents, APIs) before assuming.
@@ -74,12 +73,90 @@ with real numbers and examples. Then open a pull request.
 
 Keep requests modest: a few hundred calls in total at most. Never send an IP address or location.
 
-## After the code lands
+## After the first mission: your code
 
-Pull `main` into your branch (`git merge origin/main`). Then: a Shopify client that returns
-partner records, the comparables judge, the subagent and its report, the store's `price_stats`,
-all against the contracts, a fake model client and a stub retriever. `ARCHITECTURE.md` has the
-contracts and the partner flow.
+Every session: `git merge origin/main`, `uv sync`, `make test`, then `make progress SEAT=kevin`
+(`CLAUDE.md` Section 0). Your work needs no Docker and no keys: tests run on a scripted model, a
+fake partner catalog and an in-memory store retriever.
+
+**Your stubs.** Each raises `NotImplementedError` and carries `@stub`. Write the real code, then
+delete the `@stub` line: that piece's acceptance tests un-skip and must pass. Keep the names and
+signatures; the agent calls them.
+
+In `src/nackshop/pricing/`:
+
+- `stats.py`: `compute_price_stats(listings: list[Listing], judged: list[JudgedListing], basis:
+  Literal["new", "used"]) -> PriceStats`. Plain code, no model: count, lowest, median, highest.
+- `judge.py`: `judge_comparables(target: Listing, candidates: list[Listing], context: str | None,
+  llm: ChatClient, *, model: str) -> list[JudgedListing]`. The comparables judge: one model call.
+- `tool.py`: `price_stats(req: PriceStatsRequest, retriever: Retriever, llm: ChatClient, *, model:
+  str) -> PriceStats`. The store's `price_stats` tool: find similar products through the
+  retriever, judge them, compute the numbers.
+
+In `src/nackshop/partners/`:
+
+- `client.py`: `ShopifyCatalogClient(profile_url: str, http: httpx.Client | None = None)`,
+  implementing the `PartnerCatalog` contract (`search` and `get`) over Shopify's catalog.
+- `subagent.py`: `run_partner_search(history: list[dict], question: str, image: bytes | None, llm:
+  ChatClient, catalog: PartnerCatalog, limits: PartnerLimits, *, model: str) -> PartnerReport`.
+  The partner subagent's loop and its report.
+
+**Your acceptance tests** (the lead's, read-only): `tests/acceptance/pricing/test_stats.py`,
+`tests/acceptance/pricing/test_judge.py` and `tests/acceptance/partners/test_subagent.py`. Run
+them with `uv run pytest tests/acceptance/pricing tests/acceptance/partners -rs` (`-rs` prints the
+reason for each skip). Among other things they check:
+
+- `compute_price_stats` refuses with fewer than 3 kept listings (the numbers are `None` and
+  `refused` says why), never mixes `same_new` with `same_used`, and the median of 10, 20, 30 and
+  40 is 25.
+- `judge_comparables` with a scripted model reply returns one `JudgedListing` per candidate,
+  drops IDs it wasn't given, and raises `ValueError` above 50 candidates.
+- `price_stats`, with a `FixtureRetriever` over the fixture records and a scripted model that
+  labels the fixture's comparable group `same_new`, returns `count >= 3` with
+  `lowest <= median <= highest`, and is refused when fewer than 3 are labelled `same_new`.
+- `run_partner_search`, scripted to search the catalog once and then answer, returns a report with
+  a non-empty `query_understood`, only records that came from the catalog, and `catalog_calls`
+  within `limits.max_catalog_calls`; a model that keeps searching is stopped at that limit.
+
+`ShopifyCatalogClient` has no acceptance test until you record real responses from your
+exploration. Cover it with your own unit tests in `tests/unit/partners/`, using a fake HTTP
+transport (`httpx.MockTransport`), never the live catalog. `make progress` also lists entry points
+still marked `@stub`, so it counts the client too. Your other unit tests go in
+`tests/unit/pricing/` and `tests/unit/partners/`; reports in `reports/partners/`.
+
+**Contracts** (read-only):
+
+- `src/nackshop/contracts/pricing.py`: `Listing`, `JudgedListing`, `ComparableLabel`,
+  `PriceStatsRequest`, `PriceStats`, `MAX_JUDGE_CANDIDATES` (50), `MIN_COMPARABLES` (3). The
+  judge's eight labels, in code: `same_new`, `same_used`, `same_bundle`, `comparable`,
+  `different_model`, `accessory`, `not_comparable`, `unclear`.
+- `src/nackshop/contracts/partners.py`: `PartnerProduct`, `PartnerOffer`, `PartnerLimits`,
+  `PartnerReport`, and the `PartnerCatalog` protocol.
+- `src/nackshop/contracts/llm.py`: `ChatClient`, anything shaped like the OpenAI SDK's
+  `client.chat.completions.create(...)` (OpenRouter speaks the same shape).
+- `src/nackshop/contracts/retrieval.py`: `Retriever`, which `price_stats` searches with.
+
+**Fakes and test data** (`nackshop.testing`, files in `fixtures/`, read-only):
+
+- `ScriptedLLM(replies)` with `ScriptedReply(content=..., tool_calls=[(name, arguments)])`: plays
+  back model replies in order (text or tool calls), records each request in `.requests`, and fails
+  the test if it runs out of replies.
+- `FakePartnerCatalog(products)`: matches a query against product titles and counts calls in
+  `.calls`. `fixture_partner_products()` gives 8 synthetic partner products; two share a
+  universal product with new and used offers.
+- `FixtureRetriever(records, colors=[], images={})` in `nackshop.testing.retriever`: an
+  in-memory store retriever over the fixture records (keyword match on title and category, every
+  filter and sort), so `price_stats` never waits on the Retrieval seat's real one.
+- `fixture_records(catalog)`: store products to build `Listing`s from.
+
+**Order of work:** `compute_price_stats` first (plain code); then the judge; the Shopify client,
+from your exploration report's field list; the subagent and its report; then `price_stats`. Real
+runs use `qwen/qwen4-35b-a3b` (passed as `model=`) with your own `OPENROUTER_API_KEY`; tests never
+call it. `ARCHITECTURE.md` Sections 7.3 to 7.5 have the judge, the partner flow and price
+questions.
+
+**Commands:** `make test`, `make progress SEAT=kevin`, `make lint` (and `make fmt` to fix
+formatting), `make help`.
 
 ## Keys and money
 
@@ -91,6 +168,8 @@ contracts and the partner flow.
 
 - Run all Python through `uv run`.
 - Never commit `data/`, images or `.env`.
-- Once code exists, a skipped acceptance test is unfinished work, not a pass.
-- Every `CLAUDE.md` and everything in `docs/seats/` is read-only to you. If something shared looks
-  wrong, add a "Note for the lead" to your pull request.
+- A `STUB:` skip in your acceptance tests is unfinished work, not a pass.
+- Every `CLAUDE.md`, everything in `docs/seats/`, the contracts, `nackshop.testing`, `fixtures/`,
+  `tests/acceptance/` and the shared files (`pyproject.toml`, `uv.lock`, `Makefile`) are read-only
+  to you. If something shared looks wrong, or you need a new dependency, add a "Note for the lead"
+  to your pull request.

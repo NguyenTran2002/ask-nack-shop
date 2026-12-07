@@ -4,7 +4,7 @@ Version 0.1, December 7, 2026. Owner: Nguyen (lead). Working names: repo `ask-na
 
 This is the single source of truth for what we build and why: scenario, data, retrieval, agents, storage, ownership and every decision. Requirements come from the course brief (`docs/Final Project Write-up.pdf`). A locked decision changes only through the decision log (Section 13).
 
-**Status:** decisions are locked; the code does not exist yet. The setup-phase code (contracts, fixtures, fakes, stubs, acceptance tests, Makefile, product lists) lands on `main` by 9:00 PM Central on December 7, 2026. Until then each seat works on its first mission (`docs/seats/`), which needs no code.
+**Status:** decisions are locked. The setup-phase code landed on `main` on December 7, 2026: package and tooling, contracts, fixtures and fakes, each seat's stubs and acceptance tests, the local Atlas stack and the 2020 product list. The 2023 product list and the color table follow when their background runs finish. Each seat starts with its first mission (`docs/seats/`), then fills in its stubs.
 
 **Contents:** 1. Scenario and deliverables · 2. Principles · 3. System overview · 4. Data · 5. Retrieval · 6. Storage · 7. Agents and tools · 8. API and UI · 9. Guardrails and money · 10. Evaluation · 11. Team and seats · 12. Process · 13. Decision log · 14. Open items
 
@@ -65,7 +65,7 @@ RUNTIME
 ### 4.1 Project catalog (2020)
 
 - **Source (pinned):** Hugging Face mirror `calmgoose/amazon-product-data-2020`, Parquet file at the convert branch's commit `62cbb18b25402f16f351ceae796f71d0010134db` (`https://huggingface.co/datasets/calmgoose/amazon-product-data-2020/resolve/62cbb18b25402f16f351ceae796f71d0010134db/default/train/0000.parquet`, sha256 `e35c8d88821860cbd3ddd8108f5f626265f68f475c56134df28f1767c62e4567`, 10,002 rows). The original is Kaggle's "Amazon Product Dataset 2020" (PromptCloud); cite Kaggle.
-- **Measured facts** (December 7, 2026): 28 columns, 13 empty (brand among them). ASIN from the product URL for every row (10,001 unique: 1 duplicate). Two-thirds Toys & Games. Category path for 92% (853 leaf categories). Manufacturer recommended age for 60%, all parseable with four simple patterns. Prices: 9,510 single, 229 ranges, 107 missing, 156 messy. Every listing carries one placeholder-pixel image URL; 34,094 real image URLs, all JPEG at most 500 × 500. Boilerplate "Make sure this fits…" in 7,357 rows. Spec keys often lost their spaces. Missing values arrive as NaN. None of the brief's example products (KitchenAid, AirPods, Echo Dot, Fitbit, Galaxy S21, Nest Mini) is in this dataset.
+- **Measured facts** (December 7, 2026): the pinned Parquet conversion has 15 columns (the 13 empty columns of the original 28, brand among them, are absent from it). ASIN from the product URL for every row: 10,002 rows, 10,001 unique (duplicate `B07Y45KHTS`, rows 4218 and 9421; the product list keeps the first). Two-thirds Toys & Games. Category path for 92% (853 leaf categories). Manufacturer recommended age for 60%, all parseable with four simple patterns. Prices: 9,510 single, 229 ranges, 107 missing, 156 messy. The placeholder pixel (a 1 × 1 GIF named .jpg) is in 9,776 rows, always the last image URL; 34,094 real image URLs, all JPEG at most 500 × 500. Boilerplate "Make sure this fits…" in 7,357 rows. Spec keys often lost their spaces. Missing values arrive as NaN. None of the brief's example products (KitchenAid, AirPods, Echo Dot, Fitbit, Galaxy S21, Nest Mini) is in this dataset.
 - **Cleaning is the Catalogs seat's,** mechanical only, starting from its quirks report. The raw file is never modified.
 
 ### 4.2 Extended range (2023)
@@ -84,8 +84,9 @@ RUNTIME
 
 ### 4.4 Images
 
-- **One main photo per product,** both catalogs, for embeddings and the color pass. Main photo = the first image URL that is not the placeholder pixel. Measured on the color pass: main-only answers were steadier than two photos and 40% faster.
-- **Local cache, git-ignored:** `data/images/project/<id>.jpg`, `data/images/extended/<id>.jpg`. About 85K images, about 1.7 GB (estimate). Sent as bytes, never as URLs (Voyage's fetcher respects robots.txt and Amazon blocks some AI crawlers).
+- **One main photo per product,** both catalogs, for embeddings and the color pass. Measured on the color pass: main-only answers were steadier than two photos and 40% faster.
+- **Main photo, 2020** (as implemented in `manifests/build_project_2020.py`): the first image URL under `/images/I/` that is not a placeholder. Placeholders are the transparent pixel and Amazon's "No image available" picture (`https://images-na.ssl-images-amazon.com/images/I/01RmK%2BJ4pJL.jpg`, the only image of 12 listings; F21). 12 products have no photo, and 22 Merch T-shirt listings have dead main photos (404), so about 9,967 of 10,001 have a usable photo. **2023:** the MAIN-variant image, else the first, `large` size (F19).
+- **Local cache, git-ignored:** `data/images/project/<id>.jpg`, `data/images/extended/<id>.jpg`. About 85K images, about 2.9 GB (estimate; measured 2020 photos average about 35 KB). Sent as bytes, never as URLs (Voyage's fetcher respects robots.txt and Amazon blocks some AI crawlers).
 - **Download:** the Retrieval seat's first mission finds the fastest polite method and checks storage. A shared bucket comes later only if downloading proves painful.
 - **Shopper test photos:** about 1,000 real shopper photos from the 2023 review file `raw/review_categories/Toys_and_Games.jsonl` (same pinned revision; medium size; only products in our catalogs), eval only, never shown as facts.
 
@@ -95,6 +96,7 @@ RUNTIME
 - **Settings measured on 30 products:** thinking off, main photo only, two workers: 0.61 s per product (2020 catalog in under 2 hours). Strict JSON schema with fixed lists and `null` for "can't tell": 30/30 valid.
 - **Output:** primary color plus an optional secondary color from a fixed list (black, white, gray, silver, red, pink, orange, yellow, gold, green, blue, purple, brown, beige, clear, multicolor), few-shot on edge cases (two-tone, patterns, packaging vs product). The number of products per run is a knob.
 - **Checked** by subagents on 30–50 products; reported as model-checked agreement, never as human-verified accuracy.
+- **Committed** at `manifests/colors-project-2020.jsonl`, one row per product, with the model and prompt version on every row (F18).
 
 ## 5. Retrieval (Retrieval seat)
 
@@ -190,15 +192,15 @@ Only two late handoffs, neither blocking a start: Cecilia's real catalogs replac
 
 ### 12.1 Folders and ownership
 
-Everyone works in their own folders. Code folders appear with the setup-phase code tonight; the
-names below are locked now so nobody's work collides.
+Everyone works in their own folders. The names below are locked so nobody's work collides.
 
 ```text
 ask-nack-shop/
 ├── ARCHITECTURE.md · CLAUDE.md · README.md        Nguyen (read-only to seats)
 ├── pyproject.toml · uv.lock · Makefile · .github/  Nguyen (shared files; read-only to seats)
 ├── docs/                                          Nguyen; docs/seats/* read-only to seats
-├── manifests/                                     Nguyen (2020 and 2023 product lists)
+├── manifests/                                     Nguyen (2020 and 2023 product lists, the color table)
+├── fixtures/                                      Nguyen (test data, synthetic photos); read-only to seats
 ├── tools/                                         Nguyen (secrets_seal.py, secrets_open.py)
 ├── src/nackshop/
 │   ├── contracts/  testing/                       Nguyen (contracts, fakes); read-only to seats
@@ -210,6 +212,7 @@ ask-nack-shop/
 │   └── agent/  api/  ledger/                      Nguyen
 ├── web/                                           Nguyen (the UI)
 ├── tests/acceptance/<area>/                       Nguyen; read-only to seats
+├── tests/acceptance/platform/                     Nguyen (platform tests: the local Atlas smoke test)
 ├── tests/unit/<area>/                             the area's owner
 ├── reports/catalogs/ · retrieval/ · partners/     Cecilia · Adi · Kevin
 └── data/                                          local only, git-ignored (raw files, images, outputs)
@@ -255,6 +258,10 @@ All dated December 7, 2026.
 | F15 | HyDE skipped | Modern embedders reduce its benefit; not worth the complexity |
 | F16 | Quality, then cost, then speed | The lead's rule |
 | F17 | Seats: Cecilia Catalogs, Adi Retrieval, Kevin Prices & Partners, Nguyen Agent & Platform; the UI is Nguyen's alone | Coherent areas; nothing core depends on the newest seat |
+| F18 | Color pass tonight on Roar with `gemma-4-26b`, thinking off, main photo, two workers; the table is committed at `manifests/colors-project-2020.jsonl` (model and prompt version on every row) | The settings measured on 30 products (Section 4.5); the stamped model and prompt version keep a later re-run comparable |
+| F19 | 2023 selection details: excluded departments Books, CDs_and_Vinyl, Digital_Music, Gift_Cards, Kindle_Store, Magazine_Subscriptions, Movies_and_TV, Software, Subscription_Boxes, Video_Games, Unknown. Main photo = the MAIN-variant image (else the first), `large` size. The 1,000+ weights count eligible products only. Duplicates across departments are kept in the alphabetically first department | Pins what Section 4.2 left open, so the selection is reproducible |
+| F20 | Fixtures are the lead's; fixture images are synthetic (no Amazon photos in git); fixture records are mechanical test data, not the Catalogs seat's cleaning | Every seat can test from the start without waiting on another (Principle 5); Amazon's photos stay out of the repo |
+| F21 | Main photo excludes Amazon's "No image available" picture as well as the transparent pixel | It is the only image of 12 unrelated listings; embedding it or reading a color from it would be noise |
 
 ## 14. Open items
 
@@ -265,7 +272,6 @@ All dated December 7, 2026.
 | Which fields go into the document | Cecilia with Adi (field study) |
 | Price and age cleaning rules | Cecilia |
 | Exact OpenRouter providers | Nguyen (measure speed) |
-| Color pass model on Roar (Gemma 4 vs Qwen) | Nguyen |
 | Partner subagent limits and report format | Kevin |
 | Spend caps and rate limits | Nguyen |
 | UI design | Nguyen |

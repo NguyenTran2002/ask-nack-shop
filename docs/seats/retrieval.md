@@ -4,15 +4,15 @@ Make the catalogs searchable by text and by photo, and prove how well that works
 store's assistant for a fictional store (never presented as Amazon). Branch: `adi/retrieval`.
 Your output goes in `reports/retrieval/` on your branch, then a pull request to `main`.
 
-**Right now the repo holds docs only.** The setup-phase code (contracts, fixtures, stubs, tests,
-`Makefile`, product lists) lands on `main` by 9:00 PM Central tonight (2026-12-07). Your first
-mission below needs none of it.
+The setup-phase code is on `main`. Start with the download below; then "After the first mission"
+lists your stubs, your tests and the commands.
 
 ## Download first
 
-This seat starts differently from the others. The photo download takes hours and everything you
-measure depends on it, so: say a one-line hello, then, **once Adi says go**, start the download
-mission below. Offer the short product debrief while the downloads run, not before.
+This seat starts differently from the others: everything you measure depends on the photos. The
+download takes minutes (about 4 on Nguyen's machine), so: say a one-line hello, then, **once Adi
+says go**, start the download mission below. Offer the short product debrief right after it
+starts.
 
 ## What you own
 
@@ -30,8 +30,11 @@ mission below. Offer the short product debrief while the downloads run, not befo
 
 ## Locked decisions
 
-- **One main photo per product,** in both catalogs. Main photo = the first image URL that is not
-  the transparent-pixel placeholder.
+- **One main photo per product,** in both catalogs. Main photo (2020) = the first image URL under
+  `/images/I/` that is not a placeholder. Both are excluded: the transparent pixel and Amazon's
+  "No image available" picture
+  (`https://images-na.ssl-images-amazon.com/images/I/01RmK%2BJ4pJL.jpg`; decision F21). For 2023
+  it is the MAIN-variant image (decision F19).
 - **Send image bytes, never URLs, to Voyage.** Voyage's URL fetching respects robots.txt, and
   Amazon's image hosts block some AI crawlers.
 - **Storage:** Atlas Vector Search with filters, plus an Atlas Search keyword index. A free
@@ -49,35 +52,126 @@ mission below. Offer the short product debrief while the downloads run, not befo
 ## First mission: download every main photo, fast and politely
 
 **Deliverable:** `reports/retrieval/download.md` with the numbers, and the 2020 photos on disk.
-Done when all reachable 2020 main photos are in `data/images/project/<product_id>.jpg` with a
-checksum list, failures are listed, and the report recommends settings for the 2023 run.
+Done when all reachable 2020 main photos are in `data/images/project/<product_id>.jpg`, checked,
+with `checksums.tsv` and `failures.tsv`, and the report recommends a setting for the 2023 run.
 
-1. **Build the 2020 main-photo list** from the raw file (10,002 rows), pinned:
-   `https://huggingface.co/datasets/calmgoose/amazon-product-data-2020/resolve/62cbb18b25402f16f351ceae796f71d0010134db/default/train/0000.parquet`
-   (sha256 `e35c8d88821860cbd3ddd8108f5f626265f68f475c56134df28f1767c62e4567`; save it as `data/raw/2020/0000.parquet` and check the hash). Product id = the
-   ASIN from the `/dp/` part of `Product Url`.
-2. **Test concurrency levels** on a few hundred images. Measure throughput, the error and timeout
-   rate, any throttling, and bytes per image. Earlier small samples averaged about 35 KB for 2020
-   photos and about 18 KB for 2023 "large" photos.
-3. **Pick a setting.** Be polite to Amazon's CDN: a few requests at a time, and back off on errors.
-4. **Check storage.** Free disk space against the whole job, about 1.7 GB (estimates: about
-   0.35 GB for the 10K 2020 photos, about 1.35 GB for the 75K 2023 photos).
-5. **Run the full 2020 download,** resumable (skip files already present), with a checksum list.
-6. **2023:** its product list arrives with tonight's setup-phase manifest. Then download those
-   into `data/images/extended/<product_id>.jpg` the same way.
+**The downloader is in the repo:** `tools/fetch_images.py`, a standalone uv script. The 2020 photo
+list is `manifests/project-2020.csv`: 10,001 products, with columns
+`product_id,source_row,main_image_url`; 12 of them have no photo. Run it from the repo root:
 
-Open a pull request once steps 1–5 and the report are done; step 6 goes in a later one.
+```bash
+uv run tools/fetch_images.py --manifest manifests/project-2020.csv --out data/images/project \
+  --concurrency 2 --progress-every 500 --stats-json data/images/project-fetch-stats.json
+```
 
-Raw files go in `data/raw/2020/` and `data/raw/2023/`; everything under `data/` is git-ignored.
-2023 source: `McAuley-Lab/Amazon-Reviews-2023` at revision
-`2b6d039ed471f2ba5fd2acb718bf33b0a7e5598e` (research use only; never redistribute publicly).
+- **Resumable:** run it again to continue; photos already on disk are skipped.
+- **Polite:** it backs off, honors `Retry-After`, slows down on errors and stops if errors spike.
+- **Writes** `checksums.tsv` and `failures.tsv` in the output folder.
+- **Exit status 1** just means some links were dead.
+- **On Nguyen's machine** at concurrency 2: about 4 minutes; 9,962 photos, about 35 KB each (about
+  0.35 GB); 27 dead links (404); 12 products with no photo; no throttling.
+- **It is the lead's** (`tools/` is read-only to seats). Tune it through its options; if it needs a
+  code change, describe it in a "Note for the lead" in your pull request.
 
-## After the code lands
+1. **Check free disk space** against the whole job, about 2.9 GB: about 0.35 GB for the 2020
+   photos, and about 2.6 GB estimated for the 75K 2023 photos (not measured at scale yet;
+   assumed similar in size).
+2. **Run the 2020 download** on your own machine and network, with the command above.
+3. **Verify:** the checksums match the files, every file opens as an image, and the counts match
+   the numbers above, give or take. A short script under `reports/retrieval/` is fine.
+4. **Measure your own setup** at concurrency 2, 4 and 8 on a few hundred photos each (pick a slice
+   with `--offset` and `--limit`): throughput, errors and timeouts, bytes per photo, and whether
+   anything throttles. Write each trial to its own scratch folder under `data/` (and its own
+   `--stats-json`), because photos already on disk are skipped.
+5. **Write `reports/retrieval/download.md`** with the numbers and a recommended setting for the
+   2023 run (75K photos), then open a pull request.
+6. **2023:** when `manifests/extended-2023.csv` lands (possibly overnight), download those photos
+   into `data/images/extended/` with the same tool. This goes in a later pull request.
 
-Pull `main` into your branch (`git merge origin/main`). Then: build the index on the fixture
-catalog against the local Atlas image, implement the retrieval layer to the contract, set up the
-Recall@k harness with the CLIP baseline, then switch to the real catalogs as Cecilia's records
-land. `ARCHITECTURE.md` has the contracts, the collections and the evaluation plan.
+Everything under `data/` is git-ignored. 2023 source (for your shopper test photos):
+`McAuley-Lab/Amazon-Reviews-2023` at revision `2b6d039ed471f2ba5fd2acb718bf33b0a7e5598e`
+(research use only; never redistribute publicly).
+
+## After the first mission: your code
+
+Every session: `git merge origin/main`, `uv sync`, `make test`, then `make progress SEAT=adi`
+(`CLAUDE.md` Section 0). Your tests need Docker, for the local Atlas image.
+
+**Your stubs,** in `src/nackshop/retrieval/`. Each raises `NotImplementedError` and carries
+`@stub`. Write the real code, then delete the `@stub` line: your acceptance test un-skips and must
+pass. Keep the names and signatures; the agent calls them.
+
+- `index.py`: `build_index(records: list[ProductRecord], colors: list[ColorRecord], image_for:
+  Callable[[str], bytes | None], embedder: Embedder, db: pymongo.database.Database, *, catalog:
+  Catalog, render: Callable[[ProductRecord, ColorRecord | None], str]) -> IndexStats`. Embeds
+  each product's document and main photo and loads one catalog, with its indexes, into a
+  database. `image_for` returns a product's photo bytes, or `None` when there is none. `render`
+  turns a record and its color into the document text: real builds pass Cecilia's
+  `render_document` (`nackshop.catalogs.document`; import it, never copy it), and tests pass
+  `nackshop.testing.documents.simple_document`, so your tests never wait on the Catalogs seat.
+- `search.py`: `AtlasRetriever(dbs: Mapping[Catalog, pymongo.database.Database], embedder:
+  Embedder)`, implementing the `Retriever` contract: `search`, `facets` and `get_products`.
+
+**Your acceptance test** (the lead's, read-only):
+`tests/acceptance/retrieval/test_index_and_search.py`, marked `atlas`. Run `make up` (local Atlas
+on `localhost:27019`), then `make test-atlas`; `make down` stops the container. Without the
+container the test skips with `NEEDS ATLAS-LOCAL: run make up`; with it, it skips with `STUB:`
+until your code is real. It builds both fixture catalogs into a fresh local database with
+`FakeEmbedder` and `render=simple_document`, then checks, among other things:
+
+- `IndexStats.products` equals the number of fixture products.
+- A text search returns `Hit`s sorted by score, at most `k` of them.
+- The `price_max` and `colors` filters hold for every hit; `sort="price_asc"` is ascending; the
+  default filters return only `project-2020`.
+- Searching with a fixture product's own photo returns that product first.
+- `get_products` returns the records in the order asked; `facets` counts for `color` add up to
+  the filtered total.
+
+Your own unit tests go in `tests/unit/retrieval/`; reports in `reports/retrieval/`.
+
+**Contracts** (read-only), in `src/nackshop/contracts/retrieval.py`: `Embedder`, `Retriever`,
+`SearchRequest`, `SearchFilters`, `Sort`, `Hit`, `FacetRequest`, `FacetCount`, `IndexStats`.
+Records and colors: `src/nackshop/contracts/products.py` and `colors.py`. The photo cache path:
+`image_path(catalog, product_id, data_dir)` in `src/nackshop/contracts/ids.py`.
+
+**Fakes and test data** (`nackshop.testing`, files in `fixtures/`, read-only):
+
+- `FakeEmbedder`: no key, no network. Its vectors come from a hash of the text or photo bytes,
+  so the same photo always gives the same vector, and photo search is tested for real.
+- `simple_document(record, color=None)` in `nackshop.testing.documents`: a fixed test renderer
+  (title, category path, colors) to pass as `render` until Cecilia's `render_document` is real.
+- `fixture_records(catalog)`, `fixture_colors()`, and `fixture_image(catalog, product_id)`
+  (synthetic 64 × 64 photos; no Amazon photos are in git).
+
+The real Voyage embedder is yours to write, against the `Embedder` contract. Tests never call
+Voyage.
+
+**Settings:** `nackshop.config.get_settings()` gives `local_mongo_uri` (the local container,
+`mongodb://localhost:27019/?directConnection=true`), `mongo_uri_project`, `mongo_uri_extended`,
+`voyage_api_key` and `data_dir`. The database names are `DB_PROJECT` and `DB_EXTENDED` in
+`nackshop.config`.
+
+**Real data:**
+
+- `manifests/project-2020.csv` is in the repo: the 2020 product list with each main photo URL
+  (columns `product_id`, `source_row`, `main_image_url`).
+- `manifests/extended-2023.csv` and its raw records (`make raw-2023`) arrive when the 2023
+  selection finishes, possibly overnight.
+- The color table `manifests/colors-project-2020.jsonl` (one `ColorRecord` per line; it feeds the
+  color filter) arrives when the color pass finishes. Until then, use `fixture_colors()`.
+- Real records come from Cecilia's `build_project_records` and `build_extended_records`. Until
+  they land, work on the fixture catalogs.
+
+**CLIP baseline:** `uv sync --group clip` installs it (open-clip-torch and torch: large, and not
+installed in CI). A plain `uv sync` removes it again.
+
+**Order of work:** build the index on the fixture catalogs against local Atlas; implement
+`AtlasRetriever` to the contract; set up the Recall@k harness with the CLIP baseline; switch to
+the real catalogs as Cecilia's records land. `ARCHITECTURE.md` Sections 5, 6 and 10 have the
+index layout, the collections and the evaluation plan.
+
+**Commands:** `make test`, `make progress SEAT=adi`, `make up`, `make test-atlas`, `make down`,
+`make lint` (and `make fmt` to fix formatting), `make raw-2020`, `make raw-2023`, `make help`.
 
 ## Atlas access
 
@@ -111,6 +205,9 @@ The scripts use scrypt plus AES-256-GCM (`tools/secrets_seal.py`, `tools/secrets
 
 - Run all Python through `uv run`.
 - Never commit `data/`, images or `.env`.
-- Once code exists, a skipped acceptance test is unfinished work, not a pass.
-- Every `CLAUDE.md` and everything in `docs/seats/` is read-only to you. If something shared looks
-  wrong, add a "Note for the lead" to your pull request.
+- A `STUB:` skip in your acceptance test is unfinished work, not a pass. So is a
+  `NEEDS ATLAS-LOCAL` skip: start the container and run it.
+- Every `CLAUDE.md`, everything in `docs/seats/`, the contracts, `nackshop.testing`, `fixtures/`,
+  `tests/acceptance/` and the shared files (`pyproject.toml`, `uv.lock`, `Makefile`) are read-only
+  to you. If something shared looks wrong, or you need a new dependency, add a "Note for the lead"
+  to your pull request.
