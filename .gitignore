@@ -3,6 +3,7 @@
 *.env
 !.env.example
 deploy.env
+*.enc
 
 # Local data, images and caches (never committed)
 data/

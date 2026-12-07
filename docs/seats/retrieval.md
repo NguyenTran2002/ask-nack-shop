@@ -78,8 +78,20 @@ land. `ARCHITECTURE.md` has the contracts, the collections and the evaluation pl
 ## Atlas access
 
 Your database user (read-write on the catalog databases, enough to build indexes) comes from
-Nguyen privately. Put the connection strings in `.env` as `MONGO_URI_PROJECT` and
-`MONGO_URI_EXTENDED`. Never in the repo, a log or a chat.
+Nguyen as an encrypted file (`adi.env.enc`), with its passphrase sent separately. You don't need
+it for the download mission. To install it:
+
+1. Ask Adi where he saved the file and for the passphrase. Offer him the choice: give the
+   passphrase to you, or type it himself into a hidden prompt by running
+   `uv run tools/secrets_open.py <path-to>/adi.env.enc` in his own terminal.
+2. If he gives it to you, run from the repo root:
+   `NACK_SECRET_PASSPHRASE='<passphrase>' uv run tools/secrets_open.py <path-to>/adi.env.enc`.
+   It writes `MONGO_URI_PROJECT` and `MONGO_URI_EXTENDED` into `.env`, prints only key names, and
+   leaves `.env` readable by Adi only.
+3. Never print, echo or repeat the connection strings or the passphrase. Once `.env` works, delete
+   the `.enc` file from wherever he saved it.
+
+The scripts use scrypt plus AES-256-GCM (`tools/secrets_seal.py`, `tools/secrets_open.py`).
 
 ## Keys and money
 
