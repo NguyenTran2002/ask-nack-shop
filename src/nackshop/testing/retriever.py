@@ -63,15 +63,21 @@ class FixtureRetriever:
 
     Sorts (`k` is applied after sorting all matches):
     - `relevance`: score descending, ties by product ID.
-    - `price_asc` / `price_desc`: `price.low` ascending / descending; unpriced products last;
-      ties by relevance.
-    - `rating`: rating descending; unrated products last; ties by relevance.
+    - `price_asc` / `price_desc`: `price.low` ascending / descending, ties by product ID;
+      unpriced products last, by product ID.
+    - `rating`: rating descending, ties by product ID; unrated products last, by product ID.
 
-    `facets` counts the products matching the filters (and the text, when given) by one field,
-    each product exactly once: `category` is the level right below `category_prefix` (the top
-    level without one), `color` the primary color, `brand` the brand, `price_band` the band of
-    `price.low` (PRICE_BANDS); a missing value counts as UNKNOWN. Sorted by count descending,
-    then value.
+    `facets` counts, among the products matching the filters (and the text, when given), the
+    values of one field. A value's count is the number of products that filtering on that value
+    would return under the same filters:
+    - `color` counts a product under its primary and its secondary color, as the `colors` filter
+      matches either; so color counts add up to more than the products when some are two-tone.
+    - The single-valued fields count each product once: `category` (the level right below
+      `category_prefix`; the top level without one), `brand`, and `price_band` (the band of
+      `price.low`, PRICE_BANDS).
+    - A missing value (no color row, no brand, no price, no category at that level) counts as
+      UNKNOWN, once per product.
+    Sorted by count descending, then value.
 
     `get_products` returns copies of the records asked for, in the order asked; unknown IDs are
     dropped.
@@ -120,7 +126,11 @@ class FixtureRetriever:
             or self._score(record, request.text, None) > 0
         ]
         prefix = request.filters.category_prefix or []
-        counts = Counter(self._facet_value(record, request.field, prefix) for record in matching)
+        counts = Counter(
+            value
+            for record in matching
+            for value in self._facet_values(record, request.field, prefix)
+        )
         ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         return [FacetCount(value=value, count=count) for value, count in ordered]
 
@@ -171,18 +181,19 @@ class FixtureRetriever:
 
     @staticmethod
     def _sort_key(item: tuple[float, ProductRecord], sort: str) -> tuple:
+        """Relevance: (-score, ID). The other sorts: (value missing, ±value, ID), so ties and
+        missing values go by product ID, never by relevance."""
         score, record = item
-        relevance = (-score, record.id)
         if sort == "price_asc":
             missing = record.price is None
-            return (missing, 0.0 if missing else record.price.low, *relevance)
+            return (missing, 0.0 if missing else record.price.low, record.id)
         if sort == "price_desc":
             missing = record.price is None
-            return (missing, 0.0 if missing else -record.price.low, *relevance)
+            return (missing, 0.0 if missing else -record.price.low, record.id)
         if sort == "rating":
             missing = record.rating is None
-            return (missing, 0.0 if missing else -record.rating, *relevance)
-        return relevance
+            return (missing, 0.0 if missing else -record.rating, record.id)
+        return (-score, record.id)
 
     def _hit(self, record: ProductRecord, score: float) -> Hit:
         color = self._colors.get(record.id)
@@ -200,18 +211,22 @@ class FixtureRetriever:
             rating_count=record.rating_count,
         )
 
-    def _facet_value(self, record: ProductRecord, field: str, prefix: list[str]) -> str:
+    def _facet_values(self, record: ProductRecord, field: str, prefix: list[str]) -> list[str]:
+        """The values a product counts under: one, or two for a two-tone color."""
         if field == "category":
             level = len(prefix)
             path = record.category_path
-            return path[level] if len(path) > level else UNKNOWN
+            return [path[level] if len(path) > level else UNKNOWN]
         if field == "color":
             color = self._colors.get(record.id)
-            return color.color_primary if color and color.color_primary else UNKNOWN
+            if color is None or color.color_primary is None:
+                return [UNKNOWN]
+            named = [color.color_primary, color.color_secondary]
+            return [value for value in named if value is not None]  # never equal: ColorRecord
         if field == "brand":
-            return record.brand if record.brand else UNKNOWN
+            return [record.brand if record.brand else UNKNOWN]
         if field == "price_band":
-            return _price_band(record.price.low) if record.price else UNKNOWN
+            return [_price_band(record.price.low) if record.price else UNKNOWN]
         raise ValueError(f"unknown facet field: {field!r}")
 
 

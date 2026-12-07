@@ -363,6 +363,50 @@ def test_sorts(retriever):
     assert all(hit.rating is None for hit in rated[len(ratings) :])
 
 
+def _priced(pid: str, title: str, price: float | None, rating: float | None = None):
+    return ProductRecord(
+        id=pid,
+        catalog="project-2020",
+        title=title,
+        price=Price(low=price, high=price, raw=f"${price:.2f}", listed_year=2020)
+        if price
+        else None,
+        rating=rating,
+    )
+
+
+def test_sort_ties_go_by_product_id_not_relevance():
+    retriever = FixtureRetriever(
+        [
+            _priced("B000000002", "tie thing extra words", 5.0, rating=4.0),  # score 4
+            _priced("B000000001", "tie thing", 5.0, rating=4.0),  # score 2
+            _priced("B000000004", "tie thing extra words", None),  # score 4
+            _priced("B000000003", "tie thing", None),  # score 2
+        ]
+    )
+
+    def order(sort):
+        request = SearchRequest(text="tie thing extra words", sort=sort)
+        return [hit.product_id for hit in retriever.search(request)]
+
+    assert order("relevance") == ["B000000002", "B000000004", "B000000001", "B000000003"]
+    by_id = ["B000000001", "B000000002", "B000000003", "B000000004"]
+    assert order("price_asc") == by_id  # equal prices by ID, then unpriced by ID
+    assert order("price_desc") == by_id
+    assert order("rating") == by_id  # equal ratings by ID, then unrated by ID
+
+
+@pytest.mark.parametrize("sort", ["price_asc", "price_desc", "rating"])
+def test_k_is_applied_after_sorting(retriever, sort):
+    text = "Triple Eight Sweatsaver Liner Skateboarding Helmet puzzle"
+    every = _search(retriever, text, sort=sort, catalogs=BOTH, k=50)
+    assert 2 < len(every) < 50  # k=50 saw every match
+    top = _search(retriever, text, sort=sort, catalogs=BOTH, k=2)
+    assert [hit.product_id for hit in top] == [hit.product_id for hit in every[:2]]
+    most_relevant = {hit.product_id for hit in _search(retriever, text, catalogs=BOTH, k=2)}
+    assert {hit.product_id for hit in top} != most_relevant  # truncating first would differ
+
+
 def test_own_image_bytes_return_the_product_first(retriever, images):
     for product_id in (COMPARABLE_GROUP[0], "B01GINVN1W"):
         hits = _search(retriever, None, image=images[product_id], catalogs=BOTH)
@@ -383,14 +427,48 @@ def test_get_products_keeps_the_asked_order_and_drops_unknown_ids(retriever):
     assert retriever.get_products([ids[0]])[0].title != "changed"
 
 
-def test_facets_count_each_matching_product_once(retriever):
+def _assert_facet_order(counts):
+    assert len({count.value for count in counts}) == len(counts)
+    assert [(-c.count, c.value) for c in counts] == sorted((-c.count, c.value) for c in counts)
+
+
+def test_single_valued_facets_count_each_matching_product_once(retriever):
     filters = SearchFilters(catalogs=BOTH, price_max=50)
     total = len(retriever.search(SearchRequest(text="toys games", filters=filters, k=50)))
-    for field in ("color", "category", "brand", "price_band"):
+    assert 0 < total < 50  # k=50 saw every match
+    for field in ("category", "brand", "price_band"):
         counts = retriever.facets(FacetRequest(field=field, filters=filters, text="toys games"))
         assert sum(count.count for count in counts) == total, field
-        assert len({count.value for count in counts}) == len(counts)
-        assert [c.count for c in counts] == sorted((c.count for c in counts), reverse=True)
+        _assert_facet_order(counts)
+
+
+@pytest.mark.parametrize(
+    ("text", "filters"),
+    [
+        ("helmet", {}),
+        ("toys games helmet skateboarding", {"catalogs": BOTH}),
+        ("toys games", {"catalogs": BOTH, "price_max": 50}),
+    ],
+)
+def test_color_facet_counts_equal_color_filter_hits(retriever, text, filters):
+    """A color's count is what filtering on that color returns under the same filters, so a
+    two-tone product counts under both its colors (the `colors` filter matches either)."""
+    counts = retriever.facets(
+        FacetRequest(field="color", filters=SearchFilters(**filters), text=text)
+    )
+    _assert_facet_order(counts)
+    matching = retriever.search(SearchRequest(text=text, filters=SearchFilters(**filters), k=50))
+    assert 0 < len(matching) < 50  # k=50 saw every match
+    two_tone = sum(1 for hit in matching if hit.color_secondary is not None)
+    assert two_tone > 0
+    assert sum(count.count for count in counts) == len(matching) + two_tone
+    for count in counts:
+        if count.value == UNKNOWN:  # not a color the filter can ask for
+            continue
+        request = SearchRequest(
+            text=text, filters=SearchFilters(**filters, colors=[count.value]), k=50
+        )
+        assert len(retriever.search(request)) == count.count, count.value
 
 
 def test_facets_without_text_count_every_filtered_product(retriever, records):
