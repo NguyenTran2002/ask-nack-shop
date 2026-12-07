@@ -1,6 +1,6 @@
 # Every Python command runs through uv. `make help` lists the targets.
 .DEFAULT_GOAL := help
-.PHONY: help venv lint fmt test progress up down test-atlas raw-2020 raw-2023
+.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023
 
 help:  ## List targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -22,14 +22,34 @@ test:  ## Every test, offline (no network, no paid calls; atlas tests skip witho
 progress:  ## Acceptance tests per seat: passed, failed, STUB: skips [SEAT=name]
 	@echo "make progress: not available yet; it lands later in the setup phase."; exit 1
 
-up:  ## Start the local Atlas container (localhost:27019)
-	@echo "make up: not available yet; local Atlas lands later in the setup phase."; exit 1
+# Local Atlas (docker-compose.yml): one container, waited on through its healthcheck.
+ATLAS_WAIT_S := 90
 
-down:  ## Stop the local Atlas container
-	@echo "make down: not available yet; local Atlas lands later in the setup phase."; exit 1
+up:  ## Start local Atlas on localhost:27019 and wait until it is healthy (90 s at most)
+	@docker compose up -d atlas || { echo "Hint: is Docker running? Is port 27019 free?"; exit 1; }
+	@echo "Waiting for local Atlas ($(ATLAS_WAIT_S) s at most)..."; \
+	cid=$$(docker compose ps -a -q atlas); deadline=$$(( $$(date +%s) + $(ATLAS_WAIT_S) )); \
+	while :; do \
+	  state=$$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' $$cid 2>/dev/null); \
+	  case "$$state" in \
+	    "running healthy") echo "Local Atlas is up: mongodb://localhost:27019/?directConnection=true"; exit 0;; \
+	    "running starting") [ "$$(date +%s)" -lt "$$deadline" ] || break;; \
+	    *) break;; \
+	  esac; \
+	  sleep 1; \
+	done; \
+	echo "Local Atlas is not healthy (state: $${state:-no container})."; \
+	echo "Hint: 'docker compose logs atlas' says why; 'make down-clean' then 'make up' starts fresh (deletes local Atlas data)."; \
+	exit 1
 
-test-atlas:  ## make up, then the tests marked atlas
-	@echo "make test-atlas: not available yet; local Atlas lands later in the setup phase."; exit 1
+down:  ## Stop local Atlas (keeps its data)
+	docker compose down
+
+down-clean:  ## Stop local Atlas and delete its data volumes
+	docker compose down -v
+
+test-atlas: up  ## make up, then the tests marked atlas
+	uv run pytest -m atlas
 
 raw-2020:  ## The pinned 2020 Parquet file to data/raw/2020/ (sha256 checked)
 	uv run tools/fetch_raw.py raw-2020
