@@ -19,7 +19,11 @@ log = logging.getLogger(__name__)
 
 def openrouter_routing(settings: Settings) -> dict:
     """The OpenRouter `provider` object every call carries. Never add `service_tier` (it limits
-    a whole request to one tier) or `seed` (Venice drops it)."""
+    a whole request to one tier) or `seed` (Venice drops it).
+
+    `require_parameters` is the switch for forced-JSON calls only: `MeteredChatClient` sends it
+    on a call that carries `response_format` and drops it from every other call (tool-calling
+    requests with it matched no endpoint: 404 "No endpoints found")."""
     routing: dict[str, Any] = {
         "zdr": True,
         "data_collection": "deny",
@@ -110,7 +114,10 @@ class MeteredChatClient:
     def _create(self, kwargs: dict[str, Any]) -> ChatCompletion:
         if self._routing is not None:
             extra_body = dict(kwargs.get("extra_body") or {})
-            extra_body["provider"] = {**(extra_body.get("provider") or {}), **self._routing}
+            routing = dict(self._routing)
+            if "response_format" not in kwargs:
+                routing.pop("require_parameters", None)
+            extra_body["provider"] = {**(extra_body.get("provider") or {}), **routing}
             kwargs = {**kwargs, "extra_body": extra_body}
         completion = self._inner.chat.completions.create(**kwargs)
         entry = self._entry(kwargs["model"], completion)

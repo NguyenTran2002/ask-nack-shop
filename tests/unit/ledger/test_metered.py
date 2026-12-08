@@ -36,8 +36,27 @@ def test_routing_forces_zdr_on_every_call():
         "data_collection": "deny",
         "allow_fallbacks": True,
         "quantizations": ["fp8", "bf16"],
-        "require_parameters": True,
     }
+
+
+def test_require_parameters_is_sent_only_on_forced_json_calls():
+    llm = ScriptedLLM([ScriptedReply(content="a"), ScriptedReply(content="b")])
+    client = _client(llm, InMemoryLedger())
+    client.chat.completions.create(model="m", messages=[], tools=[], tool_choice="auto")
+    client.chat.completions.create(
+        model="m", messages=[], response_format={"type": "json_schema", "json_schema": {}}
+    )
+    plain, forced = (r["extra_body"]["provider"] for r in llm.requests)
+    assert "require_parameters" not in plain
+    assert forced["require_parameters"] is True
+    assert forced["zdr"] is True and plain["zdr"] is True
+
+
+def test_the_setting_switches_require_parameters_off_for_forced_json_too():
+    llm = ScriptedLLM([ScriptedReply(content="a")])
+    client = _client(llm, InMemoryLedger(), settings={"openrouter_require_parameters": False})
+    client.chat.completions.create(model="m", messages=[], response_format={"type": "json_object"})
+    assert llm.requests[0]["extra_body"]["provider"]["require_parameters"] is False
 
 
 def test_measured_order_is_sent_without_fallbacks():
