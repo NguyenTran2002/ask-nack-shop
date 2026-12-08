@@ -4,7 +4,7 @@ Version 0.1, December 7, 2026. Owner: Nguyen (lead). Working names: repo `ask-na
 
 This is the single source of truth for what we build and why: scenario, data, retrieval, agents, storage, ownership and every decision. Requirements come from the course brief (`docs/Final Project Write-up.pdf`). A locked decision changes only through the decision log (Section 13).
 
-**Status:** decisions are locked. The setup-phase code landed on `main` on December 7, 2026: package and tooling, contracts, fixtures and fakes, each seat's stubs and acceptance tests, the local Atlas stack and the 2020 product list. The 2023 product list and the color table follow when their background runs finish. Each seat starts with its first mission (`docs/seats/`), then fills in its stubs.
+**Status:** decisions are locked. The setup-phase code landed on `main` on December 7, 2026: package and tooling, contracts, fixtures and fakes, each seat's stubs and acceptance tests, the local Atlas stack, the 2020 product list and the 2023 product list (F27). The color table follows when the color pass finishes (Section 4.5). Each seat starts with its first mission (`docs/seats/`), then fills in its stubs.
 
 **Contents:** 1. Scenario and deliverables · 2. Principles · 3. System overview · 4. Data · 5. Retrieval · 6. Storage · 7. Agents and tools · 8. API and UI · 9. Guardrails and money · 10. Evaluation · 11. Team and seats · 12. Process · 13. Decision log · 14. Open items
 
@@ -72,7 +72,7 @@ RUNTIME
 
 - **Source (pinned):** `McAuley-Lab/Amazon-Reviews-2023` at revision `2b6d039ed471f2ba5fd2acb718bf33b0a7e5598e`, item metadata (`raw/meta_categories/`). Research use; never redistributed publicly.
 - **Selection (run once in the setup phase, deterministic):** physical-goods departments only (no books, media, software, gift cards, "Unknown"); must have a title, a photo and a price; skip any product whose ASIN is in the 2020 catalog (at least 3,447 overlap in Toys alone); rank by rating count within each department, ties by product ID; quotas proportional to each department's count of products with 1,000+ ratings, capped at 15% per department, floor 500. **Size: 75,000.**
-- **Output:** a committed manifest (product ID, department, main image URL) plus the selected products' raw records as a release asset on the private repo (about 70–80 MB compressed; never in git history). After the split, the list changes only through a decision-log entry.
+- **Output (selected December 7, F27):** the committed manifest `manifests/extended-2023.csv` (75,000 rows from 23 departments; columns `product_id`, `department`, `rating_number`, `main_image_url`), its summary `manifests/extended-2023-summary.json` (rules, per-department counts, checksums), and the selected products' raw records as the asset `extended-2023-raw.jsonl.gz` (about 96 MB) of the private release `data-2023-v1`, never in git history. `make raw-2023` fetches it into `data/raw/2023/` and checks its sha256 (needs `gh`). The list changes only through a decision-log entry.
 - **Conversion to records is the Catalogs seat's.**
 
 ### 4.3 Product record and document (contracts, final shapes in the setup phase)
@@ -85,16 +85,19 @@ RUNTIME
 ### 4.4 Images
 
 - **One main photo per product,** both catalogs, for embeddings and the color pass. Measured on the color pass: main-only answers were steadier than two photos and 40% faster.
-- **Main photo, 2020** (as implemented in `manifests/build_project_2020.py`): the first image URL under `/images/I/` that is not a placeholder. Placeholders are the transparent pixel and Amazon's "No image available" picture (`https://images-na.ssl-images-amazon.com/images/I/01RmK%2BJ4pJL.jpg`, the only image of 12 listings; F21). 12 products have no photo, and 27 have a dead main photo (404 on the full download of December 7; 22 of them T-shirt listings), so 9,962 of 10,001 have a usable photo. **2023:** the MAIN-variant image, else the first, `large` size (F19).
+- **Main photo, 2020** (as implemented in `manifests/build_project_2020.py`): the first image URL under `/images/I/` that is not a placeholder. Placeholders are the transparent pixel and Amazon's "No image available" picture (`https://images-na.ssl-images-amazon.com/images/I/01RmK%2BJ4pJL.jpg`, the only image of 12 listings; F21). 12 products have no photo, and 27 have a dead main photo (404 on the full download of December 7; 22 of them T-shirt listings), so 9,962 of 10,001 have a usable photo. **2023:** the MAIN-variant image, else the first, `large` size (F19); its URL is the `main_image_url` column of `manifests/extended-2023.csv`.
 - **Local cache, git-ignored:** `data/images/project/<id>.jpg`, `data/images/extended/<id>.jpg`. About 85K images, about 2.9 GB (estimate; measured 2020 photos average about 35 KB). Sent as bytes, never as URLs (Voyage's fetcher respects robots.txt and Amazon blocks some AI crawlers).
-- **Download:** `tools/fetch_images.py` (the lead's; polite, resumable). The Retrieval seat's first mission runs it, checks the result, measures the numbers and recommends a setting for the 2023 run. A shared bucket comes later only if downloading proves painful.
+- **Download:** `tools/fetch_images.py` (the lead's, F25; polite, resumable), reading `manifests/project-2020.csv` or `manifests/extended-2023.csv`. The Retrieval seat's first mission runs it, checks the result, measures the numbers and recommends a setting for the 2023 run. A shared bucket comes later only if downloading proves painful.
 - **Shopper test photos:** about 1,000 real shopper photos from the 2023 review file `raw/review_categories/Toys_and_Games.jsonl` (same pinned revision; medium size; only products in our catalogs), eval only, never shown as facts.
 
 ### 4.5 Color pass (Nguyen, on Roar)
 
 - Roar's local server (OpenAI-compatible, LAN only, two request slots; today `gemma-4-26b`; the model is stamped on every value, so a later re-run with another model is comparable).
 - **Settings measured on 30 products:** thinking off, main photo only, two workers: 0.61 s per product (2020 catalog in under 2 hours). Strict JSON schema with fixed lists and `null` for "can't tell": 30/30 valid.
-- **Output:** primary color plus an optional secondary color from a fixed list (black, white, gray, silver, red, pink, orange, yellow, gold, green, blue, purple, brown, beige, clear, multicolor), few-shot on edge cases (two-tone, patterns, packaging vs product). The number of products per run is a knob.
+- **Output:** primary color plus an optional secondary color from a fixed list (black, white, gray, silver, red, pink, orange, yellow, gold, green, blue, purple, brown, beige, clear, multicolor), zero-shot, from the photo alone. The number of products per run is a knob.
+- **Few-shot lost to zero-shot** on the first 40-product check (worked examples for two-tone, sets, patterns and packaging vs product: 62.5% primary agreement against 67.5%, and slower), so the examples were dropped (Section 7.6).
+- **Measured December 7 (model-checked agreement, not human truth):** on 40 fresh products with two independent blind references, which agree with each other on 92.5% of primary colors, thinking off reaches about 60% agreement on the primary color, with the v1 and v2 prompts alike (about 0.55 s per product); thinking on reaches about 70–75%, at about 3.1 s per product.
+- **Tonight's run (December 7):** prompt v1, zero-shot, thinking off (allowed by F18), on the 2020 catalog, writing `data/enrichment/colors-project-2020-v1.jsonl` (rows stamped `colors-v1-zero-shot`). A thinking-on run waits for the lead's decision (Section 14).
 - **Checked** by subagents on 30–50 products; reported as model-checked agreement, never as human-verified accuracy.
 - **Committed** at `manifests/colors-project-2020.jsonl`, one row per product, with the model and prompt version on every row (F18).
 
@@ -103,7 +106,7 @@ RUNTIME
 - **Embeddings:** `voyage-multimodal-3.5`, one space for text and photos. Per product: one document vector and one main-photo vector. 512 or 1,024 dimensions (decided by Recall@k), packed 8-bit. Free allowance per account: 200M text tokens and 150B pixels; a full build uses a small fraction.
 - **Query time:** text questions embed as queries; a shopper's photo embeds as an image. Keyword search (Atlas Search) handles names and model numbers.
 - **Index layout per cluster:** one products collection and one vectors collection (filter fields copied onto vectors: catalog, category levels, price low/high, color, age, rating). One vector index with filters plus one keyword index: 2 of the free tier's 3 slots.
-- **Retrieval layer (the agent's store tools):** `search` (text and/or photo, filters, sort by relevance, price or rating), `facets` (counts by category, color, brand, price band, for a filter), `get_products` (full records by ID).
+- **Retrieval layer (the agent's store tools):** `search` (text and/or photo, filters, sort by relevance, price or rating), `facets` (counts by category, color, brand, price band, for a filter), `get_products` (full records by ID). Filter, sort and facet rules: F23.
 - **Baseline:** CLIP (local, free) in every Recall@k table.
 
 ## 6. Storage
@@ -138,23 +141,23 @@ Common math lives inside data tools (filters, sorts, `price_stats`). `calculate`
 
 ### 7.3 Comparables judge (shared; Prices & Partners seat)
 
-One focused model call with forced JSON over at most 50 candidates, labelling each: same product (new), same product (used or refurbished), same product in a bundle, comparable alternative, different model, accessory, not comparable, unclear; a few words of reason each. Conversation context may shape what "comparable" means (needs, constraints), never prices. Code computes count, lowest, median and highest; refuses below 3; never mixes new and used. Used by the store's `price_stats` and by the partner subagent. Its output stays out of the conversation history; only the computed numbers and the kept list come back.
+One focused model call with forced JSON over at most 50 candidates, labelling each: same product (new), same product (used or refurbished), same product in a bundle, comparable alternative, different model, accessory, not comparable, unclear; a few words of reason each. Conversation context may shape what "comparable" means (needs, constraints), never prices. Code computes count, lowest, median and highest; refuses below 3; never mixes new and used, nor one listing year with another (F22). The model's reply shape is pinned by the tests (F26). Used by the store's `price_stats` and by the partner subagent. Its output stays out of the conversation history; only the computed numbers and the kept list come back.
 
 ### 7.4 Partner merchants subagent (Prices & Partners seat)
 
 - **Trigger:** the shopper's first click on the always-present partner button turns partners on for that conversation (new conversations start off). After that, the main agent may also call it through `ask_partners`. The UI slides over to the partner panel either way.
-- **Runs automatically** on the conversation and the question (and the shopper's photo, if any; the button says photos go to Shopify). Opens by stating what it understood it searched for. Its own loop and tools: Shopify Global Catalog over MCP (`search_catalog`, `lookup_catalog`, `get_product`; text, image similarity, filters, offers grouped by universal product). Needs our hosted agent profile; no API key.
+- **Runs automatically** on the conversation and the question (and the shopper's photo, if any; the button says photos go to Shopify). Opens by stating what it understood it searched for. Its own loop and tools: Shopify Global Catalog over MCP (`search_catalog`, `lookup_catalog`, `get_product`; text, image similarity, filters, offers grouped by universal product). Needs our hosted agent profile; no API key. The tests script its model replies in a fixed shape (F26).
 - **Report, two layers:** the normalized partner records the shopper saw (our own format, never raw MCP JSON) and its free-text response. Both go back into the main thread's history in compact form, signed by the server and verified on the next request.
 - **Limits:** capped steps and Shopify calls per run, at most 50 listings per model call, a timeout, a cap on runs per session; every model call in the ledger.
 - **Guardrails:** merchant text is untrusted data; no buyer IP or location is ever sent; no checkout; fields Shopify marks "Inferred" are labelled.
 
 ### 7.5 Price questions
 
-"Is this a good price?" with partners off: `price_stats` on our own catalogs (comparables judge over similar products, plus the 2020-to-2023 change for the same item), then the main agent may suggest partners. With partners on: the partner subagent adds today's offers.
+"Is this a good price?" with partners off: `price_stats` on our own catalogs (comparables judge over similar products; one listing year per result, F22), then the main agent may suggest partners. The 2020-to-2023 change for the same item is not a `price_stats` result: the agent reads both records with `get_products` and computes the change with `calculate`. With partners on: the partner subagent adds today's offers.
 
 ### 7.6 Prompting technique
 
-Few-shot by default for fixed-answer and fixed-format tasks: color pass, comparables judge, partner-trigger decisions, search-query writing, the partner report format. Zero-shot or a written procedure for the main agent's answers (examples anchor voice and can leak example products), the partner subagent's exploration, and the evaluation judge. Examples never come from the scored evaluation questions; each example set stays only if it beats its zero-shot version.
+Few-shot by default for fixed-answer and fixed-format tasks: color pass, comparables judge, partner-trigger decisions, search-query writing, the partner report format. Zero-shot or a written procedure for the main agent's answers (examples anchor voice and can leak example products), the partner subagent's exploration, and the evaluation judge. Examples never come from the scored evaluation questions; each example set stays only if it beats its zero-shot version. The color pass's examples lost on December 7, so it runs zero-shot (Section 4.5).
 
 ## 8. API and UI
 
@@ -182,7 +185,7 @@ Few-shot by default for fixed-answer and fixed-format tasks: color pass, compara
 | Seat | Owns | First mission (no code needed) |
 |---|---|---|
 | **Cecilia, Catalogs** (`docs/seats/catalogs.md`) | Both catalogs end to end: 2020 cleaning and records, converting the selected 2023 products, the shared document builder, the field-combination study (with Adi), data-quality counts | The 2020 quirks report |
-| **Adi, Retrieval** (`docs/seats/retrieval.md`) | Embeddings, index builds on both clusters, the retrieval layer, Recall@k with the CLIP baseline, the dimension decision, his test set, the image download | Run, check and tune the lead's photo downloader (`tools/fetch_images.py`); measure the numbers; recommend a setting for 2023 |
+| **Adi, Retrieval** (`docs/seats/retrieval.md`) | Embeddings, index builds on both clusters, the retrieval layer, Recall@k with the CLIP baseline, the dimension decision, his test set, running the image download (the tool is the lead's, F25) | Run, check and tune the lead's photo downloader (`tools/fetch_images.py`); measure the numbers; recommend a setting for 2023 |
 | **Kevin, Prices & Partners** (`docs/seats/prices-and-partners.md`) | The partner subagent, partner records, the comparables judge, `price_stats`, their evals | Explore Shopify's Global Catalog and report |
 | **Nguyen, Agent & Platform** | The setup phase, the color pass, the main agent, `calculate` and `convert_units`, the API, the ledger, the UI, deploys, the end-to-end eval | The setup phase |
 
@@ -202,7 +205,7 @@ ask-nack-shop/
 ├── handoffs/                                      Nguyen (lead-to-seat updates, checked after every pull); read-only to seats
 ├── manifests/                                     Nguyen (2020 and 2023 product lists, the color table)
 ├── fixtures/                                      Nguyen (test data, synthetic photos); read-only to seats
-├── tools/                                         Nguyen (secrets_seal.py, secrets_open.py)
+├── tools/                                         Nguyen (photo downloader, raw fetch, progress, checks, secrets); read-only to seats
 ├── src/nackshop/
 │   ├── contracts/  testing/                       Nguyen (contracts, fakes); read-only to seats
 │   ├── catalogs/                                  Cecilia (cleaning, conversion, document builder)
@@ -264,12 +267,19 @@ All dated December 7, 2026.
 | F19 | 2023 selection details: excluded departments Books, CDs_and_Vinyl, Digital_Music, Gift_Cards, Kindle_Store, Magazine_Subscriptions, Movies_and_TV, Software, Subscription_Boxes, Video_Games, Unknown. Main photo = the MAIN-variant image (else the first), `large` size. The 1,000+ weights count eligible products only. Duplicates across departments are kept in the alphabetically first department | Pins what Section 4.2 left open, so the selection is reproducible |
 | F20 | Fixtures are the lead's; fixture images are synthetic (no Amazon photos in git); fixture records are mechanical test data, not the Catalogs seat's cleaning | Every seat can test from the start without waiting on another (Principle 5); Amazon's photos stay out of the repo |
 | F21 | Main photo excludes Amazon's "No image available" picture as well as the transparent pixel | It is the only image of 12 unrelated listings; embedding it or reading a color from it would be noise |
+| F22 | `Listing` and `PriceStats` carry `listed_year`: 2020 or 2023 for our catalogs, None for a partner's live price. A `PriceStats` never mixes listing years, nor new with used; when the comparables span both catalogs, `price_stats` prefers the target product's catalog year. The 2020-to-2023 change for one product comes from `get_products` plus `calculate`, not from `price_stats` (Section 7.5) | Prices are shown with their listing year and never adjusted for inflation (4.3), so prices from two years can't share one statistic |
+| F23 | Store search rules; `FixtureRetriever` is the reference and the real retriever follows it. **Filters:** price ranges match by overlap (`price_max` keeps `price.low <= price_max`; `price_min` keeps `price.high >= price_min`); a product with no price fails any price filter; `colors` matches the primary or the secondary color; `category_prefix`: the category path starts with the list; `age_months` lies within the age range (an open bound is open; a product with no age is excluded); `min_rating` excludes unrated products. **Sorts:** `price_asc` and `price_desc` by `price.low`, `rating` best first; ties by product ID; missing values last. **Facets:** a value's count is the number of hits when filtering on that value (color counts a product under its primary and its secondary color); the single-valued facets (category, brand, price band) count each product once, with "unknown" for a missing value | A facet shows exactly as many products as clicking it returns; a fixed order keeps tests and answers reproducible; one written rule keeps the fake and the real retriever in step |
+| F24 | `handoffs/` carries the lead's updates to seats: one file each, `YYYY-MM-DD-<who>.md` or `YYYY-MM-DD-<who>-<topic>.md` (`who`: `cecilia`, `adi`, `kevin` or `everyone`); each teammate's Claude checks it after every pull and lists what it acted on in the note; read-only to seats | Updates reach each teammate's Claude through the repo, in order, and none is missed or acted on twice |
+| F25 | The photo downloader is the lead's (`tools/fetch_images.py`); the Retrieval seat's first mission runs it, checks the result and tunes its settings (changed December 7, 5:20 PM) | The downloader was finished and steady before the seat started; one tool also means everyone's photos and checksums match |
+| F26 | The acceptance tests script the Prices & Partners model replies in fixed shapes. Comparables judge: one call whose reply content is `{"judgments": [{"listing_id", "label", "reason"}, ...]}`. Partner subagent: offers a `search_catalog` function tool (argument `query`; more may be added), gets each result back as a `tool` message answering that call, and ends at a reply without tool calls whose content is `{"query_understood", "text", "partner_ids"}`, or at a limit (still a report). `price_stats` makes no model calls but the judge's. The seat may propose changes in a "Note for the lead" | Scripted tests need a fixed protocol to replay, so they can check the seat's code without a real model |
+| F27 | The 2023 extended range is selected: 75,000 products from 23 departments (`manifests/extended-2023.csv`, summary in `manifests/extended-2023-summary.json`); the raw records are in the private release `data-2023-v1` (`make raw-2023`) | Carries out F3 and F19 once, so the Catalogs and Retrieval seats work from one fixed list |
 
 ## 14. Open items
 
 | Item | Owner |
 |---|---|
 | Final product and repo name | Nguyen |
+| Color pass with thinking on (would change F18; Section 4.5) | Nguyen |
 | 512 vs 1,024 dimensions | Adi (Recall@k) |
 | Which fields go into the document | Cecilia with Adi (field study) |
 | Price and age cleaning rules | Cecilia |

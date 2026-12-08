@@ -94,9 +94,11 @@ Everything under `data/` is git-ignored. 2023 source (for your shopper test phot
 
 ## After the first mission: your code
 
-Every session: `git merge origin/main`, `uv sync`, `make test`, then `make progress SEAT=adi`
-(your acceptance-test counts, plus your entry points still marked `@stub`; `CLAUDE.md`
-Section 0). Your tests need Docker, for the local Atlas image.
+Every session: `git merge origin/main`, then check `handoffs/` for files addressed to `adi` or
+`everyone` not yet in your note's "Handoffs read" list, then `uv sync`, `make test` and
+`make progress SEAT=adi` (your acceptance-test counts, plus your entry points still marked
+`@stub`; `CLAUDE.md` Section 0). Your tests need Docker (Engine 25 or newer), for the local Atlas
+image.
 
 **Your stubs,** in `src/nackshop/retrieval/`. Each raises `NotImplementedError` and carries
 `@stub`. Write the real code, then delete the `@stub` line: your acceptance test un-skips and must
@@ -115,18 +117,22 @@ pass. Keep the names and signatures; the agent calls them.
 
 **Your acceptance test** (the lead's, read-only):
 `tests/acceptance/retrieval/test_index_and_search.py`, marked `atlas`. Run `make up` (local Atlas
-on `localhost:27019`), then `make test-atlas`; `make down` stops the container. Without the
-container the test skips with `NEEDS ATLAS-LOCAL: run make up`; with it, it skips with `STUB:`
-until your code is real. It builds both fixture catalogs into a fresh local database with
-`FakeEmbedder` and `render=simple_document`, then checks, among other things:
+on `localhost:27019`), then `make test-atlas`; `make down` stops the container and keeps its data;
+`make down-clean` also deletes the data, for a fresh start when the container won't come up
+healthy. Without the container the test skips with `NEEDS ATLAS-LOCAL: run make up`; with it, it
+skips with `STUB:` until your code is real. **`make test-atlas` exits 0 even when every atlas test
+skips,** so a green exit proves nothing: read the skip reasons (`uv run pytest -m atlas -rs`), or
+run `make progress SEAT=adi`. It builds each fixture catalog into its own fresh local database
+with `FakeEmbedder` and `render=simple_document`, then checks, among other things:
 
 - `IndexStats.products` equals the number of fixture products.
 - A text search returns `Hit`s sorted by score, at most `k` of them.
-- The `price_max` and `colors` filters hold for every hit; `sort="price_asc"` is ascending; the
-  default filters return only `project-2020`.
+- Every filter rule below holds for every hit; the price and rating sorts follow the sort rules;
+  the default filters return only `project-2020`.
 - Searching with a fixture product's own photo returns that product first.
-- `get_products` returns the records in the order asked; `facets` counts for `color` add up to
-  the filtered total.
+- `get_products` returns the records in the order asked and drops unknown IDs.
+- Each `color` facet count equals the number of hits a search with `colors=[that value]` returns
+  under the same filters; `category`, `brand` and `price_band` count each product once.
 
 Your own unit tests go in `tests/unit/retrieval/`; reports in `reports/retrieval/`.
 
@@ -137,13 +143,30 @@ Records and colors: `src/nackshop/contracts/products.py` and `colors.py`. The ph
 from MongoDB carry an `_id` field: drop it before validating as `ProductRecord` or `ColorRecord`.
 The contracts forbid unknown fields on purpose; don't loosen them.
 
-**Filter rules** (`FixtureRetriever` follows the same ones):
+**Filter, sort and facet rules** (decision F23; `FixtureRetriever` in `nackshop.testing.retriever`
+is the reference, so read its docstring and code when in doubt):
 
-- Price filters overlap with a product's price range: `price_max` keeps a product if its low
-  price is at most the max; `price_min` keeps it if its high price is at least the min. A product
-  with no price fails any price filter.
-- `colors` matches the primary or the secondary color.
-- `min_rating` and `age_months` exclude products with no rating or no age.
+- **Filters.** Price filters overlap with a product's price range: `price_max` keeps a product if
+  its low price is at most the max; `price_min` keeps it if its high price is at least the min. A
+  product with no price fails any price filter. `colors` matches the primary or the secondary
+  color. `category_prefix` keeps a product whose category path starts with the given list.
+  `age_months` keeps a product whose age range contains it (an open bound is open); a product
+  with no age is excluded. `min_rating` excludes products with no rating.
+- **Sorts.** `price_asc` and `price_desc` sort by `price.low` (in both directions); `rating` sorts
+  best first. Ties go by product ID, and products missing the value (no price, no rating) come
+  last.
+- **Facets.** A value's count is the number of hits a search filtering on that value would return
+  under the same filters. So `color` counts a product under its primary and its secondary color
+  (color counts can add up to more than the products). The single-valued facets (`category`, the
+  level right below `category_prefix`; `brand`; `price_band`) count each product once, with
+  `unknown` for a missing value (`FixtureRetriever` also counts a product with no color as
+  `unknown` in the `color` facet).
+
+**Vectors stored as int8 need int8 query vectors.** If you store Voyage's int8 vectors (or
+quantize your own), send every query vector as int8 too: a float query against int8 vectors
+returns nothing, with no error (confirmed in local Atlas). `FakeEmbedder` returns floats, so an
+int8 index has to quantize the test vectors on both sides the same way.
+`tests/acceptance/platform/test_atlas_local.py` has a working int8 vector index and query.
 
 **Shared photos.** Some products share a main photo. In 2020, 9,989 products have a photo but
 there are only 9,924 distinct main photo URLs; in the 2023 dry run about 15% share one (variants
@@ -172,8 +195,10 @@ Voyage.
 
 - `manifests/project-2020.csv` is in the repo: the 2020 product list with each main photo URL
   (columns `product_id`, `source_row`, `main_image_url`).
-- `manifests/extended-2023.csv` and its raw records (`make raw-2023`) arrive when the 2023
-  selection finishes, possibly overnight.
+- `manifests/extended-2023.csv` is in the repo (decision F27): the 75,000 selected 2023 products,
+  with columns `product_id`, `department`, `rating_number`, `main_image_url` (summary in
+  `manifests/extended-2023-summary.json`). So mission step 6, the 2023 photos, can start now.
+  `make raw-2023` fetches their raw records into `data/raw/2023/` (needs `gh auth login`).
 - The color table `manifests/colors-project-2020.jsonl` (one `ColorRecord` per line; it feeds the
   color filter) arrives when the color pass finishes. Until then, use `fixture_colors()`.
 - Real records come from Cecilia's `build_project_records` and `build_extended_records`. Until
@@ -188,7 +213,8 @@ the real catalogs as Cecilia's records land. `ARCHITECTURE.md` Sections 5, 6 and
 index layout, the collections and the evaluation plan.
 
 **Commands:** `make test`, `make progress SEAT=adi`, `make up`, `make test-atlas`, `make down`,
-`make lint` (and `make fmt` to fix formatting), `make raw-2020`, `make raw-2023`, `make help`.
+`make down-clean`, `make lint` (and `make fmt` to fix formatting), `make raw-2020`,
+`make raw-2023`, `make help`.
 
 ## Atlas access
 

@@ -11,7 +11,8 @@ Course: ADSP 32027, Generative AI: Principles & Applications, Final Project
 ## Quick start
 
 You need git, `make`, [uv](https://docs.astral.sh/uv/) and the GitHub CLI (`gh`); on Windows,
-work inside WSL. Docker only for the local Atlas tests (`make up`, `make test-atlas`).
+work inside WSL. Docker (Engine 25 or newer) only for the local Atlas tests (`make up`,
+`make test-atlas`).
 
 ```bash
 gh repo clone NguyenTran2002/ask-nack-shop   # after accepting the GitHub invite
@@ -29,6 +30,9 @@ Then start Claude Code in this folder and say hi: `CLAUDE.md` tells it how to wo
 - `CLAUDE.md`: how Claude Code works with each teammate in this repo, and the routine for every
   session.
 - `docs/seats/`: one guide per seat: its first mission, then its stubs, tests and commands.
+- `handoffs/`: the lead's updates to each seat. Check it after every pull: read the files
+  addressed to you or to `everyone` (`handoffs/README.md`; Claude does this at the start of each
+  session).
 - `src/nackshop/`: the code. `tests/` and `fixtures/`: the tests and their test data.
   `manifests/`: the product lists and the color table.
 - `reports/`: each seat's reports, via pull requests.

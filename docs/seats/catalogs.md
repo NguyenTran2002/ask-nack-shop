@@ -25,8 +25,9 @@ mission" lists your stubs, your tests and the commands.
 
 ## What you do not own
 
-- **Selecting the 2023 products.** Nguyen's setup phase runs the selection once (75K most-rated
-  physical products, department quotas) and commits the product list as a manifest.
+- **Selecting the 2023 products.** Nguyen's setup phase ran the selection once (75K most-rated
+  physical products, department quotas) and committed the product list as a manifest,
+  `manifests/extended-2023.csv` (decision F27).
 - **The color pass.** Nguyen runs it on his own hardware and writes it to a separate table.
 - **Embeddings, indexes and search.** That is Adi's seat.
 - **Downloading images.** Adi's first mission runs, checks and tunes the lead's photo downloader
@@ -85,9 +86,10 @@ other currencies, specs that contradict each other.
 
 ## After the first mission: your code
 
-Every session: `git merge origin/main`, `uv sync`, `make test`, then `make progress SEAT=cecilia`
-(your acceptance-test counts, plus your entry points still marked `@stub`; `CLAUDE.md`
-Section 0). Your work needs no Docker and no keys.
+Every session: `git merge origin/main`, then check `handoffs/` for files addressed to `cecilia`
+or `everyone` not yet in your note's "Handoffs read" list, then `uv sync`, `make test` and
+`make progress SEAT=cecilia` (your acceptance-test counts, plus your entry points still marked
+`@stub`; `CLAUDE.md` Section 0). Your work needs no Docker and no keys.
 
 **Your stubs,** in `src/nackshop/catalogs/`. Each raises `NotImplementedError` and carries
 `@stub`. Write the real code, then delete the `@stub` line: your acceptance tests un-skip and must
@@ -139,9 +141,12 @@ other seats' tests, not your cleaning (decision F20); your code is what makes th
 - `manifests/project-2020.csv` is in the repo: the 2020 product list with each main photo URL
   (columns `product_id`, `source_row`, `main_image_url`). A handy cross-check for your IDs and
   main photos.
-- `manifests/extended-2023.csv` and its raw records (`make raw-2023`, into `data/raw/2023/`)
-  arrive when the 2023 selection finishes, possibly overnight. Until then, build
-  `build_extended_records` against `raw_2023_sample()`.
+- `manifests/extended-2023.csv` is in the repo (decision F27): the 75,000 selected 2023 products,
+  with columns `product_id`, `department`, `rating_number`, `main_image_url` (summary in
+  `manifests/extended-2023-summary.json`). `make raw-2023` fetches their raw records, one JSON
+  record per line, to `data/raw/2023/extended-2023-raw.jsonl.gz` (about 96 MB, sha256 checked;
+  needs `gh auth login`). Your acceptance tests use `raw_2023_sample()` and
+  `fixture_manifest("extended-2023")`, so build `build_extended_records` against those first.
 - The color table `manifests/colors-project-2020.jsonl` (one `ColorRecord` per line) arrives when
   the color pass finishes. It is what `render_document`'s `color` argument takes; until then, use
   `fixture_colors()`.

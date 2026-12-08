@@ -21,7 +21,8 @@ knows (MCP, agents, APIs) before assuming.
   from a fixed list: same product (new), same product (used or refurbished), same product in a
   bundle, comparable alternative, different model, accessory, not comparable, unclear, with a few
   words of reason each. Code then computes count, lowest, median and
-  highest; it refuses under 3 comparables and never mixes new with used. Conversation context
+  highest; it refuses under 3 comparables and never mixes new with used, nor one listing year
+  with another. Conversation context
   may shape what "comparable" means, but never the prices.
 - **The store's `price_stats` tool,** which uses the comparables judge on our own catalog.
 - **Evals for all of these:** label spot-checks by subagents, labelled as model-checked, and the
@@ -75,10 +76,11 @@ Keep requests modest: a few hundred calls in total at most. Never send an IP add
 
 ## After the first mission: your code
 
-Every session: `git merge origin/main`, `uv sync`, `make test`, then `make progress SEAT=kevin`
-(your acceptance-test counts, plus your entry points still marked `@stub`; `CLAUDE.md`
-Section 0). Your work needs no Docker and no keys: tests run on a scripted model, a
-fake partner catalog and an in-memory store retriever.
+Every session: `git merge origin/main`, then check `handoffs/` for files addressed to `kevin` or
+`everyone` not yet in your note's "Handoffs read" list, then `uv sync`, `make test` and
+`make progress SEAT=kevin` (your acceptance-test counts, plus your entry points still marked
+`@stub`; `CLAUDE.md` Section 0). Your work needs no Docker and no keys: tests run on a scripted
+model, a fake partner catalog and an in-memory store retriever.
 
 **Your stubs.** Each raises `NotImplementedError` and carries `@stub`. Write the real code, then
 delete the `@stub` line: that piece's acceptance tests un-skip and must pass. Keep the names and
@@ -108,10 +110,12 @@ them with `uv run pytest tests/acceptance/pricing tests/acceptance/partners -rs`
 reason for each skip). Among other things they check:
 
 - `compute_price_stats` refuses with fewer than 3 kept listings (the numbers are `None` and
-  `refused` says why), never mixes `same_new` with `same_used`, and the median of 10, 20, 30 and
-  40 is 25.
+  `refused` says why), never mixes `same_new` with `same_used`, never pools listing years (given
+  two years, it refuses or keeps one), sets `listed_year` to the kept listings' year, and the
+  median of 10, 20, 30 and 40 is 25.
 - `judge_comparables` with a scripted model reply returns one `JudgedListing` per candidate,
-  drops IDs it wasn't given, and raises `ValueError` above 50 candidates.
+  drops IDs it wasn't given, passes `context` to the model, and raises `ValueError` above 50
+  candidates, before any model call.
 - `price_stats`, with a `FixtureRetriever` over the fixture records and a scripted model that
   labels the fixture's comparable group `same_new`, returns `count >= 3` with
   `lowest <= median <= highest`, and is refused when fewer than 3 are labelled `same_new`.
@@ -124,6 +128,33 @@ exploration. Cover it with your own unit tests in `tests/unit/partners/`, using 
 transport (`httpx.MockTransport`), never the live catalog. `make progress` also lists entry points
 still marked `@stub`, so it counts the client too. Your other unit tests go in
 `tests/unit/pricing/` and `tests/unit/partners/`; reports in `reports/partners/`.
+
+**Listing years (decision F22).** Every `Listing` carries `listed_year`: 2020 or 2023 for our
+catalogs (the contract checks it matches `source`), `None` for a partner's live price. One result,
+one year: a `PriceStats` never mixes listing years (nor new with used), and its `listed_year` says
+which year every number is from, so the answer can say "2020 listings". When the comparables
+`price_stats` finds span both catalogs, prefer the target product's catalog year, and never mix
+the two. The 2020-to-2023 change for one product is not `price_stats`'s job: the agent reads both
+records with `get_products` and computes the change with `calculate`.
+
+**The model replies your tests script (decision F26).** The acceptance tests play back model
+replies with `ScriptedLLM`, so these shapes are fixed:
+
+- **The judge:** one call. The reply's `message.content` is JSON,
+  `{"judgments": [{"listing_id": "...", "label": "same_new", "reason": "a few words"}, ...]}`,
+  with labels from `ComparableLabel`. IDs the judge wasn't given are dropped.
+- **The partner subagent:** a tool loop in the OpenAI shape. It offers a function tool named
+  `search_catalog` with a `query` argument (you may add arguments and tools); each search's
+  results go back to the model as a `tool` message answering that call's ID. It ends at a reply
+  without tool calls whose `message.content` is JSON,
+  `{"query_understood": "...", "text": "...", "partner_ids": ["..."]}`, or at a limit
+  (`max_steps`, `max_catalog_calls` in `PartnerLimits`), which still returns a `PartnerReport`.
+  The report's records come only from catalog results, never from IDs the model invents.
+- **`price_stats`** makes no model calls besides the judge's.
+
+The exact wording is in the docstrings of `src/nackshop/pricing/judge.py` and
+`src/nackshop/partners/subagent.py`, and in the tests. To change a shape, propose it in a "Note
+for the lead" in your pull request.
 
 **Contracts** (read-only):
 

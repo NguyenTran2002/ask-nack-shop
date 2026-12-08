@@ -33,18 +33,16 @@ and never rename an entry point or change its signature: other seats and the age
 `nackshop.testing` has `FakeEmbedder`, `ScriptedLLM`, `FakePartnerCatalog`, `FixtureRetriever`,
 `simple_document` and fixture loaders (`fixture_records`, ...); test data is in `fixtures/`.
 
-**Local Atlas** (needs Docker; the Retrieval seat's tests use it): `make up` starts it on
-`localhost:27019`, then `make test-atlas` runs the tests marked `atlas`; `make down` stops it.
-Without it those tests skip with `NEEDS ATLAS-LOCAL: run make up`.
+**Local Atlas** (Docker Engine 25 or newer; the Retrieval seat's tests use it): `make up` starts
+it on `localhost:27019`, then `make test-atlas` runs the tests marked `atlas`; `make down` stops
+it; `make down-clean` also deletes its data. Without it, they skip: `NEEDS ATLAS-LOCAL: run make up`.
 
 **Data** (under `data/`, git-ignored):
 - `make raw-2020`: the pinned 2020 file to `data/raw/2020/0000.parquet`, hash checked.
-- `make raw-2023`: the selected 2023 raw records to `data/raw/2023/`, from the repo's private
-  release (needs `gh auth login`). They arrive with `manifests/extended-2023.csv`, once the 2023
-  selection finishes.
-- Photos (`data/images/project/<id>.jpg`, `data/images/extended/<id>.jpg`) come from the
-  Retrieval seat's download (`docs/seats/retrieval.md`). Tests use the synthetic photos in
-  `fixtures/images/`.
+- `make raw-2023`: the raw records of the 75,000 products in `manifests/extended-2023.csv` to
+  `data/raw/2023/`, from the repo's private release (needs `gh auth login`), hash checked.
+- Photos (`data/images/project/<id>.jpg`, `data/images/extended/<id>.jpg`): the Retrieval seat's
+  download (`docs/seats/retrieval.md`). Tests use the synthetic photos in `fixtures/images/`.
 
 ## 1. Start of every session
 
@@ -101,11 +99,12 @@ Update it at stopping points and before the session ends. Their edits win.
 
 ## 5. Setup, done for them
 
-1. Check `git --version`, `git config user.name` and `user.email` (set both if empty, or the
-   first commit fails), `make --version`, `uv --version` and `gh auth status`. If one is missing,
-   walk them through installing it for their OS (make: macOS `xcode-select --install`, Windows:
-   work inside WSL; uv: docs.astral.sh/uv; GitHub CLI: cli.github.com, then `gh auth login`).
-   Docker (`docker info`) is needed only for local Atlas (`make up`); Adi's first mission doesn't.
+1. Check `git --version`, `git config user.name` and `git config user.email` (set both if empty,
+   or the first commit fails), `make --version`, `uv --version` and `gh auth status`. If one is
+   missing, walk them through installing it for their OS (make: macOS `xcode-select --install`,
+   Windows: work inside WSL; uv: docs.astral.sh/uv; GitHub CLI: cli.github.com, then
+   `gh auth login`). Docker (`docker info`; Engine 25 or newer) is needed only for local Atlas
+   (`make up`); Adi's first mission doesn't need it.
 2. They cloned the repo to get here (after accepting Nguyen's GitHub invite). Then
    `git switch -c <their branch>` (or switch to it if it exists on origin) and
    `git push -u origin <their branch>` once there's a first commit.
@@ -118,11 +117,11 @@ Update it at stopping points and before the session ends. Their edits win.
 ## 6. Git, handled for them
 
 - Work on their seat branch; commit as you go with clear messages; push the branch.
-- Each seat writes only in its own folders: code in `src/nackshop/<area>/`, unit tests in
-  `tests/unit/<area>/`, reports (and one-off scripts) in `reports/<area>/`. Areas: `catalogs`,
-  `retrieval`, and `pricing` plus `partners` for Prices & Partners (reports: `reports/partners/`).
-  Never add files at the repo root or in `tools/`. CI's `folders` check fails a pull request that
-  touches anything outside the seat's folders (`ARCHITECTURE.md` 12.1).
+- Each seat writes only in its own folders: code in `src/nackshop/<area>/` and unit tests in
+  `tests/unit/<area>/` (areas: `catalogs`, `retrieval`, and both `pricing` and `partners` for
+  Prices & Partners); reports and one-off scripts in `reports/catalogs/`, `reports/retrieval/` or
+  `reports/partners/` (never `reports/pricing/`). Never add files at the repo root or in `tools/`.
+  CI's `folders` check fails a pull request touching anything else (`ARCHITECTURE.md` 12.1).
 - Before pushing: `make lint test` (CI runs the same; `make fmt` fixes formatting), then
   `uv run tools/check_folders.py --branch "$(git branch --show-current)"`.
 - Open a pull request with `gh pr create` when a mission or milestone is done: what changed, the
