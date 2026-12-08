@@ -1,0 +1,35 @@
+/* The Start page (a fresh conversation): the wordmark, the tagline, a hint and three example slips, centered
+   between the header band and the composer. Ported from the mockup (CSS 195–203, the ink-in 288–295). */
+
+.start { position: absolute; inset: 78px 0 120px; z-index: 3; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; text-align: center; }
+.start-word { font: 600 78px/1 var(--serif); letter-spacing: .005em; }
+.start-tag { margin-top: 18px; font: 400 21px/1.4 var(--serif); color: var(--ink2); }
+.start-hint { margin-top: 44px; font: 400 13px/1 var(--sans); color: var(--ink3); }
+
+/* The example slips: washi laid by hand, each at its own small angle. The settle animation is on the li, so the
+   button keeps its rotation; hover lifts with `translate`, which composes with the rotation. */
+.examples { margin-top: 16px; display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.examples button { padding: 10px 16px; font: 500 14px/1 var(--serif); color: var(--ink); transition: translate .6s var(--soak); }
+.examples button:hover { translate: 0 -2px; }
+.examples li:nth-child(1) button { transform: rotate(-.7deg); }
+.examples li:nth-child(3) button { transform: rotate(.5deg); }
+
+/* The photo slip: a small question slip, the photo in a white mount tipped as in the thread's slip, then the text.
+   It stands a little taller than its neighbours, so the row centers the slips on one line. (Without its photo, a
+   photo that failed to load, it is a plain slip again.) */
+.examples { align-items: center; }
+.examples button:has(.start-thumb) { display: inline-flex; align-items: center; gap: 11px; padding: 5px 16px 5px 5px; vertical-align: top; }
+.start-thumb { flex: none; width: 30px; height: 30px; object-fit: cover; background: var(--mount);
+  border: 3px solid var(--mount); transform: rotate(-2.5deg); box-shadow: 0 1px 2px rgba(var(--sh), .2); }
+
+/* The ink-in, every time the page appears: the wordmark, tagline and hint soak in, the slips settle onto the
+   page one after another, and the composer rises into place. */
+.start .start-word { animation: soak 1s var(--soak) .05s both; }
+.start .start-tag { animation: soak 1s var(--soak) .18s both; }
+.start .start-hint { animation: soak .8s var(--soak) .32s both; }
+.start .examples li { animation: settle .9s var(--soak) both; }
+.start .examples li:nth-child(1) { animation-delay: .42s; }
+.start .examples li:nth-child(2) { animation-delay: .5s; }
+.start .examples li:nth-child(3) { animation-delay: .58s; }
+.stage[data-stage="start"] .composer { animation: rise .8s var(--soak) .3s both; }

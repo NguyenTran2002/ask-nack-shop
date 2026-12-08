@@ -74,6 +74,7 @@ export default function App({ transport, initial }: { transport?: Transport; ini
           replay={null}
           inputRef={inputRef}
           partnersReady={partnersReady}
+          preparing={session.preparing}
         />
       )}
       <Sheet
