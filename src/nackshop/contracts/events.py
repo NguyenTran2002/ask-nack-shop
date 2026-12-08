@@ -8,6 +8,19 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from nackshop.contracts.partners import SignedPartnerReport
 from nackshop.contracts.products import Catalog
 
+ErrorCode = Literal[
+    "internal",
+    "bad_request",
+    "bad_state",
+    "bad_photo",
+    "too_long",
+    "photo_too_large",
+    "rate_limited",
+    "budget_exhausted",
+    "partner_limit",
+    "unavailable",
+]
+
 
 class StepEvent(BaseModel):
     """A progress line for the UI ("Searching the catalog")."""
@@ -72,6 +85,15 @@ class PartnerReportEvent(BaseModel):
     report: SignedPartnerReport
 
 
+class StateEvent(BaseModel):
+    """The signed conversation state token, emitted once per successful turn, just before `done`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["state"] = "state"
+    state: str = Field(min_length=1)
+
+
 class DoneEvent(BaseModel):
     """The turn finished; what it cost."""
 
@@ -79,15 +101,17 @@ class DoneEvent(BaseModel):
 
     type: Literal["done"] = "done"
     cost_usd: float = Field(ge=0, allow_inf_nan=False)
+    trace_id: str | None = None
 
 
 class ErrorEvent(BaseModel):
-    """The turn failed; a message safe to show the shopper."""
+    """The turn failed; a message safe to show the shopper, and a code the UI can act on."""
 
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["error"] = "error"
     message: str
+    code: ErrorCode = "internal"
 
 
 Event = Annotated[
@@ -98,6 +122,7 @@ Event = Annotated[
     | CitationEvent
     | SuggestPartnersEvent
     | PartnerReportEvent
+    | StateEvent
     | DoneEvent
     | ErrorEvent,
     Field(discriminator="type"),

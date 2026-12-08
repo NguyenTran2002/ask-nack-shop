@@ -19,7 +19,7 @@ fmt:  ## Ruff autofix and format
 test:  ## Every test, offline (no network, no paid calls; atlas tests skip without make up)
 	uv run pytest
 
-progress:  ## Unfinished work per seat: acceptance tests, @stub entry points [SEAT=cecilia|adi|kevin]
+progress:  ## Unfinished work per seat: acceptance tests, @stub entry points [SEAT=cecilia|adi|kevin|lead]
 	@uv run tools/progress.py $(if $(SEAT),--seat $(SEAT))
 
 # Local Atlas (docker-compose.yml): one container, waited on through its healthcheck.

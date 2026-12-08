@@ -25,6 +25,58 @@ def test_defaults(monkeypatch):
     assert all(getattr(s, key) is None for key in KEYS)
 
 
+def test_agent_and_api_defaults():
+    s = Settings()
+    assert s.agent_model == "qwen/qwen4-35b-a3b" and s.max_steps == 20
+    assert (s.rate_per_minute, s.rate_per_ten_minutes, s.rate_per_hour) == (20, 100, 200)
+    assert (s.daily_budget_usd, s.weekly_budget_usd, s.monthly_budget_usd) == (5.0, 10.0, 15.0)
+    assert (s.max_message_chars, s.max_history) == (2000, 20)
+    assert s.state_secret is None  # hidden in tests
+
+
+def test_routing_and_limit_defaults():
+    s = Settings()
+    assert s.openrouter_provider_order == ["primeintellect/flex", "venice", "akashml"]
+    assert s.openrouter_quantizations == ["fp8", "bf16"]
+    assert s.openrouter_require_parameters and s.openrouter_allow_fallbacks
+    assert (s.agent_max_tokens, s.model_timeout_s) == (8192, 60.0)
+    assert (s.agent_temperature, s.agent_reasoning_effort) == (None, None)
+    assert (s.agent_price_in_per_mtok, s.agent_price_out_per_mtok) == (0.06, 0.36)
+    assert (s.tool_timeout_s, s.turn_timeout_s) == (15.0, 180.0)
+    assert (s.answer_repairs, s.record_text_chars, s.max_partner_runs) == (1, 2000, 5)
+    assert s.partner_profile_url is None
+    assert (s.max_history_chars, s.max_photo_bytes) == (40_000, 5_000_000)
+    assert (s.max_photo_pixels, s.max_photo_side_px, s.photo_max_side_px) == (
+        16_000_000,
+        4096,
+        1024,
+    )
+    assert (s.max_state_bytes, s.max_request_bytes) == (262_144, 8_000_000)
+    assert (s.rate_per_day, s.budget_refresh_s) == (600, 60)
+    assert s.timezone == "America/Chicago"
+
+
+def test_state_secret_is_secret(monkeypatch):
+    monkeypatch.setenv("STATE_SECRET", "not-a-real-secret")
+    s = Settings()
+    assert isinstance(s.state_secret, SecretStr)
+    assert "not-a-real-secret" not in repr(s)
+
+
+def test_cors_origin_list_splits_and_trims(monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", " http://a.test ,http://b.test,, ")
+    assert Settings().cors_origin_list == ["http://a.test", "http://b.test"]
+    monkeypatch.delenv("CORS_ORIGINS")
+    assert "http://localhost:5173" in Settings().cors_origin_list
+
+
+def test_today_is_a_date_in_the_settings_timezone(monkeypatch):
+    monkeypatch.setenv("TIMEZONE", "Pacific/Kiritimati")
+    kiritimati = Settings().today()
+    monkeypatch.setenv("TIMEZONE", "Pacific/Pago_Pago")
+    assert (kiritimati - Settings().today()).days in (1, 2)
+
+
 def test_env_overrides_li_base_url(monkeypatch):
     monkeypatch.setenv("LI_BASE_URL", "http://127.0.0.1:9999")
     assert get_settings().li_base_url == "http://127.0.0.1:9999"

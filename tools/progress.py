@@ -1,6 +1,6 @@
 """Each seat's unfinished work: acceptance-test counts and the entry points still marked @stub.
 
-Usage (from the repo root; `make progress [SEAT=cecilia|adi|kevin]`):
+Usage (from the repo root; `make progress [SEAT=cecilia|adi|kevin|lead]`):
 
     uv run tools/progress.py [--seat cecilia|adi|kevin|lead|<area>]
 
@@ -34,19 +34,31 @@ ROOT = Path(__file__).resolve().parent.parent
 ACCEPTANCE = Path("tests") / "acceptance"
 NEEDS_ATLAS_PREFIX = "NEEDS ATLAS-LOCAL"  # tests/conftest.py's skip reason
 
-AREAS: tuple[str, ...] = ("catalogs", "retrieval", "pricing", "partners", "platform")
+AREAS: tuple[str, ...] = (
+    "catalogs",
+    "retrieval",
+    "pricing",
+    "partners",
+    "platform",
+    "agent",
+    "api",
+    "ledger",
+)
 AREA_SEAT: dict[str, str] = {
     "catalogs": "cecilia",
     "retrieval": "adi",
     "pricing": "kevin",
     "partners": "kevin",
     "platform": "lead",
+    "agent": "lead",
+    "api": "lead",
+    "ledger": "lead",
 }
 SEAT_AREAS: dict[str, tuple[str, ...]] = {
     "cecilia": ("catalogs",),
     "adi": ("retrieval",),
     "kevin": ("pricing", "partners"),
-    "lead": ("platform",),
+    "lead": ("platform", "agent", "api", "ledger"),
 }
 AREA_PACKAGES: dict[str, tuple[str, ...]] = {
     "catalogs": ("nackshop.catalogs",),
@@ -54,6 +66,9 @@ AREA_PACKAGES: dict[str, tuple[str, ...]] = {
     "pricing": ("nackshop.pricing",),
     "partners": ("nackshop.partners",),
     "platform": (),
+    "agent": ("nackshop.agent",),
+    "api": ("nackshop.api",),
+    "ledger": ("nackshop.ledger",),
 }
 PYTEST_COMPLETED = {0, 1, 5}  # all passed; some failed; nothing collected
 

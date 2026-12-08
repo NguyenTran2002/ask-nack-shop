@@ -22,6 +22,7 @@ KEY_VARS = (
     "VOYAGE_API_KEY",
     "OPENROUTER_API_KEY",
     "LI_API_KEY",
+    "STATE_SECRET",
 )
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 NEEDS_ATLAS = "NEEDS ATLAS-LOCAL: run make up"

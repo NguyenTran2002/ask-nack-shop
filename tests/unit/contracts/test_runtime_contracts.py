@@ -13,6 +13,7 @@ from nackshop.contracts.events import (
     DoneEvent,
     ErrorEvent,
     PartnerReportEvent,
+    StateEvent,
     StepEvent,
     SuggestPartnersEvent,
     TextEvent,
@@ -20,7 +21,7 @@ from nackshop.contracts.events import (
     ToolResultEvent,
     parse_event,
 )
-from nackshop.contracts.ledger import LedgerEntry
+from nackshop.contracts.ledger import Ledger, LedgerEntry
 from nackshop.contracts.llm import ChatClient
 from nackshop.contracts.partners import (
     PartnerCatalog,
@@ -314,6 +315,7 @@ EVENTS = [
     CitationEvent(product_id="gid://shopify/p/1", catalog="partner"),
     SuggestPartnersEvent(reason="We don't carry that brand."),
     PartnerReportEvent(report=SignedPartnerReport(report=report(2), signature="sig")),
+    StateEvent(state="tok"),
     DoneEvent(cost_usd=0.0031),
     ErrorEvent(message="The model timed out."),
 ]
@@ -334,6 +336,7 @@ def test_every_event_type_is_covered():
         "citation",
         "suggest_partners",
         "partner_report",
+        "state",
         "done",
         "error",
     }
@@ -342,6 +345,21 @@ def test_every_event_type_is_covered():
 def test_parse_event_rejects_an_unknown_type():
     with pytest.raises(ValidationError):
         parse_event({"type": "nope", "label": "x"})
+
+
+def test_error_event_code_defaults_to_internal():
+    assert ErrorEvent(message="x").code == "internal"
+    with pytest.raises(ValidationError):
+        ErrorEvent(message="x", code="nope")
+
+
+def test_done_event_trace_id_is_optional():
+    assert DoneEvent(cost_usd=0).trace_id is None
+
+
+def test_state_event_needs_a_token():
+    with pytest.raises(ValidationError):
+        StateEvent(state="")
 
 
 # --- ledger --------------------------------------------------------------------------------
@@ -362,6 +380,28 @@ def test_ledger_entry_defaults_and_free_calls_cost_nothing():
     assert (entry.input_tokens, entry.output_tokens, entry.pixels) == (0, 0, 0)
     with pytest.raises(ValidationError, match="free"):
         LedgerEntry(**(fields | {"cost_usd": 0.01}))
+
+
+def test_ledger_entry_trace_id_is_optional_and_ledger_is_structural():
+    class _L:
+        def record(self, entry): ...
+
+        def spend_by_day(self, since, tz):
+            return {}
+
+    assert isinstance(_L(), Ledger)
+    assert not isinstance(_Retriever(), Ledger)
+    entry = LedgerEntry(
+        time=WHEN,
+        who="agent",
+        purpose="answer",
+        provider="roar",
+        model="m",
+        request_id=None,
+        cost_usd=0,
+        cost_source="free",
+    )
+    assert entry.trace_id is None
 
 
 # --- protocols -----------------------------------------------------------------------------

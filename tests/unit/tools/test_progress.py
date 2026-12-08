@@ -98,9 +98,12 @@ def test_only_the_areas_asked_for_are_filled(tmp_path):
         ("cecilia", ("catalogs",)),
         ("Adi", ("retrieval",)),
         ("kevin", ("pricing", "partners")),
-        ("lead", ("platform",)),
+        ("lead", ("platform", "agent", "api", "ledger")),
         ("pricing", ("pricing",)),
-        (None, ("catalogs", "retrieval", "pricing", "partners", "platform")),
+        (
+            None,
+            ("catalogs", "retrieval", "pricing", "partners", "platform", "agent", "api", "ledger"),
+        ),
     ],
 )
 def test_seat_names_map_to_areas(seat, areas):
