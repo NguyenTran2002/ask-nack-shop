@@ -5,14 +5,17 @@ The scripted model speaks the subagent's protocol: it calls a `search_catalog` t
 `query`) and ends with a reply without tool calls whose content is
 `{"query_understood": ..., "text": ..., "partner_ids": [...]}`. Records in the report come only
 from the catalog's results, never from the model's text; a run that hits a limit still returns a
-report. `ShopifyCatalogClient` has no acceptance test until real responses are recorded.
-Skips with `STUB:` while `run_partner_search` is a stub.
+report. Every run gets a deterministic `FakeJudge` as `judge`, so the scripted replies cover only
+the search loop, and the subagent may judge offers as often as it likes (zero times included).
+`ShopifyCatalogClient` has no acceptance test until real responses are recorded. Skips with
+`STUB:` while `run_partner_search` is a stub.
 """
 
 import json
 from typing import Any
 
 from nackshop.contracts.partners import PartnerLimits, PartnerProduct, PartnerReport
+from nackshop.contracts.pricing import MAX_JUDGE_CANDIDATES, JudgedListing, Listing
 from nackshop.partners.subagent import run_partner_search
 from nackshop.testing import FakePartnerCatalog, ScriptedLLM, ScriptedReply
 from nackshop.testing import fixture_partner_products as partner_products
@@ -31,6 +34,40 @@ ENDLESS = (
     "blue sticker pack vinyl wooden rainbow stacker pieces solar system jigsaw puzzle adjustable "
     "inline skates green plush moth"
 ).split()
+
+
+class FakeJudge:
+    """Stands in for `judge_comparables`: listings of the Sweatsaver helmet are the same product
+    (used when the listing says used or refurbished), the rest `not_comparable`. Like the real
+    judge, it takes at most MAX_JUDGE_CANDIDATES candidates. Records every call."""
+
+    def __init__(self):
+        self.calls: list[tuple[Listing, list[Listing], str | None]] = []
+
+    def __call__(
+        self, target: Listing, candidates: list[Listing], context: str | None
+    ) -> list[JudgedListing]:
+        if len(candidates) > MAX_JUDGE_CANDIDATES:
+            raise ValueError(f"{len(candidates)} candidates, above {MAX_JUDGE_CANDIDATES}")
+        self.calls.append((target, list(candidates), context))
+        return [
+            JudgedListing(listing_id=c.listing_id, label=_label(c), reason="fake judge")
+            for c in candidates
+        ]
+
+
+def _label(listing: Listing) -> str:
+    if "sweatsaver" not in listing.title.lower():
+        return "not_comparable"
+    used = any(word in (listing.condition_hint or "").lower() for word in ("used", "refurb"))
+    return "same_used" if used else "same_new"
+
+
+def _run(llm: ScriptedLLM, catalog: FakePartnerCatalog, limits: PartnerLimits) -> PartnerReport:
+    """One run on the conversation and question above, no shopper photo, a fresh FakeJudge."""
+    return run_partner_search(
+        HISTORY, QUESTION, None, llm, catalog, limits, model=MODEL, judge=FakeJudge()
+    )
 
 
 def _search(query: str) -> ScriptedReply:
@@ -65,7 +102,7 @@ def test_one_search_then_a_report():
     catalog = FakePartnerCatalog(partner_products())
     limits = PartnerLimits()
 
-    report = run_partner_search(HISTORY, QUESTION, None, llm, catalog, limits, model=MODEL)
+    report = _run(llm, catalog, limits)
 
     assert isinstance(report, PartnerReport)
     assert report.query_understood.strip()
@@ -82,7 +119,7 @@ def test_the_model_gets_the_question_the_tool_and_its_results():
     llm = ScriptedLLM([_search(QUERY), _final(["fx-p1"])])
     catalog = FakePartnerCatalog(partner_products())
 
-    run_partner_search(HISTORY, QUESTION, None, llm, catalog, PartnerLimits(), model=MODEL)
+    _run(llm, catalog, PartnerLimits())
 
     assert len(llm.requests) == 2
     assert all(request["model"] == MODEL for request in llm.requests)
@@ -103,7 +140,7 @@ def test_a_model_that_keeps_searching_stops_at_max_catalog_calls():
     catalog = FakePartnerCatalog(partner_products())
     limits = PartnerLimits(max_steps=20, max_catalog_calls=3)
 
-    report = run_partner_search(HISTORY, QUESTION, None, llm, catalog, limits, model=MODEL)
+    report = _run(llm, catalog, limits)
 
     assert isinstance(report, PartnerReport)
     assert catalog.calls == limits.max_catalog_calls
@@ -118,7 +155,7 @@ def test_a_model_that_keeps_searching_stops_at_max_steps():
     catalog = FakePartnerCatalog(partner_products())
     limits = PartnerLimits(max_steps=3, max_catalog_calls=20)
 
-    report = run_partner_search(HISTORY, QUESTION, None, llm, catalog, limits, model=MODEL)
+    report = _run(llm, catalog, limits)
 
     assert isinstance(report, PartnerReport)
     assert len(llm.requests) <= limits.max_steps + 1  # one wrap-up call allowed

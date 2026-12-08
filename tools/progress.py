@@ -2,14 +2,15 @@
 
 Usage (from the repo root; `make progress [SEAT=cecilia|adi|kevin]`):
 
-    uv run tools/progress.py [--seat cecilia|adi|kevin|<area>]
+    uv run tools/progress.py [--seat cecilia|adi|kevin|lead|<area>]
 
 Runs `pytest tests/acceptance -q -rs` in a subprocess (only the seat's areas with --seat) and
-prints, per area: passed; failed (failures and errors); `STUB:` skips, which are unfinished work
-and never passes; `NEEDS ATLAS-LOCAL` skips (start local Atlas with `make up`, then run this
-again); other skips. Then the entry points still marked `@stub`, found by importing every module
-of the area's package and checking `is_stub` on its public names, so a stub without an acceptance
-test (like `ShopifyCatalogClient`) counts too. Standard library only, plus pytest; it runs in the
+prints, per area: passed; failed (failures, errors, and test modules that could not be loaded,
+whose tests then can't run); `STUB:` skips, which are unfinished work and never passes;
+`NEEDS ATLAS-LOCAL` skips (start local Atlas with `make up`, then run this again); other skips.
+Then the entry points still marked `@stub`, found by importing every module of the area's package
+and checking `is_stub` on its public names, so a stub without an acceptance test (like
+`ShopifyCatalogClient`) counts too. Standard library only, plus pytest; it runs in the
 project's environment (`uv run`), because it imports `nackshop`.
 
 Exit status 0 when the report is complete, failing tests included; 1 when pytest itself could not
@@ -45,6 +46,7 @@ SEAT_AREAS: dict[str, tuple[str, ...]] = {
     "cecilia": ("catalogs",),
     "adi": ("retrieval",),
     "kevin": ("pricing", "partners"),
+    "lead": ("platform",),
 }
 AREA_PACKAGES: dict[str, tuple[str, ...]] = {
     "catalogs": ("nackshop.catalogs",),
@@ -59,7 +61,7 @@ PYTEST_COMPLETED = {0, 1, 5}  # all passed; some failed; nothing collected
 @dataclass
 class AreaReport:
     passed: int = 0
-    failed: int = 0
+    failed: int = 0  # failures, errors, and test modules that could not be loaded
     stub_skips: int = 0
     atlas_skips: int = 0
     other_skips: int = 0
@@ -77,7 +79,7 @@ def areas_for(seat: str | None) -> tuple[str, ...]:
         return SEAT_AREAS[key]
     if key in AREAS:
         return (key,)
-    raise ValueError(f"unknown seat {seat!r}: use cecilia, adi or kevin, or an area {AREAS}")
+    raise ValueError(f"unknown seat {seat!r}: use cecilia, adi, kevin or lead, or an area {AREAS}")
 
 
 def run_acceptance_tests(areas: tuple[str, ...], junit: Path) -> subprocess.CompletedProcess:
@@ -97,24 +99,29 @@ def run_acceptance_tests(areas: tuple[str, ...], junit: Path) -> subprocess.Comp
     return subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
 
 
-def _area_and_label(classname: str, name: str) -> tuple[str | None, str]:
-    """The area of a JUnit test case (the folder under tests/acceptance/) and a short label."""
-    parts = classname.split(".")
+def _area_and_label(classname: str, name: str) -> tuple[str | None, str, bool]:
+    """The area of a JUnit test case (the folder under tests/acceptance/), a short label, and
+    whether it stands for a module that could not be loaded. pytest records such a module as a
+    case with an empty classname and the module's dotted path as its name."""
+    broken = not classname
+    parts = (name if broken else classname).split(".")
     if "acceptance" not in parts or parts.index("acceptance") + 1 >= len(parts):
-        return None, name
+        return None, name, broken
     at = parts.index("acceptance") + 1
-    module = ".".join(parts[at + 1 :])
-    return parts[at], f"{module}::{name}" if module else f"{name} (not collected)"
+    module = ".".join(parts[at + 1 :]) or parts[at]
+    if broken:
+        return parts[at], f"{module} (could not be loaded: none of its tests ran)", True
+    return parts[at], f"{module}::{name}", False
 
 
 def parse_junit(path: Path, reports: dict[str, AreaReport]) -> None:
     for case in ET.parse(path).getroot().iter("testcase"):
-        area, label = _area_and_label(case.get("classname") or "", case.get("name") or "?")
+        area, label, broken = _area_and_label(case.get("classname") or "", case.get("name") or "")
         if area not in reports:
             continue
         report = reports[area]
         skipped = case.find("skipped")
-        if case.find("failure") is not None or case.find("error") is not None:
+        if broken or case.find("failure") is not None or case.find("error") is not None:
             report.failed += 1
             report.failing.append(label)
         elif skipped is not None:
@@ -175,7 +182,8 @@ def render(reports: dict[str, AreaReport]) -> str:
         )
     lines += [
         "",
-        "STUB: skips and @stub entry points are unfinished work, never passes.",
+        "STUB: skips and @stub entry points are unfinished work, never passes. A test module that",
+        "could not be loaded counts as one failure; its tests are not counted until it loads.",
     ]
     for area, r in reports.items():
         if not (r.stubs or r.failing or r.import_errors):
@@ -194,7 +202,7 @@ def render(reports: dict[str, AreaReport]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--seat", help="cecilia, adi or kevin (or an area name); default: all")
+    parser.add_argument("--seat", help="cecilia, adi, kevin or lead (or an area); default: all")
     args = parser.parse_args(argv)
     try:
         areas = areas_for(args.seat)

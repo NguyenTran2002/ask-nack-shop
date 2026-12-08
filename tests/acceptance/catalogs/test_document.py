@@ -1,13 +1,15 @@
 """Acceptance: the Catalogs seat's document builder, `render_document`.
 
 The text it renders is what gets embedded, keyword-indexed and read by the model (ARCHITECTURE.md
-4.3). Which fields go in, and how each is written, is the seat's (the field-combination study);
-these tests check only that it is deterministic, keeps the title, never leaks missing values as
-"nan" or "None", reacts to `fields`, and shows a price with its listing year. Skips with `STUB:`
-while `render_document` is a stub.
+4.3). Which fields go in by default (`DEFAULT_FIELDS`), and how each is written, is the seat's
+(the field-combination study); these tests check only that it is deterministic, keeps the title,
+never leaks missing values as "nan" or "None", reacts to `fields`, and shows a price with its
+listing year. Text is compared after NFKC normalization and with whitespace collapsed. Skips with
+`STUB:` while `render_document` is a stub.
 """
 
 import re
+import unicodedata
 from datetime import UTC, datetime
 from typing import get_args
 
@@ -56,7 +58,7 @@ SPARSE = [
 
 
 def _squash(text: str) -> str:
-    return " ".join(text.split())
+    return " ".join(unicodedata.normalize("NFKC", text).split())
 
 
 def _fixture_pairs() -> list[tuple[ProductRecord, ColorRecord]]:
@@ -65,7 +67,16 @@ def _fixture_pairs() -> list[tuple[ProductRecord, ColorRecord]]:
     return [(record, colors[record.id]) for record in records]
 
 
-def test_the_doc_fields_are_the_contracts():
+def _has(record: ProductRecord, color: ColorRecord | None, field: DocField) -> bool:
+    """Whether the record (or its color row) has a value for `field`."""
+    if field == "color":
+        return color is not None and color.color_primary is not None
+    attribute = {"category": "category_path"}.get(field, field)
+    return bool(getattr(record, attribute))
+
+
+def test_the_doc_fields_and_the_default():
+    """The default mix is the field study's to set: any non-empty choice that keeps the title."""
     skip_if_stub(render_document)
 
     assert set(ALL_FIELDS) == {
@@ -79,7 +90,12 @@ def test_the_doc_fields_are_the_contracts():
         "brand",
         "color",
     }
-    assert DEFAULT_FIELDS == ("title", "category", "about")
+    assert isinstance(DEFAULT_FIELDS, tuple) and DEFAULT_FIELDS
+    assert set(DEFAULT_FIELDS) <= set(ALL_FIELDS)
+    assert len(set(DEFAULT_FIELDS)) == len(DEFAULT_FIELDS)
+    assert "title" in DEFAULT_FIELDS
+    text = render_document(FULL, FULL_COLOR, DEFAULT_FIELDS)
+    assert isinstance(text, str) and _squash(FULL.title) in _squash(text)
 
 
 @pytest.mark.parametrize("fields", [DEFAULT_FIELDS, ALL_FIELDS, ("title",)], ids=str)
@@ -142,11 +158,12 @@ def test_the_text_changes_when_fields_change():
         if field != "title":
             with_field = render_document(FULL, FULL_COLOR, ("title", field))
             assert with_field != title_only, field
-    for record, color in _fixture_pairs():
-        if record.category_path and record.about:
-            assert render_document(record, color, DEFAULT_FIELDS) != render_document(
-                record, color, ("title",)
-            ), record.id
+    for record, color in _fixture_pairs():  # each field the record has changes its text
+        title_only = render_document(record, color, ("title",))
+        for field in ALL_FIELDS:
+            if field != "title" and _has(record, color, field):
+                with_field = render_document(record, color, ("title", field))
+                assert with_field != title_only, (record.id, field)
 
 
 def test_a_price_is_shown_with_its_listing_year():

@@ -7,6 +7,14 @@ the Catalogs seat; the databases are dropped at the end. Two extended products a
 a photo. How vectors are stored (int8 or float, 512 or 1,024 dimensions) is the seat's choice:
 everything is checked through `AtlasRetriever`. FakeEmbedder's vectors mean nothing, but they are
 exact: a query with a product's own document text, or its own photo, gets that product's vector.
+(Its title alone does not: a title query's vector is unrelated to the document's, so only the
+document text the build indexed is a query whose best match is certain.)
+
+Searches are checked only for: every hit passes the filters, the order fits the sort, at most `k`
+hits, and the product whose own document text (or photo) is the query comes back first. Whether
+a search drops weak matches, and how text relevance combines with a price or rating sort, is the
+seat's design: no test counts hits. Facets are checked against counts computed from the fixture
+records under the same filters, never against a search.
 
 The rules checked (`nackshop.testing.retriever.FixtureRetriever` follows the same ones):
 - Price filters overlap a product's range: `price_max` keeps `price.low <= max`, `price_min`
@@ -19,7 +27,8 @@ The rules checked (`nackshop.testing.retriever.FixtureRetriever` follows the sam
   `category_prefix`), brand and price band count each product once; a missing value is "unknown".
 
 Skips with `NEEDS ATLAS-LOCAL` when the container is down, and with `STUB:` while a target is a
-stub. A build that raises fails every test that needs it, with the traceback.
+stub. A build that raises, or whose indexes never become queryable, fails every test that needs
+it, with the reason.
 """
 
 import time
@@ -70,11 +79,11 @@ class Built:
     dbs: dict[Catalog, Database]
     embedder: FakeEmbedder
     stats: dict[Catalog, IndexStats]
-    error: str | None  # the traceback, when build_index raised
+    error: str | None  # what went wrong, with the traceback
 
     def require(self) -> "Built":
         if self.error is not None:
-            pytest.fail(f"build_index raised:\n{self.error}", pytrace=False)
+            pytest.fail(self.error, pytrace=False)
         return self
 
 
@@ -113,6 +122,7 @@ def built() -> Iterator[Built]:
     stats: dict[Catalog, IndexStats] = {}
     error = None
     try:
+        step = "build_index raised"
         try:
             for catalog in CATALOGS:
                 records = fixture_records(catalog)
@@ -126,10 +136,11 @@ def built() -> Iterator[Built]:
                     catalog=catalog,
                     render=simple_document,
                 )
+            step = "the search indexes build_index created never became queryable"
             for db in dbs.values():
                 _wait_until_queryable(db)
         except Exception:
-            error = traceback.format_exc()
+            error = f"{step}:\n{traceback.format_exc()}"
         yield Built(dbs=dbs, embedder=embedder, stats=stats, error=error)
     finally:
         for db in dbs.values():
@@ -244,10 +255,12 @@ def test_index_stats_count_every_product(built):
 def test_a_text_search_returns_hits_by_score_at_most_k(built, k):
     skip_if_stub(build_index, AtlasRetriever)
     retriever = _retriever(built)
+    pid = "B01MYTOKV8"  # one of five near-identical helmet titles
 
-    hits = _search(retriever, text="Triple Eight skateboarding helmet", k=k)
+    hits = _search(retriever, text=_doc(pid), k=k)
 
     assert 1 <= len(hits) <= k
+    assert hits[0].product_id == pid
     scores = [hit.score for hit in hits]
     assert scores == sorted(scores, reverse=True)
 
@@ -262,14 +275,13 @@ def test_a_text_search_returns_hits_by_score_at_most_k(built, k):
         "B0BQJGV4ZM",  # extended, built without a photo
     ],
 )
-def test_a_product_is_found_by_its_own_document_text(built, pid):
+def test_a_products_own_document_text_finds_it_first(built, pid):
     skip_if_stub(build_index, AtlasRetriever)
     retriever = _retriever(built)
-    filters = SearchFilters(catalogs=[RECORDS[pid].catalog])
 
-    hits = _search(retriever, text=_doc(pid), filters=filters, k=8)
-
-    assert pid in _ids(hits)
+    for filters in (SearchFilters(catalogs=[RECORDS[pid].catalog]), BOTH):
+        hits = _search(retriever, text=_doc(pid), filters=filters, k=8)
+        assert hits and hits[0].product_id == pid
 
 
 @pytest.mark.parametrize("pid", ["B01MYTOKV8", "B00M553N6G", "B0759QPP3J", "B09G7K3JWQ"])
@@ -293,9 +305,11 @@ def test_the_default_filters_search_the_project_catalog_only(built):
         _search(retriever, text=_doc(extended)),
         _search(retriever, image=_photo(extended)),
     ):
-        assert hits
-        assert {hit.catalog for hit in hits} == {"project-2020"}
+        assert {hit.catalog for hit in hits} <= {"project-2020"}
         assert extended not in _ids(hits)
+    project = "B01MYTOKV8"
+    assert _search(retriever, text=_doc(project))[0].product_id == project
+    assert _search(retriever, image=_photo(project))[0].product_id == project
     only_extended = _search(
         retriever, image=_photo(extended), filters=SearchFilters(catalogs=["extended-2023"])
     )
@@ -384,9 +398,9 @@ def test_filters_hold_for_every_hit(built, case):
         for hits in (by_text, by_photo):
             failing = [hit.product_id for hit in hits if not _passes(hit.product_id, case.filters)]
             assert not failing, f"hits that fail the filters: {failing}"
-        if pid in case.kept:
-            assert pid in _ids(by_text), pid
-            assert pid in NO_PHOTO or by_photo[0].product_id == pid, pid
+        if pid in case.kept:  # it passes the filters and is the query: first
+            assert by_text and by_text[0].product_id == pid, pid
+            assert pid in NO_PHOTO or (by_photo and by_photo[0].product_id == pid), pid
         else:
             assert pid not in _ids(by_text) + _ids(by_photo), pid
 
@@ -400,29 +414,42 @@ def _price_key(hit: Hit, sort: Sort) -> tuple:
     return (False, hit.price.low if sort == "price_asc" else -hit.price.low, hit.product_id)
 
 
+# Queries for the sort tests: products' own document texts (each certain to match at least its
+# product: priced, a range, unpriced, rated, unrated) and two plain phrases.
+SORT_QUERIES: tuple[str, ...] = (
+    *(_doc(pid) for pid in ("B01MYTOKV8", "B0759QPP3J", "B07SPV6B1F", "B07LB5K5LC")),
+    *(_doc(pid) for pid in ("B09G7K3JWQ", "B0BGXFZDBH", "B081HGCSTV")),
+    "Toys & Games",
+    "helmet",
+)
+
+
 @pytest.mark.parametrize("sort", ["price_asc", "price_desc"])
 def test_price_sorts_by_low_price_then_id_unpriced_last(built, sort):
     skip_if_stub(build_index, AtlasRetriever)
     retriever = _retriever(built)
 
     for filters in (SearchFilters(), BOTH):
-        hits = _search(retriever, text="toy", filters=filters, sort=sort)
-        assert len(hits) >= 10
-        keys = [_price_key(hit, sort) for hit in hits]
-        assert keys == sorted(keys)
+        for text in SORT_QUERIES:
+            hits = _search(retriever, text=text, filters=filters, sort=sort)
+            assert all(_passes(hit.product_id, filters) for hit in hits)
+            keys = [_price_key(hit, sort) for hit in hits]
+            assert keys == sorted(keys), text[:40]
+        own = _search(retriever, text=_doc("B01MYTOKV8"), filters=filters, sort=sort)
+        assert own, "a product's own document text matches at least that product"
 
 
 def test_rating_sort_puts_the_best_rated_first_unrated_last(built):
     skip_if_stub(build_index, AtlasRetriever)
     retriever = _retriever(built)
+    filters = SearchFilters(catalogs=["extended-2023"])
 
-    hits = _search(
-        retriever, text="toy", filters=SearchFilters(catalogs=["extended-2023"]), sort="rating"
-    )
-
-    assert len(hits) >= 10
-    keys = [(hit.rating is None, -(hit.rating or 0.0)) for hit in hits]
-    assert keys == sorted(keys)
+    for text in SORT_QUERIES:
+        hits = _search(retriever, text=text, filters=filters, sort="rating")
+        assert all(_passes(hit.product_id, filters) for hit in hits)
+        keys = [(hit.rating is None, -(hit.rating or 0.0)) for hit in hits]
+        assert keys == sorted(keys), text[:40]
+    assert _search(retriever, text=_doc("B09G7K3JWQ"), filters=filters, sort="rating")
 
 
 # --- get_products -----------------------------------------------------------------------------
@@ -461,7 +488,7 @@ def _counts(facets) -> dict[str, int]:
 
 
 @pytest.mark.parametrize("filters", FACET_FILTERS.values(), ids=FACET_FILTERS.keys())
-def test_color_facet_counts_match_color_searches(built, filters):
+def test_color_facet_counts_both_colors_of_each_product(built, filters):
     skip_if_stub(build_index, AtlasRetriever)
     retriever = _retriever(built)
     expected: Counter[str] = Counter()
@@ -472,9 +499,9 @@ def test_color_facet_counts_match_color_searches(built, filters):
     counts = _counts(retriever.facets(FacetRequest(field="color", filters=filters)))
 
     assert counts == dict(expected)
-    for value, count in counts.items():
+    for value, count in counts.items():  # what filtering on that color would keep
         narrowed = SearchFilters.model_validate(filters.model_dump() | {"colors": [value]})
-        assert len(_search(retriever, text="toy", filters=narrowed)) == count, value
+        assert count == len(_matching(narrowed)), value
 
 
 def _single_value(pid: str, field: str, prefix: list[str]) -> str:

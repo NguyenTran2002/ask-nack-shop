@@ -24,7 +24,7 @@ def build_index(
 ) -> IndexStats:
     """Load one catalog into `db`: each product's document (`render(record, its color row or
     None)`) and main photo (`image_for(product_id)`, None when there is none) embedded with
-    `embedder`, plus the vector and keyword indexes. Returns once the indexes are queryable.
+    `embedder`, plus the vector and keyword indexes. Returns once every product is searchable.
 
     Acceptance test: tests/acceptance/retrieval/test_index_and_search.py (`make test-atlas`).
     """

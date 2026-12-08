@@ -18,8 +18,9 @@ from nackshop.contracts.stub import stub
 @stub
 class AtlasRetriever:
     """The `Retriever` contract over the databases `build_index` loaded, one per catalog. Filters,
-    sorts and facets follow the rules in `nackshop.testing.retriever.FixtureRetriever`;
-    `get_products` keeps the order asked and drops unknown IDs.
+    sorts and facets follow F23 (`nackshop.testing.retriever.FixtureRetriever`); a search over
+    both catalogs ranks their hits together; `get_products` keeps the order asked and drops
+    unknown IDs.
 
     Acceptance test: tests/acceptance/retrieval/test_index_and_search.py (`make test-atlas`).
     """
