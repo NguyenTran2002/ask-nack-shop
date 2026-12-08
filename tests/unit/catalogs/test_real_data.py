@@ -1,0 +1,83 @@
+"""The builders on the real files: counts that must not drift. Each test skips when the file isn't
+downloaded (`make raw-2020`, `make raw-2023`), so CI and fresh clones are unaffected."""
+
+import gzip
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from nackshop.catalogs.document import render_document
+from nackshop.catalogs.extended import build_extended_records
+from nackshop.catalogs.project import build_project_records
+from nackshop.contracts.ids import image_path
+
+ROOT = Path(__file__).resolve().parents[3]
+RAW_2020 = ROOT / "data/raw/2020/0000.parquet"
+RAW_2023 = ROOT / "data/raw/2023/extended-2023-raw.jsonl.gz"
+ALL_FIELDS = ("title", "category", "about", "specs", "description", "price", "age", "brand")
+
+
+@pytest.fixture(scope="module")
+def records_2020():
+    if not RAW_2020.exists():
+        pytest.skip(f"{RAW_2020.relative_to(ROOT)} not downloaded (make raw-2020)")
+    return build_project_records(pd.read_parquet(RAW_2020))
+
+
+@pytest.fixture(scope="module")
+def records_2023():
+    if not RAW_2023.exists():
+        pytest.skip(f"{RAW_2023.relative_to(ROOT)} not downloaded (make raw-2023)")
+    with gzip.open(RAW_2023, "rt", encoding="utf-8") as handle:
+        raw = [json.loads(line) for line in handle]
+    return build_extended_records(raw, pd.read_csv(ROOT / "manifests/extended-2023.csv"))
+
+
+def test_the_2020_records_match_the_committed_product_list(records_2020):
+    manifest = pd.read_csv(ROOT / "manifests/project-2020.csv")
+
+    assert [r.id for r in records_2020] == list(manifest["product_id"])
+    photos = {r.id: r.main_image_url for r in records_2020}
+    for product_id, url in zip(manifest["product_id"], manifest["main_image_url"], strict=True):
+        assert photos[product_id] == (url if isinstance(url, str) else None), product_id
+
+
+def test_the_2020_coverage_counts_hold(records_2020):
+    assert len(records_2020) == 10_001
+    assert sum(r.price is not None for r in records_2020) == 9_838
+    assert sum(r.age is not None for r in records_2020) == 5_960
+    assert sum("age_raw" in r.extras for r in records_2020) == 11
+    assert sum(bool(r.category_path) for r in records_2020) == 9_171
+    assert sum(r.main_image_url is not None for r in records_2020) == 9_989
+
+
+def test_the_2023_records_match_the_manifest(records_2023):
+    manifest = pd.read_csv(ROOT / "manifests/extended-2023.csv")
+
+    assert [r.id for r in records_2023] == list(manifest["product_id"])
+    for record, count, url in zip(
+        records_2023, manifest["rating_number"], manifest["main_image_url"], strict=True
+    ):
+        assert record.rating_count == count
+        assert record.main_image_url == url
+        assert record.price is not None and record.price.listed_year == 2023
+
+
+def test_the_two_catalogs_share_no_product(records_2020, records_2023):
+    assert not {r.id for r in records_2020} & {r.id for r in records_2023}
+
+
+def test_every_id_has_a_safe_photo_path(records_2020, records_2023):
+    data_dir = Path("data")
+    for record in [*records_2020[:2000], *records_2023[:2000]]:
+        path = image_path(record.catalog, record.id, data_dir)
+        assert path.name == f"{record.id}.jpg" and path.parent.parent == data_dir / "images"
+
+
+def test_no_real_document_leaks_a_missing_value(records_2020, records_2023):
+    for record in [*records_2020[::7], *records_2023[::50]]:
+        text = render_document(record, None, ALL_FIELDS)
+        assert text.startswith(record.title), record.id
+        assert "<NA>" not in text and "NaN" not in text, record.id
