@@ -397,14 +397,14 @@ Prompt wording is taste work: the drafts below are deliberate, but the lead revi
     Then reply in one or two short sentences: what you added, anything a cart tool refused and why,
     the simulated total exactly as the cart tool gives it, and a short invitation to change anything
     (wanted here, unlike the stock offers of help your voice leaves out). Don't list every line: the
-    cart is open beside the conversation.
+    shopper can see the cart.
     ```
 
   - `PARTNER_FOLLOWUP_NOTE: str`. Draft:
 
     ```text
     The shopper pressed Partners, and the partner search has finished: its report is the last one
-    listed above, and the shopper sees its offers in a panel beside the conversation. Reply in one
+    listed above, and the shopper can see its offers. Reply in one
     to three sentences comparing those offers with what our store carries for the same need: price
     (ours with its listing year, theirs today), condition, and anything that sets one apart. Fetch
     any store product you mention with get_products, or find it with search, so its price is
@@ -633,7 +633,7 @@ def test_an_old_state_without_a_cart_is_accepted():
   - A partner card shows its lowest new USD offer; with none, the card has no price (never a used price); `price_raw` is null on partner cards; `offer_count` counts every offer.
   - `cart_add` adds to an existing line; `cart_remove` with a quantity takes that many out, and removes the line at zero. Partner IDs are looked up in the state's reports (latest first) before catalogs.
   - Parallel cart calls compose in call order; cart calls in a step that also runs `ask_partners` are refused, so a same-step report can't push the state past its limit.
-  - Every successful cart call makes the cart's products citable with their cards (verified state, like reports). The state's cart is not seeded into the evidence or the prompt: the model calls `cart_view`.
+  - Every successful cart call makes the cart's products citable with their cards (verified state, like reports). The state's cart is seeded into each turn's evidence (orchestrator ruling, Task 3): its products are citable with their cards and its unit prices, quantities, line totals and subtotal are evidence, so an answer can quote the cart without a cart tool call.
   - One `cart` event per change; refusal reasons hold no figures.
   - Turn notes sit at the very end of the system prompt (the static prefix stays cacheable).
   - The follow-up is a short `run_turn` with tools (search, `get_products`, `price_stats` and arithmetic; no `ask_partners`, no cart tools), capped by the new `followup_max_steps = 6`, metered as `partner_followup` on the request's one meter. The spec says "one more model call"; it can take two or three when it fetches a store product to quote its price. A failed follow-up gives a fixed sentence, and the report and state still arrive.
@@ -650,3 +650,4 @@ def test_an_old_state_without_a_cart_is_accepted():
 - The plan's choices are accepted as written (partner cards show the lowest new USD offer, else no price; `cart_add` adds to the quantity; partner IDs looked up in the state's reports first; cart calls refused in the same step as `ask_partners`; successful cart calls make their products citable; the follow-up may use the store's tools, `followup_max_steps = 6`; `/api/partners` requires the Partners press last; `/api/chat` refuses a Partners press and a photo with Checkout).
 - From the web UI plan (binding here too): cart tool step labels are "Adding to your cart", "Removing from your cart" and "Checking your cart"; an assistant message is never empty (a failed follow-up sends a fixed sentence); the UI trims history to 20 messages and 40,000 characters, so a `partners_on_at` beyond the user messages present must read as "partners were turned on earlier in this conversation", never fail; `/api/partners` accepts a photo with the Partners press and passes it to the partner search; every citation, follow-up ones included, carries its `card`.
 - Pre-flight rulings: when the partner follow-up gives up, the shopper sees `FOLLOWUP_FALLBACK_TEXT`, not `GAVE_UP_TEXT` (one keyword on `run_turn`). That text never names a screen position (the sheet is full-screen on narrow screens): "I found these offers at partner merchants today. Ask me to compare them with what we carry."
+- Task 3 review rulings: the cart tool descriptions, `CART_NOTE` and four refusal messages take the reviewer's rewrites (`.superpowers/sdd/2026-12-08-checkout-backend/task-3-review.md`); no model-facing text names a screen position ("beside the conversation", "on the right", "panel"); Task 4's drafts follow the same rule.
