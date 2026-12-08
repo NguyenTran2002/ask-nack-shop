@@ -1,0 +1,213 @@
+import { describe, expect, test } from "vitest";
+import type { ApiEvent } from "../api/types";
+import { cartChangeTurn, checkoutTurn, extendedTurn, HELMET_ANSWER, HELMET_Q, helmetTurn, partnersTurn } from "../demo/scripted";
+import { initialConversation, reduce, type Conversation } from "./conversation";
+
+const evs = (turn: { event: ApiEvent }[]) => turn.map((e) => e.event);
+function play(conv: Conversation, id: string, events: ApiEvent[]): Conversation {
+  return events.reduce((c, event) => reduce(c, { type: "event", id, event }), conv);
+}
+const send = (conv: Conversation, id: string, kind: "text" | "partners" | "checkout" = "text", text = "") =>
+  reduce(conv, { type: "send", turn: { id, kind, text } });
+const sent = send(initialConversation, "t1", "text", HELMET_Q);
+
+describe("the reducer", () => {
+  test("the scripted helmet turn ends done with its answer, cards in citation order and folded steps", () => {
+    const c = play(sent, "t1", evs(helmetTurn()));
+    const t = c.turns[0];
+    expect(t.status).toBe("done");
+    expect(t.steps.map((s) => [s.label, s.tool, s.summary, s.done])[0]).toEqual([
+      'Searching the store for "skateboard helmet"', "search", "6 products found", true,
+    ]);
+    expect(t.answer).toBe(HELMET_ANSWER);
+    expect(t.cards.map((k) => k.product_id)).toEqual(["B01MYTOKV8", "B00M553N6G", "B0714JQV6D"]);
+    expect(t.citations).toEqual(["B01MYTOKV8", "B00M553N6G", "B0714JQV6D"]);
+    expect(t.suggestPartners).toBe("Partners may have these helmets new today.");
+    expect(c.state).toBe("scripted-helmet");
+    expect(JSON.stringify(c)).not.toContain("cost");
+  });
+
+  test("a repeated citation adds its card once", () => {
+    const card = helmetTurn().flatMap((e) => (e.event.type === "citation" ? [e.event] : []))[0];
+    const c = play(sent, "t1", [card, card]);
+    expect(c.turns[0].citations).toEqual([card.product_id]);
+    expect(c.turns[0].cards).toHaveLength(1);
+  });
+
+  test("a citation without a card still counts as a citation", () => {
+    const c = play(sent, "t1", [{ type: "citation", product_id: "B01MYTOKV8", catalog: "project-2020" }]);
+    expect(c.turns[0].citations).toEqual(["B01MYTOKV8"]);
+    expect(c.turns[0].cards).toEqual([]);
+  });
+
+  test("a step without a tool call stays a label-only step", () => {
+    const c = play(sent, "t1", [
+      { type: "step", label: "Double-checking the numbers and sources" },
+      { type: "text", delta: "Fine." },
+      { type: "done", cost_usd: 0.002 },
+    ]);
+    expect(c.turns[0].steps).toEqual([{ label: "Double-checking the numbers and sources", done: true }]);
+  });
+
+  test("each tool call attaches to the step announced just before it", () => {
+    const c = play(sent, "t1", [
+      { type: "step", label: "A" },
+      { type: "tool_call", call_id: "a", name: "search", arguments: { text: "x" } },
+      { type: "step", label: "B" },
+      { type: "tool_call", call_id: "b", name: "price_stats", arguments: { product_id: "P" } },
+      { type: "tool_result", call_id: "b", name: "price_stats", summary: "3 comparable listings", product_ids: [] },
+      { type: "tool_result", call_id: "a", name: "search", summary: "2 products found", product_ids: [] },
+    ]);
+    expect(c.turns[0].steps).toEqual([
+      { label: "A", callId: "a", tool: "search", args: { text: "x" }, summary: "2 products found", done: true },
+      { label: "B", callId: "b", tool: "price_stats", args: { product_id: "P" }, summary: "3 comparable listings", done: true },
+    ]);
+  });
+
+  test("a tool call with no open step pushes a step labelled with the tool name", () => {
+    const c = play(sent, "t1", [
+      { type: "step", label: "A" },
+      { type: "tool_call", call_id: "a", name: "search", arguments: {} },
+      { type: "tool_call", call_id: "b", name: "facets", arguments: {} },
+    ]);
+    expect(c.turns[0].steps.map((s) => [s.label, s.callId])).toEqual([["A", "a"], ["facets", "b"]]);
+  });
+
+  test("a partners turn opens the partner sheet, turns partners on at its state event and keeps the follow-up as its answer", () => {
+    const c0 = send(initialConversation, "p1", "partners");
+    expect(c0.partnersOn).toBe(false);
+    const mid = play(c0, "p1", evs(partnersTurn()).slice(0, 2));
+    expect(mid.report).not.toBeNull();
+    expect(mid.reportTurnId).toBe("p1");
+    expect(mid.sheet).toEqual({ open: true, tab: "partners" });
+    expect(mid.partnersOn).toBe(false);
+    const c = play(c0, "p1", evs(partnersTurn()));
+    expect(c.partnersOn).toBe(true);
+    expect(c.turns[0].answer).toMatch(/^Partners have the All Black Sweatsaver/);
+    expect(c.turns[0].status).toBe("done");
+  });
+
+  test("a report from ask_partners inside a typed turn also opens the partner sheet", () => {
+    const report = evs(partnersTurn()).find((e) => e.type === "partner_report")!;
+    const c = play(sent, "t1", [report]);
+    expect(c.sheet).toEqual({ open: true, tab: "partners" });
+    expect(c.reportTurnId).toBe("t1");
+    expect(c.partnersOn).toBe(false);
+  });
+
+  test("a cart event replaces the cart and opens the sheet on the cart tab", () => {
+    const carts = evs(checkoutTurn()).filter((e) => e.type === "cart");
+    const c1 = send(initialConversation, "k1", "checkout");
+    const first = play(c1, "k1", [carts[0]]);
+    expect(first.sheet).toEqual({ open: true, tab: "cart" });
+    expect(first.cartTurnId).toBe("k1");
+    const second = play(first, "k1", [carts[1]]);
+    expect(second.cart?.lines).toHaveLength(2);
+    expect(second.cart?.subtotal).toBe(73.76);
+  });
+
+  test("with a report and a cart, the sheet opens on whichever changed last", () => {
+    const report = evs(partnersTurn()).find((e) => e.type === "partner_report")!;
+    const cart = evs(cartChangeTurn()).find((e) => e.type === "cart")!;
+    const a = play(play(sent, "t1", [report]), "t1", [cart]);
+    expect(a.sheet.tab).toBe("cart");
+    const b = play(play(sent, "t1", [cart]), "t1", [report]);
+    expect(b.sheet.tab).toBe("partners");
+    expect(b.cart).not.toBeNull();
+    expect(b.report).not.toBeNull();
+  });
+
+  test("an error event ends the turn with its code and leaves the state token unchanged", () => {
+    const withState = play(sent, "t1", evs(helmetTurn()));
+    const c = send(withState, "t2", "text", "again");
+    const failed = play(c, "t2", [{ type: "error", code: "rate_limited", message: "slow down" }]);
+    expect(failed.turns[1].status).toBe("error");
+    expect(failed.turns[1].error).toEqual({ code: "rate_limited", message: "slow down" });
+    expect(failed.state).toBe("scripted-helmet");
+  });
+
+  test("a turn that fails after a cart event puts the cart back as it was", () => {
+    const upToFirstCart = evs(checkoutTurn());
+    const cut = upToFirstCart.slice(0, upToFirstCart.findIndex((e) => e.type === "cart") + 1);
+    const c = play(send(initialConversation, "k1", "checkout"), "k1", cut);
+    expect(c.cart).not.toBeNull();
+    const failed = play(c, "k1", [{ type: "error", code: "internal", message: "boom" }]);
+    expect(failed.cart).toBeNull();
+    expect(failed.cartTurnId).toBeNull();
+    expect(failed.sheet.open).toBe(false);
+  });
+
+  test("a failed turn restores an earlier report and cart, and keeps the sheet open on a tab that still has content", () => {
+    const report = evs(partnersTurn()).find((e) => e.type === "partner_report")!;
+    const cart = evs(cartChangeTurn()).find((e) => e.type === "cart")!;
+    const base = play(send(initialConversation, "p1", "partners"), "p1", [report, { type: "state", state: "s" }, { type: "done", cost_usd: 0 }]);
+    const next = send(base, "k1", "checkout");
+    const failed = play(next, "k1", [cart, { type: "error", code: "internal", message: "x" }]);
+    expect(failed.cart).toBeNull();
+    expect(failed.report).toBe(base.report);
+    expect(failed.reportTurnId).toBe("p1");
+  });
+
+  test("a stream that ends without done or error becomes an internal error", () => {
+    const mid = play(sent, "t1", [{ type: "text", delta: "Two" }]);
+    const c = reduce(mid, { type: "end", id: "t1" });
+    expect(c.turns[0].status).toBe("error");
+    expect(c.turns[0].error).toEqual({ code: "internal", message: "The answer was cut off." });
+  });
+
+  test("an end after done changes nothing", () => {
+    const done = play(sent, "t1", evs(helmetTurn()));
+    expect(reduce(done, { type: "end", id: "t1" })).toBe(done);
+  });
+
+  test("a stream that ends after a cart event and nothing else puts the cart back", () => {
+    const cart = evs(cartChangeTurn()).find((e) => e.type === "cart")!;
+    const c = reduce(play(sent, "t1", [cart]), { type: "end", id: "t1" });
+    expect(c.cart).toBeNull();
+    expect(c.sheet.open).toBe(false);
+  });
+
+  test("events for a turn that no longer exists are ignored", () => {
+    const c = reduce(sent, { type: "reset" });
+    expect(play(c, "t1", evs(helmetTurn()))).toEqual(c);
+    expect(reduce(c, { type: "end", id: "t1" })).toEqual(c);
+  });
+
+  test("unknown event types are ignored", () => {
+    const c = reduce(sent, { type: "event", id: "t1", event: { type: "mystery" } as unknown as ApiEvent });
+    expect(c).toEqual(sent);
+  });
+
+  test("retry clears the failed turn and sets it working again", () => {
+    const failed = play(sent, "t1", [
+      { type: "step", label: "A" },
+      { type: "text", delta: "partial" },
+      { type: "suggest_partners", reason: "r" },
+      { type: "error", code: "internal", message: "x" },
+    ]);
+    const c = reduce(failed, { type: "retry", id: "t1" });
+    expect(c.turns[0]).toMatchObject({ status: "working", steps: [], answer: "", citations: [], cards: [], suggestPartners: null, error: null, text: HELMET_Q });
+  });
+
+  test("remove drops the turn", () => {
+    expect(reduce(sent, { type: "remove", id: "t1" }).turns).toEqual([]);
+  });
+
+  test("sheet opens and closes, keeping the tab unless a new one is named", () => {
+    const open = reduce(initialConversation, { type: "sheet", open: true, tab: "cart" });
+    expect(open.sheet).toEqual({ open: true, tab: "cart" });
+    expect(reduce(open, { type: "sheet", open: false }).sheet).toEqual({ open: false, tab: "cart" });
+  });
+
+  test("the extended-range turn labels its second step and cites a 2023 card", () => {
+    const c = play(send(initialConversation, "t1", "text", "mothman plush"), "t1", evs(extendedTurn()));
+    expect(c.turns[0].steps.map((s) => s.summary)).toEqual(["No products found", "1 product found"]);
+    expect(c.turns[0].cards[0].source).toBe("extended-2023");
+  });
+
+  test("the reducer never mutates its input", () => {
+    const before = JSON.stringify(sent);
+    play(sent, "t1", evs(helmetTurn()));
+    expect(JSON.stringify(sent)).toBe(before);
+  });
+});

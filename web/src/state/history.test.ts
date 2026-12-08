@@ -1,0 +1,132 @@
+import { describe, expect, test } from "vitest";
+import type { ChatMessage } from "../api/types";
+import { initialConversation, reduce, type Conversation } from "./conversation";
+import { buildRequest, MAX_CITATIONS, toMessages, trimHistory } from "./history";
+
+function finished(conv: Conversation, id: string, kind: "text" | "partners" | "checkout", text: string, answer: string, citations: string[] = [], photo?: { preview: string; data: string }, state?: string): Conversation {
+  let c = reduce(conv, { type: "send", turn: { id, kind, text, photo } });
+  c = reduce(c, { type: "event", id, event: { type: "text", delta: answer } });
+  for (const p of citations) c = reduce(c, { type: "event", id, event: { type: "citation", product_id: p, catalog: "project-2020" } });
+  if (state) c = reduce(c, { type: "event", id, event: { type: "state", state } });
+  return reduce(c, { type: "event", id, event: { type: "done", cost_usd: 0 } });
+}
+
+describe("toMessages", () => {
+  test("toMessages pairs each finished turn with its answer and citations", () => {
+    const c = finished(initialConversation, "t1", "text", "Q", "A", ["B1"]);
+    expect(toMessages(c.turns)).toEqual([
+      { role: "user", content: "Q" },
+      { role: "assistant", content: "A", citations: ["B1"] },
+    ]);
+  });
+
+  test("toMessages skips failed and unfinished turns", () => {
+    let c = finished(initialConversation, "t1", "text", "Q", "A");
+    c = reduce(c, { type: "send", turn: { id: "t2", kind: "text", text: "bad" } });
+    c = reduce(c, { type: "event", id: "t2", event: { type: "error", code: "internal", message: "x" } });
+    c = reduce(c, { type: "send", turn: { id: "t3", kind: "text", text: "pending" } });
+    expect(toMessages(c.turns).map((m) => m.content)).toEqual(["Q", "A"]);
+  });
+
+  test("pressed turns carry their kind and empty content; typed turns and answers carry no kind", () => {
+    let c = finished(initialConversation, "t1", "text", "Q", "A");
+    c = finished(c, "t2", "partners", "", "P");
+    const m = toMessages(c.turns);
+    expect(m[0]).not.toHaveProperty("kind");
+    expect(m[1]).not.toHaveProperty("kind");
+    expect(m[2]).toEqual({ role: "user", content: "", kind: "partners" });
+    expect(m[3]).not.toHaveProperty("kind");
+  });
+
+  test("citations are capped at 20 and omitted when empty", () => {
+    const ids = Array.from({ length: 25 }, (_, i) => `B${i}`);
+    const c = finished(initialConversation, "t1", "text", "Q", "A", ids);
+    const m = toMessages(c.turns);
+    expect(m[1].citations).toEqual(ids.slice(0, MAX_CITATIONS));
+    const none = toMessages(finished(initialConversation, "t1", "text", "Q", "A").turns);
+    expect(none[1]).not.toHaveProperty("citations");
+  });
+});
+
+const pairs = (n: number, size = 1): ChatMessage[] =>
+  Array.from({ length: n }, (_, i) => [
+    { role: "user", content: `q${i}`.padEnd(size, "x") } as ChatMessage,
+    { role: "assistant", content: `a${i}`.padEnd(size, "x") } as ChatMessage,
+  ]).flat();
+
+describe("trimHistory", () => {
+  test("trimHistory keeps the last 20 messages and starts with a user message", () => {
+    const all = [...pairs(25), { role: "user", content: "last" } as ChatMessage];
+    const out = trimHistory(all);
+    expect(out).toHaveLength(19);
+    expect(out[0].role).toBe("user");
+    expect(out.at(-1)).toEqual({ role: "user", content: "last" });
+  });
+
+  test("trimHistory drops the oldest pairs until under 40,000 characters", () => {
+    const all = [...pairs(6, 10_000), { role: "user", content: "last" } as ChatMessage];
+    const out = trimHistory(all);
+    expect(out.reduce((n, m) => n + m.content.length, 0)).toBeLessThanOrEqual(40_000);
+    expect(out[0].role).toBe("user");
+    expect(out.at(-1)?.content).toBe("last");
+    expect(out[0].content.startsWith("q")).toBe(true);
+    expect(out.length).toBe(3); // the last pair (20,000) plus the new message; two pairs would be 40,004
+  });
+
+  test("trimHistory never drops the last message, even when it alone is over the limit", () => {
+    const out = trimHistory([{ role: "user", content: "x".repeat(50_000) }]);
+    expect(out).toHaveLength(1);
+  });
+
+  test("trimHistory leaves a short history alone", () => {
+    const all = pairs(3);
+    expect(trimHistory(all)).toEqual(all);
+  });
+});
+
+describe("buildRequest", () => {
+  test("buildRequest routes partners to /api/partners and the rest to /api/chat, with the state and the turn's photo", () => {
+    let c = finished(initialConversation, "t1", "text", "Q", "A", ["B1"], undefined, "S1");
+    c = reduce(c, { type: "send", turn: { id: "t2", kind: "partners", text: "", photo: { preview: "blob:x", data: "AAAA" } } });
+    const p = buildRequest(c, "t2");
+    expect(p.endpoint).toBe("partners");
+    expect(p.body).toEqual({
+      messages: [
+        { role: "user", content: "Q" },
+        { role: "assistant", content: "A", citations: ["B1"] },
+        { role: "user", content: "", kind: "partners" },
+      ],
+      state: "S1",
+      photo: "AAAA",
+    });
+    c = reduce(c, { type: "send", turn: { id: "t3", kind: "text", text: "next" } });
+    const chat = buildRequest(c, "t3");
+    expect(chat.endpoint).toBe("chat");
+    expect(chat.body.photo).toBeUndefined();
+    expect("photo" in chat.body).toBe(false);
+    expect(chat.body.messages.at(-1)).toEqual({ role: "user", content: "next" });
+  });
+
+  test("buildRequest leaves the state out until there is one, and excludes the turn's later siblings", () => {
+    const c = reduce(initialConversation, { type: "send", turn: { id: "t1", kind: "text", text: "Q" } });
+    const r = buildRequest(c, "t1");
+    expect("state" in r.body).toBe(false);
+    expect(r.body.messages).toEqual([{ role: "user", content: "Q" }]);
+  });
+
+  test("buildRequest for a retried older turn sees only the history before it", () => {
+    let c = finished(initialConversation, "t1", "text", "Q1", "A1");
+    c = finished(c, "t2", "text", "Q2", "A2");
+    expect(buildRequest(c, "t1").body.messages).toEqual([{ role: "user", content: "Q1" }]);
+  });
+
+  test("buildRequest trims a long history", () => {
+    let c = initialConversation;
+    for (let i = 0; i < 25; i++) c = finished(c, `t${i}`, "text", `q${i}`, `a${i}`);
+    c = reduce(c, { type: "send", turn: { id: "last", kind: "text", text: "now" } });
+    const m = buildRequest(c, "last").body.messages;
+    expect(m.length).toBeLessThanOrEqual(20);
+    expect(m[0].role).toBe("user");
+    expect(m.at(-1)?.content).toBe("now");
+  });
+});
