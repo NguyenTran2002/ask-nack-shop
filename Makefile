@@ -1,6 +1,6 @@
 # Every Python command runs through uv. `make help` lists the targets.
 .DEFAULT_GOAL := help
-.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023
+.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023 web-dev web-test web-build
 
 help:  ## List targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -56,3 +56,12 @@ raw-2020:  ## The pinned 2020 Parquet file to data/raw/2020/ (sha256 checked)
 
 raw-2023:  ## The 2023 raw records to data/raw/2023/ from the private release (needs gh)
 	uv run tools/fetch_raw.py raw-2023
+
+web-dev:  ## Web UI dev server on :5173, /api proxied to :8000 (?api=scripted plays scripted turns)
+	cd web && npm install && npm run dev
+
+web-test:  ## Web unit tests (Vitest)
+	cd web && npm ci && npm test
+
+web-build:  ## Type-check and build the web UI into web/dist
+	cd web && npm ci && npm run build
