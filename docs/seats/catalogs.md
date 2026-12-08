@@ -147,9 +147,10 @@ other seats' tests, not your cleaning (decision F20); your code is what makes th
   record per line, to `data/raw/2023/extended-2023-raw.jsonl.gz` (about 96 MB, sha256 checked;
   needs `gh auth login`). Your acceptance tests use `raw_2023_sample()` and
   `fixture_manifest("extended-2023")`, so build `build_extended_records` against those first.
-- The color table `manifests/colors-project-2020.jsonl` (one `ColorRecord` per line) arrives when
-  the color pass finishes. It is what `render_document`'s `color` argument takes; until then, use
-  `fixture_colors()`.
+- The color tables are in the repo (F28): `manifests/colors-project-2020.jsonl` (9,962 rows) and
+  `manifests/colors-extended-2023.jsonl` (74,991 rows), one `ColorRecord` per line. They are what
+  `render_document`'s `color` argument takes. A product with no usable photo (none, or a dead link)
+  has no row: treat it as no color. Tests keep using `fixture_colors()`.
 
 **Order of work:** turn your quirks decisions into `build_project_records` and get its tests
 passing; then `render_document`; then `build_extended_records`. `ARCHITECTURE.md` Section 4.3 has

@@ -210,8 +210,10 @@ Voyage.
   with columns `product_id`, `department`, `rating_number`, `main_image_url` (summary in
   `manifests/extended-2023-summary.json`). So mission step 6, the 2023 photos, can start now.
   `make raw-2023` fetches their raw records into `data/raw/2023/` (needs `gh auth login`).
-- The color table `manifests/colors-project-2020.jsonl` (one `ColorRecord` per line; it feeds the
-  color filter) arrives when the color pass finishes. Until then, use `fixture_colors()`.
+- The color tables are in the repo (F28): `manifests/colors-project-2020.jsonl` (9,962 rows) and
+  `manifests/colors-extended-2023.jsonl` (74,991 rows), one `ColorRecord` per line; they feed the
+  color filter. A product with no usable photo (none, or a dead link) has no row: treat it as no
+  color. Tests keep using `fixture_colors()`.
 - Real records come from Cecilia's `build_project_records` and `build_extended_records`. Until
   they land, work on the fixture catalogs.
 

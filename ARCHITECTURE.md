@@ -4,7 +4,7 @@ Version 0.1, December 7, 2026. Owner: Nguyen (lead). Working names: repo `ask-na
 
 This is the single source of truth for what we build and why: scenario, data, retrieval, agents, storage, ownership and every decision. Requirements come from the course brief (`docs/Final Project Write-up.pdf`). A locked decision changes only through the decision log (Section 13).
 
-**Status:** decisions are locked. The setup-phase code landed on `main` on December 7, 2026: package and tooling, contracts, fixtures and fakes, each seat's stubs and acceptance tests, the local Atlas stack, the 2020 product list and the 2023 product list (F27). The color table follows when the color pass finishes (Section 4.5). Each seat starts with its first mission (`docs/seats/`), then fills in its stubs.
+**Status:** decisions are locked. The setup-phase code landed on `main` on December 7, 2026: package and tooling, contracts, fixtures and fakes, each seat's stubs and acceptance tests, the local Atlas stack, the 2020 product list and the 2023 product list (F27). The color tables for both catalogs followed on December 7 and 8 (Section 4.5, F28). Each seat starts with its first mission (`docs/seats/`), then fills in its stubs.
 
 **Contents:** 1. Scenario and deliverables · 2. Principles · 3. System overview · 4. Data · 5. Retrieval · 6. Storage · 7. Agents and tools · 8. API and UI · 9. Guardrails and money · 10. Evaluation · 11. Team and seats · 12. Process · 13. Decision log · 14. Open items
 
@@ -97,9 +97,9 @@ RUNTIME
 - **Output:** primary color plus an optional secondary color from a fixed list (black, white, gray, silver, red, pink, orange, yellow, gold, green, blue, purple, brown, beige, clear, multicolor), zero-shot, from the photo alone. The number of products per run is a knob.
 - **Few-shot lost to zero-shot** on the first 40-product check (worked examples for two-tone, sets, patterns and packaging vs product: 62.5% primary agreement against 67.5%, and slower), so the examples were dropped (Section 7.6).
 - **Measured December 7 (model-checked agreement, not human truth):** on 40 fresh products with two independent blind references, which agree with each other on 92.5% of primary colors, thinking off reaches about 60% agreement on the primary color, with the v1 and v2 prompts alike (about 0.55 s per product); thinking on reaches about 70–75%, at about 3.1 s per product.
-- **Tonight's run (December 7):** prompt v1, zero-shot, thinking off (allowed by F18), on the 2020 catalog, writing `data/enrichment/colors-project-2020-v1.jsonl` (rows stamped `colors-v1-zero-shot`). A thinking-on run waits for the lead's decision (Section 14).
+- **The runs (December 7 and 8):** prompt v1, zero-shot, thinking off (F18), rows stamped `colors-v1-zero-shot`. The 2020 catalog: 9,962 products in under 2 hours. The 2023 range: 74,991 products in 11.5 hours (0.55 s per product), every answer valid JSON, none failed. A product with no usable photo has no row: 39 in 2020 (12 without a photo, 27 dead links), 9 in 2023 (dead links). These are the final colors (F28); a thinking-on re-run is optional, if time allows (Section 14).
 - **Checked** by subagents on 30–50 products; reported as model-checked agreement, never as human-verified accuracy.
-- **Committed** at `manifests/colors-project-2020.jsonl`, one row per product, with the model and prompt version on every row (F18).
+- **Committed** at `manifests/colors-project-2020.jsonl` and `manifests/colors-extended-2023.jsonl`, one row per product, with the model and prompt version on every row (F18).
 
 ## 5. Retrieval (Retrieval seat)
 
@@ -273,13 +273,14 @@ All dated December 7, 2026.
 | F25 | The photo downloader is the lead's (`tools/fetch_images.py`); the Retrieval seat's first mission runs it, checks the result and tunes its settings (changed December 7, 5:20 PM) | The downloader was finished and steady before the seat started; one tool also means everyone's photos and checksums match |
 | F26 | The acceptance tests script the Prices & Partners model replies in fixed shapes. Comparables judge: one call whose reply content is `{"judgments": [{"listing_id", "label", "reason"}, ...]}`. Partner subagent: offers a `search_catalog` function tool (argument `query`; more may be added), gets each result back as a `tool` message answering that call, and ends at a reply without tool calls whose content is `{"query_understood", "text", "partner_ids"}`, or at a limit (still a report). `run_partner_search` takes a keyword-only `judge: Callable[[Listing, list[Listing], str \| None], list[JudgedListing]] \| None = None`, a callable with the comparables judge's signature (`target`, `candidates`, `context`; no model client); `None` means the subagent uses `judge_comparables` with the same model client (`llm`) and `model`. The acceptance tests pass a fake judge, so their scripted replies cover only the search loop, and they don't fix how many times it is called (zero included). `price_stats` makes no model calls but the judge's. The seat may propose changes in a "Note for the lead" | Scripted tests need a fixed protocol to replay, so they can check the seat's code without a real model |
 | F27 | The 2023 extended range is selected: 75,000 products from 23 departments (`manifests/extended-2023.csv`, summary in `manifests/extended-2023-summary.json`); the raw records are in the private release `data-2023-v1` (`make raw-2023`) | Carries out F3 and F19 once, so the Catalogs and Retrieval seats work from one fixed list |
+| F28 | Both catalogs' colors are the v1 zero-shot, thinking-off pass: `manifests/colors-project-2020.jsonl` (9,962 rows) and `manifests/colors-extended-2023.jsonl` (74,991 rows; a product with no usable photo has no row). A thinking-on re-run is optional, if time allows, and would replace both tables with new stamps | Thinking on measured about 10 to 15 points higher on the primary color (Section 4.5), but at about 3.1 s per product the two catalogs would take about 73 hours on Roar, which the schedule doesn't allow (lead, December 7, 9:30 PM) |
 
 ## 14. Open items
 
 | Item | Owner |
 |---|---|
 | Final product and repo name | Nguyen |
-| Color pass with thinking on (would change F18; Section 4.5) | Nguyen |
+| Color pass with thinking on: optional, if time allows (F28; Section 4.5) | Nguyen |
 | 512 vs 1,024 dimensions | Adi (Recall@k) |
 | Which fields go into the document | Cecilia with Adi (field study) |
 | Price and age cleaning rules | Cecilia |

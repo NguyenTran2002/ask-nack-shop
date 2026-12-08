@@ -34,5 +34,5 @@ Then start Claude Code in this folder and say hi: `CLAUDE.md` tells it how to wo
   addressed to you or to `everyone` (`handoffs/README.md`; Claude does this at the start of each
   session).
 - `src/nackshop/`: the code. `tests/` and `fixtures/`: the tests and their test data.
-  `manifests/`: the product lists and the color table.
+  `manifests/`: the product lists and the color tables.
 - `reports/`: each seat's reports, via pull requests.
