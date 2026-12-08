@@ -236,9 +236,9 @@ All in the lead's contracts (`src/nackshop/contracts/`); the agent and API core 
   pressed Checkout.)". Admission accepts a pressed message as the last message. So every turn is
   one user message (typed or pressed) and one assistant reply, in the history like any other.
 - **Requests**: the Partners pill calls `POST /api/partners` (the core plan's endpoint, the only
-  route that can turn partners on, F12). The chat request gains `action`: `null` (a typed message)
-  or `"checkout"` (the pill). Checkout adds a short instruction to that turn: fill the cart from
-  the conversation as Section 5.4 says. Both endpoints return the new signed state in a `state`
+  route that can turn partners on, F12); its last message is a `partners` pressed turn. The
+  Checkout pill calls `POST /api/chat` with a `checkout` pressed turn last, which adds a short
+  instruction to that turn: fill the cart from the conversation as Section 5.4 says. Both endpoints return the new signed state in a `state`
   event before `done`; a cart change is a state change.
 - **Order**: simulated in the browser from the last signed cart (order number like `FLOW-7K2Q9M`,
   random, client-side). No endpoint.
@@ -248,7 +248,7 @@ All in the lead's contracts (`src/nackshop/contracts/`); the agent and API core 
 - Vitest for the event reducer (a stream of events in, the screen state out), the cart sheet, the
   replay player and the reset after Continue chatting, driven by recorded and scripted streams.
 - Python tests for the card builder, the cart tools (prices from records and signed reports only;
-  rejects unknown IDs, tampered state and quantities out of range), the checkout action and
+  rejects unknown IDs, tampered state and quantities out of range), the checkout turn and
   `CartEvent`, on the existing fakes.
 - A manual pass in the browser, with and without reduced motion (and in dark mode if built),
   before handing over.
