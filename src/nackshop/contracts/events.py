@@ -1,10 +1,11 @@
 """The server-sent events of one chat turn (ARCHITECTURE.md Section 8): a union discriminated on
 `type`. `parse_event` reads one back from its JSON-decoded dict."""
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
+from nackshop.contracts.cards import ProductCard
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.partners import SignedPartnerReport
 from nackshop.contracts.products import Catalog
@@ -61,13 +62,23 @@ class TextEvent(BaseModel):
 
 
 class CitationEvent(BaseModel):
-    """A product the answer cites: a product ID from a catalog, or a partner product ID."""
+    """A product the answer cites: a product ID from a catalog, or a partner product ID, with the
+    product card code built for it from this turn's evidence (never from the model)."""
 
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["citation"] = "citation"
     product_id: str
     catalog: Catalog | Literal["partner"]
+    card: ProductCard
+
+    @model_validator(mode="after")
+    def _card_is_this_products(self) -> Self:
+        if self.card.product_id != self.product_id:
+            raise ValueError("the card is another product's")
+        if self.card.source != self.catalog:
+            raise ValueError("the card's source is not the citation's catalog")
+        return self
 
 
 class SuggestPartnersEvent(BaseModel):

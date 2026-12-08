@@ -155,7 +155,13 @@ def run_turn(
                 convo.append({"role": "assistant", "content": message.content or ""})
                 convo.append({"role": "user", "content": REPAIR_PREFIX + repair_note(result)})
                 continue
-            final = finalize(draft, result, evidence.citable, partners_on=ctx.state.partners_on)
+            final = finalize(
+                draft,
+                result,
+                evidence.citable,
+                partners_on=ctx.state.partners_on,
+                cards=evidence.cards,
+            )
             if final.masked:
                 records.append({"type": "masked", "claims": final.masked})
             if final.dropped:

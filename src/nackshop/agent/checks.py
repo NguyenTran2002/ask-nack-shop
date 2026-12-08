@@ -14,22 +14,27 @@ text the shopper sees. `check_answer` then holds the answer to two rules, in cod
   sides first, so the digits inside an ID can never vouch for a price.
 
 A failed check earns one repair round (`repair_note`); `finalize` then masks each figure that still
-fails, drops each citation that still fails, and drops a suggestion whose reason holds one.
+fails, drops each citation that still fails, and drops a suggestion whose reason holds one. Each
+citation kept carries the product card code built for it from this turn's evidence.
 
 **Limit:** this proves that every checked figure exists in this turn's evidence. It does not prove
 which product a figure belongs to: one product's real price said of another passes. The end-to-end
 evaluation measures that as price exactness (ARCHITECTURE.md Section 10).
 """
 
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from typing import Literal
 
+from nackshop.contracts.cards import ProductCard
 from nackshop.contracts.events import CitationEvent
 from nackshop.contracts.products import PRODUCT_ID_PATTERN, Catalog
 from nackshop.contracts.tools import SuggestPartners
+
+log = logging.getLogger(__name__)
 
 UNVERIFIED_MARK = "[number not verified]"
 
@@ -320,11 +325,13 @@ def finalize(
     citable: Mapping[str, CitationCatalog],
     *,
     partners_on: bool,
+    cards: Mapping[str, ProductCard],
 ) -> FinalAnswer:
     """Apply `result` (from `check_answer` on this `draft`): mask each unverified figure in the
-    text, keep the citable IDs in order, and keep the suggestion only while partners are off and
-    its reason is non-empty and fully verified (a suggestion with an unchecked figure is dropped,
-    not masked)."""
+    text, keep the citable IDs in order, each with its card from `cards`, and keep the suggestion
+    only while partners are off and its reason is non-empty and fully verified (a suggestion with
+    an unchecked figure is dropped, not masked). A citable ID without a card is dropped with a
+    warning (every citable ID has one, so it never should be)."""
     text = draft.text
     masked: list[str] = []
     in_text = [claim for claim in result.unverified if claim.where == "text"]
@@ -340,14 +347,23 @@ def finalize(
         if not partners_on and draft.suggest_reason and reason_ok
         else None
     )
+    citations: list[CitationEvent] = []
+    dropped: list[str] = []
+    for product_id in draft.cited:
+        if product_id in citable and product_id in cards:
+            citations.append(
+                CitationEvent(
+                    product_id=product_id, catalog=citable[product_id], card=cards[product_id]
+                )
+            )
+            continue
+        if product_id in citable:
+            log.warning("citable product %s has no card: its citation is dropped", product_id)
+        dropped.append(product_id)
     return FinalAnswer(
         text=text,
-        citations=[
-            CitationEvent(product_id=product_id, catalog=citable[product_id])
-            for product_id in draft.cited
-            if product_id in citable
-        ],
+        citations=citations,
         suggest=suggest,
         masked=masked,
-        dropped=[product_id for product_id in draft.cited if product_id not in citable],
+        dropped=dropped,
     )

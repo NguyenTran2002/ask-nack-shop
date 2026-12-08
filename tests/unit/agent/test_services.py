@@ -1,6 +1,7 @@
 import openai
 
 from nackshop.agent import services as services_module
+from nackshop.agent.cards import ColorTable
 from nackshop.agent.services import NoKeyChatClient, build_services
 from nackshop.agent.state import ConversationState
 from nackshop.contracts.llm import ChatClient
@@ -8,6 +9,7 @@ from nackshop.contracts.stub import is_stub
 from nackshop.ledger.store import InMemoryLedger
 from nackshop.partners import subagent
 from nackshop.pricing import tool as pricing_tool
+from nackshop.testing.fixtures import fixture_colors
 from nackshop.testing.services import make_settings
 
 
@@ -82,3 +84,15 @@ def test_the_fallbacks_are_warned_about(caplog):
         build_services(make_settings())
     for name in ("OPENROUTER_API_KEY", "MONGO_URI_PROJECT", "fixture"):
         assert name in caplog.text
+
+
+def test_build_services_wires_the_color_tables(tmp_path, caplog):
+    color = fixture_colors()[0]
+    path, missing = tmp_path / "colors.jsonl", tmp_path / "missing.jsonl"
+    path.write_text(color.model_dump_json() + "\n", encoding="utf-8")
+    services = build_services(make_settings(color_tables=[missing, path]))
+    assert isinstance(services.colors, ColorTable)
+    assert services.colors.get(color.product_id) == color
+    with caplog.at_level("WARNING"):
+        assert build_services(make_settings(color_tables=[missing])).colors is None
+    assert "missing.jsonl" in caplog.text

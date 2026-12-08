@@ -14,8 +14,22 @@ from nackshop.agent.checks import (
     parse_answer,
     repair_note,
 )
+from nackshop.contracts.cards import ProductCard
 from nackshop.contracts.events import CitationEvent
 from nackshop.contracts.tools import SuggestPartners
+
+CARD = ProductCard(
+    product_id="B01MYTOKV8",
+    source="project-2020",
+    title="Triple Eight Sweatsaver Liner Skateboarding Helmet",
+    price_low=33.81,
+    price_high=33.81,
+    price_raw="$33.81",
+    listed_year=2020,
+)
+PARTNER_CARD = ProductCard(
+    product_id="gid://shopify/p/1", source="partner", title="Sweatsaver helmet", offer_count=1
+)
 
 # --- parse_answer ------------------------------------------------------------------------------
 
@@ -202,9 +216,17 @@ def test_check_and_finalize_mask_numbers_and_drop_bad_citations():
     assert result.bad_citations == ["B07KMVJJK7"]
     note = repair_note(result)
     assert "$34.00" in note and "B07KMVJJK7" in note and "calculate" in note
-    final = finalize(draft, result, {"B01MYTOKV8": "project-2020"}, partners_on=False)
+    final = finalize(
+        draft,
+        result,
+        {"B01MYTOKV8": "project-2020"},
+        partners_on=False,
+        cards={"B01MYTOKV8": CARD},
+    )
     assert final.text == f"It is {UNVERIFIED_MARK} now."
-    assert final.citations == [CitationEvent(product_id="B01MYTOKV8", catalog="project-2020")]
+    assert final.citations == [
+        CitationEvent(product_id="B01MYTOKV8", catalog="project-2020", card=CARD)
+    ]
     assert final.masked == ["$34.00"] and final.dropped == ["B07KMVJJK7"]
 
 
@@ -219,7 +241,8 @@ def test_a_clean_answer_passes_untouched():
     result = check_answer(draft, pool, citable)
     assert result.ok and result == CheckResult(unverified=[], bad_citations=[])
     assert repair_note(result) == ""
-    final = finalize(draft, result, citable, partners_on=True)
+    cards = {"B01MYTOKV8": CARD, "gid://shopify/p/1": PARTNER_CARD}
+    final = finalize(draft, result, citable, partners_on=True, cards=cards)
     assert final.text == draft.text and final.masked == [] and final.dropped == []
     assert [(c.product_id, c.catalog) for c in final.citations] == [
         ("gid://shopify/p/1", "partner"),
@@ -233,7 +256,7 @@ def test_finalize_masks_every_unverified_figure_from_the_end():
     draft = parse_answer("Was $41.92, now $33.81, rated 4.5, 15% off.")
     result = check_answer(draft, pool, {})
     assert not result.ok and [c.raw for c in result.unverified] == ["$41.92", "$33.81", "15%"]
-    final = finalize(draft, result, {}, partners_on=False)
+    final = finalize(draft, result, {}, partners_on=False, cards={})
     m = UNVERIFIED_MARK
     assert final.text == f"Was {m}, now {m}, rated 4.5, {m} off."
     assert final.masked == ["$41.92", "$33.81", "15%"]
@@ -255,12 +278,13 @@ def test_suggestion_only_while_partners_are_off():
         "We don't carry it.<suggest_partners>Partners may carry it</suggest_partners>"
     )
     result = check_answer(draft, pool, {})
-    off = finalize(draft, result, {}, partners_on=False)
+    off = finalize(draft, result, {}, partners_on=False, cards={})
     assert off.suggest == SuggestPartners(reason="Partners may carry it")
     assert off.text == "We don't carry it."
-    assert finalize(draft, result, {}, partners_on=True).suggest is None
+    assert finalize(draft, result, {}, partners_on=True, cards={}).suggest is None
     empty = parse_answer("We don't carry it.<suggest_partners> </suggest_partners>")
-    assert finalize(empty, check_answer(empty, pool, {}), {}, partners_on=False).suggest is None
+    final = finalize(empty, check_answer(empty, pool, {}), {}, partners_on=False, cards={})
+    assert final.suggest is None
 
 
 def test_unverified_figure_in_the_reason_drops_the_suggestion():
@@ -268,5 +292,37 @@ def test_unverified_figure_in_the_reason_drops_the_suggestion():
     draft = parse_answer("We don't carry it.<suggest_partners>only $9 elsewhere</suggest_partners>")
     result = check_answer(draft, pool, {})
     assert [(c.raw, c.where) for c in result.unverified] == [("$9", "reason")]
-    final = finalize(draft, result, {}, partners_on=False)
+    final = finalize(draft, result, {}, partners_on=False, cards={})
     assert final.suggest is None and final.text == "We don't carry it." and final.masked == []
+
+
+def test_finalize_puts_the_card_on_each_citation():
+    pool = NumberPool()
+    pool.add_text('{"low": 33.81}')
+    draft = parse_answer("The Triple Eight is $33.81 (2020 listing).<sources>B01MYTOKV8</sources>")
+    result = check_answer(draft, pool, {"B01MYTOKV8": "project-2020"})
+    final = finalize(
+        draft,
+        result,
+        {"B01MYTOKV8": "project-2020"},
+        partners_on=False,
+        cards={"B01MYTOKV8": CARD},
+    )
+    assert final.citations == [
+        CitationEvent(product_id="B01MYTOKV8", catalog="project-2020", card=CARD)
+    ]
+    assert final.dropped == []
+
+
+def test_a_citable_id_without_a_card_is_dropped(caplog):
+    pool = NumberPool()
+    draft = parse_answer("We carry two.<sources>B01MYTOKV8, gid://shopify/p/1</sources>")
+    citable = {"B01MYTOKV8": "project-2020", "gid://shopify/p/1": "partner"}
+    result = check_answer(draft, pool, citable)
+    with caplog.at_level("WARNING"):
+        final = finalize(
+            draft, result, citable, partners_on=True, cards={"gid://shopify/p/1": PARTNER_CARD}
+        )
+    assert [c.product_id for c in final.citations] == ["gid://shopify/p/1"]
+    assert final.dropped == ["B01MYTOKV8"]
+    assert "B01MYTOKV8" in caplog.text

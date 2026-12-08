@@ -5,6 +5,7 @@ cleanly."""
 
 import base64
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -15,8 +16,10 @@ from nackshop.agent.partners import render_report
 from nackshop.agent.prompts import PHOTO_ONLY_TEXT, static_prompt
 from nackshop.agent.state import ConversationState
 from nackshop.contracts.chat import ChatMessage
+from nackshop.contracts.partners import PartnerReport
 from nackshop.testing.fixtures import fixture_image
 from nackshop.testing.llm import ScriptedReply
+from nackshop.testing.partners import fixture_partner_products
 from nackshop.testing.services import fake_partner_search, make_kit, make_settings
 
 QUESTION = "Do you have a skateboard helmet?"
@@ -100,7 +103,10 @@ def test_search_then_cited_answer_with_a_listed_price():
     ]
     text = text_of(events)
     assert "<sources>" not in text and "$33.81" in text
-    assert of(events, "citation")[0].catalog == "project-2020"
+    citation = of(events, "citation")[0]
+    assert citation.catalog == "project-2020"
+    assert citation.card.title.startswith("Triple Eight") and citation.card.price_low == 33.81
+    assert citation.card.listed_year == 2020
     call = of(events, "tool_call")[0]
     assert call.call_id == "call_0_0" and call.name == "search"
     assert call.arguments == {"text": "skateboard helmet", "filters": {}}
@@ -430,9 +436,35 @@ def test_ask_partners_adds_a_signed_report_to_the_state():
     assert [r.report for r in new.partner_reports] == [report.report]
     citation = of(events, "citation")[0]
     assert (citation.product_id, citation.catalog) == ("fx-p1", "partner")
+    assert (citation.card.merchant, citation.card.price_low) == ("Skate Supply Co", 42.0)
+    assert citation.card.listed_year is None
     assert len(kit.llm.requests) == 2  # $42.00 is in the report: no repair
     assert partner_search.calls[0]["question"] == "Triple Eight helmet"
     assert "$42.00" in text_of(events)
+
+
+def test_a_partner_product_from_an_earlier_report_is_cited_with_its_card():
+    kit = make_kit(
+        [
+            ScriptedReply(
+                content="Ramp Life, a partner merchant, had it new for $39.95.\n"
+                "<sources>fx-p2</sources>"
+            )
+        ],
+        partner_search=fake_partner_search(),
+    )
+    earlier = PartnerReport(
+        query_understood="a Triple Eight helmet",
+        records=fixture_partner_products()[:2],
+        text="Two partner helmets.",
+        created_at=datetime(2026, 12, 8, tzinfo=UTC),
+        catalog_calls=1,
+    )
+    state = partners_on().with_report(kit.services.signer.sign_report(earlier))
+    events = run(kit, "Which partner is cheapest new?", state=state)
+    assert types(events) == ["text", "citation", "state", "done"]
+    card = of(events, "citation")[0].card
+    assert (card.product_id, card.merchant, card.price_low) == ("fx-p2", "Ramp Life", 39.95)
 
 
 def test_ask_partners_gets_this_turns_photo_message():

@@ -24,7 +24,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -37,11 +37,13 @@ from nackshop.agent.arithmetic import (
     calculate,
     convert_units,
 )
+from nackshop.agent.cards import card_from_hit, card_from_partner, card_from_record
 from nackshop.agent.checks import CitationCatalog
 from nackshop.agent.partners import render_report, run_partners
 from nackshop.agent.services import Services
 from nackshop.agent.state import ConversationState
 from nackshop.config import Settings
+from nackshop.contracts.cards import ProductCard
 from nackshop.contracts.colors import COLOR_PROVENANCE
 from nackshop.contracts.partners import PartnerLimits, SignedPartnerReport
 from nackshop.contracts.pricing import PriceStatsRequest
@@ -192,7 +194,8 @@ class ToolCall:
 class ToolOutcome:
     """The result of one call. `content` is the JSON the model reads; `summary` and `product_ids`
     feed the UI's tool-result event. `citable` maps the IDs an answer may cite to their catalog,
-    and `searched` lists the catalogs a successful `search` or `facets` covered (the order
+    and `cards` holds each one's product card (always the same IDs: a citation carries its
+    card). `searched` lists the catalogs a successful `search` or `facets` covered (the order
     rule). `refused` names the gate that stopped the call (module docstring), else None."""
 
     content: str
@@ -203,6 +206,7 @@ class ToolOutcome:
     searched: list[Catalog]
     partner_report: SignedPartnerReport | None = None
     refused: str | None = None
+    cards: dict[str, ProductCard] = field(default_factory=dict)
 
 
 @dataclass
@@ -291,6 +295,7 @@ def _ok(
     product_ids: Sequence[str] = (),
     citable: dict[str, CitationCatalog] | None = None,
     searched: Sequence[Catalog] = (),
+    cards: dict[str, ProductCard] | None = None,
 ) -> ToolOutcome:
     return ToolOutcome(
         content=_dumps(body),
@@ -299,6 +304,7 @@ def _ok(
         product_ids=list(product_ids),
         citable=dict(citable or {}),
         searched=list(searched),
+        cards=dict(cards or {}),
     )
 
 
@@ -368,6 +374,7 @@ def _search(ctx: TurnContext, request: SearchRequest) -> ToolOutcome:
         product_ids=[hit.product_id for hit in hits],
         citable={hit.product_id: hit.catalog for hit in hits},
         searched=catalogs,
+        cards={hit.product_id: card_from_hit(hit) for hit in hits},
     )
 
 
@@ -385,6 +392,7 @@ def _facets(ctx: TurnContext, request: FacetRequest) -> ToolOutcome:
 
 def _get_products(ctx: TurnContext, ids: list[str]) -> ToolOutcome:
     records = ctx.services.retriever.get_products(ids)
+    colors = ctx.services.colors
     found = {record.id for record in records}
     not_found = [product_id for product_id in ids if product_id not in found]
     summary = _counted(len(records), "listing", "read")
@@ -398,6 +406,10 @@ def _get_products(ctx: TurnContext, ids: list[str]) -> ToolOutcome:
         summary,
         product_ids=[record.id for record in records],
         citable={record.id: record.catalog for record in records},
+        cards={
+            record.id: card_from_record(record, None if colors is None else colors.get(record.id))
+            for record in records
+        },
     )
 
 
@@ -453,6 +465,7 @@ def _ask_partners(ctx: TurnContext, request: AskPartnersInput) -> ToolOutcome:
         citable=dict.fromkeys(ids, "partner"),
         searched=[],
         partner_report=signed,
+        cards={record.partner_id: card_from_partner(record) for record in signed.report.records},
     )
 
 

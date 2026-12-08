@@ -21,7 +21,7 @@ from nackshop.contracts.colors import COLOR_PROVENANCE
 from nackshop.contracts.partners import PartnerLimits, PartnerReport
 from nackshop.contracts.pricing import PriceStats
 from nackshop.ledger.metered import MeteredChatClient
-from nackshop.testing.fixtures import fixture_image, fixture_records
+from nackshop.testing.fixtures import fixture_colors, fixture_image, fixture_records
 from nackshop.testing.partners import fixture_partner_products
 from nackshop.testing.services import fake_partner_search, make_kit, make_settings
 
@@ -277,6 +277,25 @@ def test_get_products_truncates_text_and_lists_unknown_ids():
     assert out.searched == [] and "http" not in out.content
 
 
+def test_get_products_cards_take_colors_from_the_color_table():
+    kit = make_kit()
+    colors = {color.product_id: color for color in fixture_colors()}
+    ids = ["B01MYTOKV8", "B09X9XW42H"]
+    [out] = run_tool_calls([call("get_products", ids=ids)], ctx(kit), evidence(), 0)
+    triple, mothman = out.cards["B01MYTOKV8"], out.cards["B09X9XW42H"]
+    for card in (triple, mothman):
+        assert card.color_primary == colors[card.product_id].color_primary
+        assert card.color_secondary == colors[card.product_id].color_secondary
+    record = next(r for r in fixture_records("project-2020") if r.id == "B01MYTOKV8")
+    assert (triple.title, triple.price_low, triple.listed_year) == (record.title, 33.81, 2020)
+    assert triple.image_url == record.main_image_url and mothman.listed_year == 2023
+    # Without a color table, the cards carry no colors.
+    kit.services.colors = None
+    [out] = run_tool_calls([call("get_products", ids=ids)], ctx(kit), evidence(), 0)
+    assert out.cards["B01MYTOKV8"].color_primary is None
+    assert out.cards["B01MYTOKV8"].price_low == 33.81
+
+
 def test_tool_results_keep_non_ascii_text_unescaped():
     # An escape such as \u2019 would put its digits into the turn's evidence.
     kit = make_kit()
@@ -519,3 +538,33 @@ def test_ask_partners_unavailable_without_the_subagent():
     turn = ctx(kit, state=partners_on(kit=kit))
     [out] = run_tool_calls([call("ask_partners", request="helmet")], turn, evidence(), 0)
     assert out.is_error and out.refused == "unavailable" and out.partner_report is None
+
+
+# --- product cards -----------------------------------------------------------------------------
+
+
+def test_outcomes_carry_a_card_for_every_citable_id():
+    kit = make_kit(partner_search=fake_partner_search())
+    turn = ctx(kit, state=partners_on(kit=kit))
+    calls = [
+        call("search", text="helmet", filters={}),
+        call("get_products", ids=["B01MYTOKV8", "B09X9XW42H", "B000000000"]),
+        call("ask_partners", request="triple eight helmet"),
+        call("facets", field="color", filters={}),
+        call("calculate", op="sum", values=[1, 2]),
+        call("search", filters={"catalogs": ["extended-2023"]}),  # refused: the order rule
+    ]
+    outs = run_tool_calls(calls, turn, evidence(), 0)
+    for out in outs[:3]:
+        assert not out.is_error and out.citable
+        assert set(out.cards) == set(out.citable)
+        assert all(out.cards[i].product_id == i for i in out.cards)
+        assert all(out.cards[i].source == out.citable[i] for i in out.cards)
+    for out in outs[3:]:
+        assert out.cards == {} == out.citable
+    search, _, partners = outs[:3]
+    triple = search.cards["B01MYTOKV8"]
+    assert (triple.price_low, triple.listed_year) == (33.81, 2020)
+    skate = partners.cards["fx-p1"]
+    assert (skate.merchant, skate.price_low, skate.listed_year) == ("Skate Supply Co", 42.0, None)
+    assert skate.offer_count == 2

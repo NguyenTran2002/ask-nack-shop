@@ -1,5 +1,6 @@
-"""What a chat turn runs on: the retriever, the chat client, the ledger, the state signer, and the
-other seats' entry points while they are optional (`None` while a seat's code is a stub)."""
+"""What a chat turn runs on: the retriever, the chat client, the ledger, the state signer, the color
+table that fills product cards, and the other seats' entry points while they are optional (`None`
+while a seat's code is a stub)."""
 
 import logging
 import secrets
@@ -10,6 +11,7 @@ from typing import Any
 import openai
 from pymongo import MongoClient
 
+from nackshop.agent.cards import ColorTable
 from nackshop.agent.state import StateSigner
 from nackshop.config import DB_LIVE, Settings
 from nackshop.contracts.ledger import Ledger
@@ -43,6 +45,7 @@ class Services:
     partner_search: PartnerSearchFn | None = None
     partner_catalog: PartnerCatalog | None = None
     retriever_kind: str = "custom"
+    colors: ColorTable | None = None  # the colors of `get_products` cards; None: no colors
 
     def turn_client(self, settings: Settings, trace_id: str) -> MeteredChatClient:
         """The metered client of one chat turn: the agent's answer calls on OpenRouter with
@@ -118,7 +121,21 @@ def build_services(settings: Settings) -> Services:
         partner_search=None if is_stub(run_partner_search) else run_partner_search,
         partner_catalog=partner_catalog,
         retriever_kind=retriever_kind,
+        colors=_build_colors(settings),
     )
+
+
+def _build_colors(settings: Settings) -> ColorTable | None:
+    """The color table over `settings.color_tables`, read on first use; None, with a warning,
+    when none of those files exists (relative paths are read from the working directory, so a
+    deployed image must carry `manifests/`)."""
+    if any(path.exists() for path in settings.color_tables):
+        return ColorTable.from_files(settings.color_tables)
+    log.warning(
+        "no color table found (%s): product cards from get_products carry no colors",
+        ", ".join(str(path) for path in settings.color_tables),
+    )
+    return None
 
 
 def _build_retriever(settings: Settings) -> tuple[Retriever, str]:
