@@ -9,7 +9,7 @@ from typing import Any
 
 import pandas as pd
 
-from nackshop.catalogs.cleaning import clean_text, split_segments
+from nackshop.catalogs.cleaning import clean_text, parse_age_text, split_segments
 from nackshop.contracts.ids import main_image_url, product_id_from_url, split_image_field
 from nackshop.contracts.products import LISTED_YEAR, Age, Price, ProductRecord
 
@@ -51,38 +51,16 @@ def parse_price(text: object) -> Price | None:
 # --- age -------------------------------------------------------------------------------------
 
 _AGE_IN_SPEC = re.compile(r"Manufacturer\s*recommended\s*age:\s*([^|]*)", re.IGNORECASE)
-# "3yearsandup", "4-12years", "36months-15years", "5month-1years" (spaces are lost in the source).
-_AGE = re.compile(
-    r"(\d+(?:\.\d+)?)(months?|years?)?(?:-(\d+(?:\.\d+)?)(months?|years?))?(andup)?",
-    re.IGNORECASE,
-)
-
-
-def _months(amount: str, unit: str) -> int:
-    return round(float(amount) * (12 if unit.lower().startswith("year") else 1))
 
 
 def parse_age(spec: object) -> tuple[Age | None, str | None]:
     """The manufacturer's recommended age found in a Product Specification text.
 
-    Returns `(age, contradictory_raw)`: `age` is None when there is none, or when the text can't
-    be read as an age; `contradictory_raw` is the text only when it parsed but its lower bound is
-    above its upper bound (e.g. "18-8years", a unit lost in the source), so the caller can keep it.
+    Returns `(age, contradictory_raw)`; see `nackshop.catalogs.cleaning.parse_age_text`.
     """
     if not isinstance(spec, str) or not (found := _AGE_IN_SPEC.search(spec)):
         return None, None
-    raw = clean_text(found.group(1))
-    if raw is None or not (match := _AGE.fullmatch(raw.replace(" ", ""))):
-        return None, None
-    low, low_unit, high, high_unit, and_up = match.groups()
-    if and_up and high is None and low_unit:
-        return Age(min_months=_months(low, low_unit), max_months=None, raw=raw), None
-    if high is None or high_unit is None or and_up:
-        return None, None
-    minimum, maximum = _months(low, low_unit or high_unit), _months(high, high_unit)
-    if minimum > maximum:
-        return None, raw
-    return Age(min_months=minimum, max_months=maximum, raw=raw), None
+    return parse_age_text(found.group(1))
 
 
 # --- text fields -----------------------------------------------------------------------------
