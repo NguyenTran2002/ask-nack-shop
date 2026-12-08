@@ -19,8 +19,8 @@ fmt:  ## Ruff autofix and format
 test:  ## Every test, offline (no network, no paid calls; atlas tests skip without make up)
 	uv run pytest
 
-progress:  ## Acceptance tests per seat: passed, failed, STUB: skips [SEAT=name]
-	@echo "make progress: not available yet; it lands later in the setup phase."; exit 1
+progress:  ## Unfinished work per seat: acceptance tests, @stub entry points [SEAT=cecilia|adi|kevin]
+	@uv run tools/progress.py $(if $(SEAT),--seat $(SEAT))
 
 # Local Atlas (docker-compose.yml): one container, waited on through its healthcheck.
 ATLAS_WAIT_S := 90
