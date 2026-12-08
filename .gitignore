@@ -25,3 +25,6 @@ web/dist/
 
 # OS
 .DS_Store
+
+# Superpowers working files (plan ledgers, briefs, reports)
+.superpowers/
