@@ -68,7 +68,8 @@ def _specs(details: object) -> str | None:
 
 
 def _category_path(item: dict[str, Any]) -> list[str]:
-    path = [c for c in (_text(c) for c in item.get("categories") or []) if c]
+    categories = item.get("categories")
+    path = [c for c in (_text(c) for c in categories) if c] if isinstance(categories, list) else []
     if not path and (main := _text(item.get("main_category"))):
         path = [main]  # 2,070 records have no category list: their department stands in
     return path
@@ -93,6 +94,18 @@ def _description(item: dict[str, Any], title: str) -> str | None:
     return description
 
 
+def _rating(value: object) -> float | None:
+    """`average_rating` when it is a number from 0 to 5, else None (the contract's range)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) and 0 <= value <= 5 else None
+
+
+def _count(value: object) -> int | None:
+    """`rating_number` when it is a non-negative whole number, else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def _record(item: dict[str, Any], product_id: str, photo: str | None) -> ProductRecord | None:
     title = _text(item.get("title"))
     if title is None:
@@ -105,8 +118,7 @@ def _record(item: dict[str, Any], product_id: str, photo: str | None) -> Product
         extras["subtitle"] = subtitle
     if contradictory_age is not None:
         extras["age_raw"] = contradictory_age
-    rating, count = item.get("average_rating"), item.get("rating_number")
-    has_rating = isinstance(count, int) and not isinstance(count, bool) and count >= 0
+    rating, count = _rating(item.get("average_rating")), _count(item.get("rating_number"))
     return ProductRecord(
         id=product_id,
         catalog=_CATALOG,
@@ -115,8 +127,8 @@ def _record(item: dict[str, Any], product_id: str, photo: str | None) -> Product
         price=parse_price(item.get("price")),
         age=age,
         brand=_text(item.get("store")),
-        rating=float(rating) if has_rating and isinstance(rating, int | float) else None,
-        rating_count=count if has_rating else None,
+        rating=rating if count is not None else None,  # a rating needs its count
+        rating_count=count,
         about=_join(item.get("features"), " | "),
         specs=_specs(item.get("details")),
         description=_description(item, title),

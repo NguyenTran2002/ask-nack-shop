@@ -223,3 +223,33 @@ def test_inputs_are_never_modified():
 
 def test_an_empty_input_gives_no_records():
     assert build_extended_records([], _manifest()) == []
+
+
+@pytest.mark.parametrize(
+    ("rating", "count", "expected"),
+    [
+        (4.5, 10, (4.5, 10)),
+        (0, 0, (0.0, 0)),
+        (5.2, 10, (None, 10)),  # out of the contract's 0..5 range: no rating, never a crash
+        (-1.0, 10, (None, 10)),
+        (math.nan, 10, (None, 10)),
+        (True, 10, (None, 10)),
+        ("4.5", 10, (None, 10)),
+        (4.5, None, (None, None)),  # a rating needs its count
+        (4.5, -3, (None, None)),
+        (4.5, 7.5, (None, None)),
+    ],
+)
+def test_bad_ratings_never_break_the_build(rating, count, expected):
+    item = _item(average_rating=rating, rating_number=count)
+
+    (record,) = build_extended_records([item], _manifest("B000TEST01"))
+
+    assert (record.rating, record.rating_count) == expected
+
+
+@pytest.mark.parametrize("categories", [None, "Toys & Games", 5, {"a": "b"}])
+def test_categories_that_are_not_a_list_fall_back_to_the_department(categories):
+    (record,) = build_extended_records([_item(categories=categories)], _manifest("B000TEST01"))
+
+    assert record.category_path == ["Toys & Games"]

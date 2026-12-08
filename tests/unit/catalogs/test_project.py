@@ -303,3 +303,33 @@ def test_the_raw_frame_is_never_modified():
 
 def test_an_empty_frame_gives_no_records():
     assert build_project_records(_frame()) == []
+
+
+def test_pandas_na_and_none_count_as_missing():
+    row = _row(**{"Selling Price": pd.NA, "About Product": None, "Category": pd.NA})
+
+    (record,) = build_project_records(_frame(row))
+
+    assert record.price is None and record.about is None and record.category_path == []
+
+
+def test_a_frame_with_only_some_columns_still_builds():
+    raw = pd.DataFrame(
+        {"Product Name": ["Top"], "Product Url": ["https://www.amazon.com/T/dp/B000TEST05"]}
+    )
+
+    (record,) = build_project_records(raw)
+
+    assert (record.id, record.title, record.price, record.main_image_url) == (
+        "B000TEST05",
+        "Top",
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize("text", ["$5.00 - $5.00", "$5.00-$9.00"])
+def test_range_spellings(text):
+    price = parse_price(text)
+
+    assert price is not None and price.low <= price.high
