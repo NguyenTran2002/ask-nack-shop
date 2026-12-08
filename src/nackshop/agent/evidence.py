@@ -5,12 +5,11 @@ The loop builds it from the shopper's messages and the verified partner reports 
 state, then adds each tool outcome after its step. The tool runtime only reads it.
 """
 
-import json
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from nackshop.agent.checks import CitationCatalog, NumberPool
-from nackshop.agent.partners import compact_report
+from nackshop.agent.partners import render_report
 from nackshop.contracts.partners import PartnerReport
 from nackshop.contracts.products import Catalog
 
@@ -37,9 +36,7 @@ class TurnEvidence:
         for text in shopper_texts:
             self.pool.add_text(text)
         for report in partner_reports:
-            # The compact report the model reads. ensure_ascii=False: an escape such as \u2019
-            # would put its digits in the pool.
-            self.pool.add_text(json.dumps(compact_report(report), ensure_ascii=False))
+            self.pool.add_text(render_report(report))  # the text the model reads
             for record in report.records:
                 self.citable[record.partner_id] = "partner"
 

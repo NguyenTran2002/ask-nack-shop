@@ -495,6 +495,7 @@ def test_ask_partners_is_refused_while_partners_are_off():
     kit = make_kit(partner_search=search)
     [out] = run_tool_calls([call("ask_partners", request="helmet")], ctx(kit), evidence(), 0)
     assert out.is_error and out.refused == "partners_off" and out.partner_report is None
+    assert "the Partners button" in error_of(out)
     assert search.calls == []
 
 

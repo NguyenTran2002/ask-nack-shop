@@ -13,10 +13,9 @@ in both prompts. The rules applied to every answer (voice, format, mode) come la
 """
 
 import base64
-import json
 from collections.abc import Sequence
 
-from nackshop.agent.partners import compact_report
+from nackshop.agent.partners import render_report
 from nackshop.agent.state import ConversationState
 from nackshop.contracts.chat import ChatMessage
 from nackshop.contracts.colors import COLOR_PROVENANCE
@@ -58,7 +57,8 @@ a turn has a limited number of steps, so don't repeat a call you have already ma
 age, rating, category) and a sort. Start here to find products.
 - facets: count what we carry by category, color, brand or price band: when the shopper asks \
 what kinds, colors, brands or price ranges we have, or to find the category name for a filter.
-- get_products: read full listings by ID (about, specs, description, age, brand, rating).
+- get_products: read full listings by ID (about, specs, description, age, brand, rating), \
+before you say more about a product than a search hit shows.
 - price_stats: when the shopper asks whether a product's price is good, once you have its ID. It \
 compares the price with other listings of the same product in our catalogs, all from one listing \
 year, and doesn't return the product's own price: take that from its listing in this turn's \
@@ -288,7 +288,7 @@ def system_prompt(state: ConversationState) -> str:
         return prompt
     reports = [
         f"Partner search {number}, run {signed.report.created_at.isoformat()}:\n"
-        + json.dumps(compact_report(signed.report), ensure_ascii=False)
+        + render_report(signed.report)
         for number, signed in enumerate(state.partner_reports, start=1)
     ]
     return _SEPARATOR.join((prompt, REPORTS_HEADING, *reports))

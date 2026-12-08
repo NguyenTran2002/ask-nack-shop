@@ -1,0 +1,727 @@
+"""One chat turn through the agent loop (ARCHITECTURE.md 7.1), on a scripted model: the events,
+the tool steps, the answer checks and their one repair round, the step cap and the deadline, the
+partner report added to the signed state, the trace, and every model misstep ending the stream
+cleanly."""
+
+import base64
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from nackshop.agent.checks import UNVERIFIED_MARK
+from nackshop.agent.loop import GAVE_UP_TEXT, INTERNAL_ERROR, PARTNER_LIMIT_TEXT, run_turn
+from nackshop.agent.partners import render_report
+from nackshop.agent.prompts import PHOTO_ONLY_TEXT, static_prompt
+from nackshop.agent.state import ConversationState
+from nackshop.contracts.chat import ChatMessage
+from nackshop.testing.fixtures import fixture_image
+from nackshop.testing.llm import ScriptedReply
+from nackshop.testing.services import fake_partner_search, make_kit, make_settings
+
+QUESTION = "Do you have a skateboard helmet?"
+TRIPLE_EIGHT = "The Triple Eight helmet is $33.81 (2020 listing).\n<sources>B01MYTOKV8</sources>"
+
+
+def msgs(*texts: str) -> list[ChatMessage]:
+    """Alternating user and assistant messages, the user's first."""
+    return [
+        ChatMessage(role="user" if i % 2 == 0 else "assistant", content=text)
+        for i, text in enumerate(texts)
+    ]
+
+
+def run(kit, *texts, state=None, photo=None, trace=None, **kwargs) -> list:
+    return list(
+        run_turn(
+            msgs(*(texts or (QUESTION,))),
+            state=state or ConversationState(),
+            photo=photo,
+            services=kit.services,
+            settings=kit.settings,
+            trace=trace,
+            **kwargs,
+        )
+    )
+
+
+def types(events) -> list[str]:
+    return [e.type for e in events]
+
+
+def of(events, kind: str) -> list:
+    return [e for e in events if e.type == kind]
+
+
+def text_of(events) -> str:
+    [text] = of(events, "text")
+    return text.delta
+
+
+def search(text: str = "skateboard helmet", **filters) -> tuple[str, dict]:
+    return ("search", {"text": text, "filters": filters})
+
+
+def partners_on() -> ConversationState:
+    return ConversationState().with_partners_on(1)
+
+
+def client(create) -> SimpleNamespace:
+    """A chat client whose `chat.completions.create` is `create`."""
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+
+# --- answers and tool steps --------------------------------------------------------------------
+
+
+def test_answer_without_tools():
+    kit = make_kit([ScriptedReply(content="Hi! What are you shopping for?")])
+    events = run(kit, "hello")
+    assert types(events) == ["text", "state", "done"]
+    assert text_of(events) == "Hi! What are you shopping for?"
+
+
+def test_search_then_cited_answer_with_a_listed_price():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=TRIPLE_EIGHT),
+        ]
+    )
+    events = run(kit)
+    assert types(events) == [
+        "step",
+        "tool_call",
+        "tool_result",
+        "text",
+        "citation",
+        "state",
+        "done",
+    ]
+    text = text_of(events)
+    assert "<sources>" not in text and "$33.81" in text
+    assert of(events, "citation")[0].catalog == "project-2020"
+    call = of(events, "tool_call")[0]
+    assert call.call_id == "call_0_0" and call.name == "search"
+    assert call.arguments == {"text": "skateboard helmet", "filters": {}}
+    assert "B01MYTOKV8" in of(events, "tool_result")[0].product_ids
+    tool_msg = kit.llm.requests[1]["messages"][-1]
+    assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_0_0"
+    done = events[-1]
+    assert done.cost_usd > 0
+    assert done.cost_usd == pytest.approx(sum(e.cost_usd for e in kit.ledger.entries))
+    assert {e.trace_id for e in kit.ledger.entries} == {done.trace_id}
+    assert all(r["extra_body"]["provider"]["zdr"] is True for r in kit.llm.requests)
+
+
+def test_each_request_carries_the_agent_settings():
+    settings = make_settings(agent_temperature=0.3, agent_reasoning_effort="low")
+    kit = make_kit([ScriptedReply(content="Hi!")], settings=settings)
+    run(kit, "hello")
+    [request] = kit.llm.requests
+    assert request["model"] == settings.agent_model
+    assert request["max_tokens"] == settings.agent_max_tokens
+    assert request["parallel_tool_calls"] is True and request["tool_choice"] == "auto"
+    assert request["temperature"] == 0.3
+    assert request["extra_body"]["reasoning"] == {"effort": "low"}
+    assert request["extra_body"]["provider"]["zdr"] is True  # reasoning never drops the routing
+    assert request["messages"][0]["role"] == "system"
+
+    plain = make_kit([ScriptedReply(content="Hi!")])
+    run(plain, "hello")
+    [request] = plain.llm.requests
+    assert "temperature" not in request and "reasoning" not in request["extra_body"]
+
+
+def test_parallel_tool_calls_answer_in_call_order():
+    kit = make_kit(
+        [
+            ScriptedReply(
+                tool_calls=[search(), ("calculate", {"op": "sum", "values": [33.81, 38.13]})]
+            ),
+            ScriptedReply(
+                content="Both Triple Eight helmets come to $71.94 (2020 listings).\n"
+                "<sources>B01MYTOKV8, B00M553N6G</sources>"
+            ),
+        ]
+    )
+    events = run(kit)
+    assert types(events) == [
+        "step",
+        "tool_call",
+        "step",
+        "tool_call",
+        "tool_result",
+        "tool_result",
+        "text",
+        "citation",
+        "citation",
+        "state",
+        "done",
+    ]
+    assert [e.label for e in of(events, "step")] == [
+        'Searching the store for "skateboard helmet"',
+        "Calculating",
+    ]
+    assert [(e.call_id, e.name) for e in of(events, "tool_result")] == [
+        ("call_0_0", "search"),
+        ("call_0_1", "calculate"),
+    ]
+    assistant, first, second = kit.llm.requests[1]["messages"][-3:]
+    assert assistant["role"] == "assistant"
+    assert [c["id"] for c in assistant["tool_calls"]] == ["call_0_0", "call_0_1"]
+    assert assistant["tool_calls"][1] == {
+        "id": "call_0_1",
+        "type": "function",
+        "function": {"name": "calculate", "arguments": '{"op": "sum", "values": [33.81, 38.13]}'},
+    }
+    assert (first["tool_call_id"], second["tool_call_id"]) == ("call_0_0", "call_0_1")
+    assert json.loads(second["content"])["result"] == pytest.approx(71.94)
+
+
+def test_computed_total_passes_without_repair():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search("helmet")]),
+            ScriptedReply(tool_calls=[("calculate", {"op": "sum", "values": [33.81, 38.13]})]),
+            ScriptedReply(
+                content="$71.94 for both (2020 listings).\n<sources>B01MYTOKV8,B00M553N6G</sources>"
+            ),
+        ]
+    )
+    events = run(kit)
+    assert len(kit.llm.requests) == 3
+    text = text_of(events)
+    assert "$71.94" in text and UNVERIFIED_MARK not in text
+    assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8", "B00M553N6G"]
+
+
+def test_extended_range_only_after_the_project_catalog():
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search("mothman", catalogs=["extended-2023"])]),
+            ScriptedReply(tool_calls=[search("mothman plush")]),
+            ScriptedReply(tool_calls=[search("mothman", catalogs=["extended-2023"])]),
+            ScriptedReply(
+                content="From our extended range: a Gothic Mothman plushie, $18.99 (2023 listing)."
+                "\n<sources>B09X9XW42H</sources>"
+            ),
+        ]
+    )
+    events = run(kit, "Do you have a mothman plush?", trace=trace)
+    refused, _, extended = of(events, "tool_result")
+    assert refused.summary.startswith("The extended range opens only after the project catalog")
+    assert refused.product_ids == [] and extended.product_ids == ["B09X9XW42H"]
+    assert [e.catalog for e in of(events, "citation")] == ["extended-2023"]
+    gate = {"type": "gate_refusal", "call_id": "call_0_0", "name": "search", "reason": "order_rule"}
+    assert gate in trace
+
+
+# --- the checks and the repair round -----------------------------------------------------------
+
+
+def test_invented_price_is_repaired():
+    trace: list[dict] = []
+    invented = "The Triple Eight helmet is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=invented),
+            ScriptedReply(content=TRIPLE_EIGHT),
+        ]
+    )
+    events = run(kit, trace=trace)
+    assert types(events) == [
+        "step",
+        "tool_call",
+        "tool_result",
+        "step",
+        "text",
+        "citation",
+        "state",
+        "done",
+    ]
+    assert of(events, "step")[-1].label == "Double-checking the numbers and sources"
+    third = kit.llm.requests[2]
+    draft, note = third["messages"][-2:]
+    assert draft == {"role": "assistant", "content": invented}
+    assert note["role"] == "user" and "$34.00" in note["content"]
+    assert note["content"].startswith("Store check, not from the shopper: ")
+    assert third["tool_choice"] == "auto"
+    text = text_of(events)
+    assert "$33.81" in text and UNVERIFIED_MARK not in text
+    [repair] = [r for r in trace if r["type"] == "repair"]
+    assert repair["claims"] == ["$34.00"] and repair["product_ids"] == []
+
+
+def test_unrepaired_price_is_masked():
+    trace: list[dict] = []
+    invented = "The Triple Eight helmet is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=invented),
+            ScriptedReply(content=invented),
+        ]
+    )
+    events = run(kit, trace=trace)
+    assert len(kit.llm.requests) == 3  # one repair round, no more
+    text = text_of(events)
+    assert UNVERIFIED_MARK in text and "$34.00" not in text
+    assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
+    assert {"type": "masked", "claims": ["$34.00"]} in trace
+
+
+def test_without_repairs_a_failed_check_is_masked_at_once():
+    invented = "The Triple Eight helmet is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
+    kit = make_kit(
+        [ScriptedReply(tool_calls=[search()]), ScriptedReply(content=invented)],
+        settings=make_settings(answer_repairs=0),
+    )
+    events = run(kit)
+    assert len(kit.llm.requests) == 2
+    assert "step" not in types(events)[3:]  # no repair step
+    assert UNVERIFIED_MARK in text_of(events)
+
+
+def test_two_repairs_allow_two_rewrites():
+    trace: list[dict] = []
+    invented = "The Triple Eight helmet is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=invented),
+            ScriptedReply(content=invented),
+            ScriptedReply(content=TRIPLE_EIGHT),
+        ],
+        settings=make_settings(answer_repairs=2),
+    )
+    events = run(kit, trace=trace)
+    assert len(kit.llm.requests) == 4
+    assert [r["type"] for r in trace].count("repair") == 2
+    text = text_of(events)
+    assert "$33.81" in text and UNVERIFIED_MARK not in text
+
+
+@pytest.mark.parametrize("last_reply", ["empty", "tool calls on the forced-final step"])
+def test_a_failed_repair_keeps_the_earlier_draft(last_reply):
+    trace: list[dict] = []
+    invented = "The Triple Eight helmet is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
+    replies = [ScriptedReply(tool_calls=[search()]), ScriptedReply(content=invented)]
+    if last_reply == "empty":
+        replies.append(ScriptedReply(content=""))
+        settings = make_settings()
+    else:
+        replies.append(ScriptedReply(content="Let me check.", tool_calls=[search("helmet")]))
+        settings = make_settings(max_steps=3)
+    kit = make_kit(replies, settings=settings)
+    events = run(kit, trace=trace)
+    assert len(kit.llm.requests) == 3
+    text = text_of(events)
+    assert text == f"The Triple Eight helmet is {UNVERIFIED_MARK} (2020 listing)."
+    assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
+    assert {"type": "masked", "claims": ["$34.00"]} in trace
+    assert any(r["type"] == "repair_fallback" for r in trace)
+
+
+def test_uncited_product_is_repaired_then_dropped():
+    trace: list[dict] = []
+    answer = (
+        "The Triple Eight helmet is $33.81 (2020 listing). We also carry a bamboo longboard.\n"
+        "<sources>B01MYTOKV8, B07KMVJJK7</sources>"
+    )
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search("helmet")]),
+            ScriptedReply(content=answer),
+            ScriptedReply(content=answer),
+        ]
+    )
+    events = run(kit, trace=trace)
+    note = kit.llm.requests[2]["messages"][-1]
+    assert note["role"] == "user" and "B07KMVJJK7" in note["content"]
+    assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
+    assert {"type": "dropped_citation", "product_ids": ["B07KMVJJK7"]} in trace
+
+
+def test_suggestion_while_partners_are_off():
+    kit = make_kit(
+        [
+            ScriptedReply(
+                content="We don't carry jetpacks.\n"
+                "<suggest_partners>Partner merchants may sell jetpacks.</suggest_partners>"
+            )
+        ]
+    )
+    events = run(kit, "Do you sell jetpacks?")
+    assert types(events) == ["text", "suggest_partners", "state", "done"]
+    assert text_of(events) == "We don't carry jetpacks."
+    assert of(events, "suggest_partners")[0].reason == "Partner merchants may sell jetpacks."
+
+
+def test_no_suggestion_while_partners_are_on():
+    kit = make_kit(
+        [
+            ScriptedReply(
+                content="We don't carry jetpacks.\n"
+                "<suggest_partners>Partners may have one under $20.</suggest_partners>"
+            )
+        ],
+        partner_search=fake_partner_search(),
+    )
+    events = run(kit, "Do you sell jetpacks?", state=partners_on())
+    assert types(events) == ["text", "state", "done"]
+    assert text_of(events) == "We don't carry jetpacks."
+    assert len(kit.llm.requests) == 1  # the discarded reason's figure costs no repair round
+
+
+def test_tools_and_prompt_follow_the_partner_mode():
+    off = make_kit([ScriptedReply(content="Hi!")])
+    run(off, "hello")
+    on = make_kit([ScriptedReply(content="Hi!")], partner_search=fake_partner_search())
+    run(on, "hello", state=partners_on())
+
+    def tool_names(kit) -> set[str]:
+        return {tool["function"]["name"] for tool in kit.llm.requests[0]["tools"]}
+
+    assert "ask_partners" not in tool_names(off) and "ask_partners" in tool_names(on)
+    assert tool_names(on) - tool_names(off) == {"ask_partners"}
+    system_off = off.llm.requests[0]["messages"][0]["content"]
+    system_on = on.llm.requests[0]["messages"][0]["content"]
+    assert system_off == static_prompt(partners_on=False)
+    assert system_on == static_prompt(partners_on=True)
+
+
+# --- partner reports ---------------------------------------------------------------------------
+
+
+def test_ask_partners_adds_a_signed_report_to_the_state():
+    partner_search = fake_partner_search()
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("ask_partners", {"request": "Triple Eight helmet"})]),
+            ScriptedReply(
+                content="Skate Supply Co, a partner merchant (live), has it new for $42.00 today."
+                "\n<sources>fx-p1</sources>"
+            ),
+        ],
+        partner_search=partner_search,
+    )
+    state = partners_on()
+    events = run(kit, "Can partner stores beat that price?", state=state)
+    assert types(events) == [
+        "step",
+        "tool_call",
+        "tool_result",
+        "partner_report",
+        "text",
+        "citation",
+        "state",
+        "done",
+    ]
+    assert of(events, "step")[0].label == "Searching partner merchants"
+    report = of(events, "partner_report")[0].report
+    assert kit.services.signer.verify_report(report)
+    tool_msg = kit.llm.requests[1]["messages"][-1]
+    assert tool_msg["content"] == render_report(report.report)  # the text the evidence holds
+    new = kit.services.signer.verify_state(of(events, "state")[0].state, max_bytes=10**6)
+    assert new.partners_on and new.conversation_id == state.conversation_id
+    assert [r.report for r in new.partner_reports] == [report.report]
+    citation = of(events, "citation")[0]
+    assert (citation.product_id, citation.catalog) == ("fx-p1", "partner")
+    assert len(kit.llm.requests) == 2  # $42.00 is in the report: no repair
+    assert partner_search.calls[0]["question"] == "Triple Eight helmet"
+    assert "$42.00" in text_of(events)
+
+
+def test_ask_partners_gets_this_turns_photo_message():
+    partner_search = fake_partner_search()
+    photo = fixture_image("project-2020", "B01MYTOKV8")
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("ask_partners", {"request": "this helmet"})]),
+            ScriptedReply(content="Partner merchants have helmets like it, listed below."),
+        ],
+        partner_search=partner_search,
+    )
+    run(kit, "", photo=photo, state=partners_on())
+    [call] = partner_search.calls
+    assert call["history"] == [{"role": "user", "content": PHOTO_ONLY_TEXT}]
+    assert call["image"] == photo
+
+
+def test_partner_runs_in_earlier_steps_count_toward_the_cap():
+    trace: list[dict] = []
+    partner_search = fake_partner_search()
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("ask_partners", {"request": "helmet"})]),
+            ScriptedReply(tool_calls=[("ask_partners", {"request": "skates"})]),
+            ScriptedReply(content="Partner merchants have helmets, listed below."),
+        ],
+        settings=make_settings(max_partner_runs=1),
+        partner_search=partner_search,
+    )
+    events = run(kit, state=partners_on(), trace=trace)
+    assert len(partner_search.calls) == 1
+    gate = {"type": "gate_refusal", "call_id": "call_1_0", "name": "ask_partners"}
+    assert {**gate, "reason": "partner_cap"} in trace
+    assert len(of(events, "partner_report")) == 1
+
+
+def test_a_report_that_would_overflow_the_state_is_refused():
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("ask_partners", {"request": "helmet"})]),
+            ScriptedReply(content="This conversation can't search partners again."),
+        ],
+        settings=make_settings(max_state_bytes=2000),
+        partner_search=fake_partner_search(),
+    )
+    events = run(kit, state=partners_on(), trace=trace)
+    assert types(events) == ["step", "tool_call", "tool_result", "text", "state", "done"]
+    result = of(events, "tool_result")[0]
+    assert result.summary == PARTNER_LIMIT_TEXT and result.product_ids == []
+    tool_msg = kit.llm.requests[1]["messages"][-1]
+    assert json.loads(tool_msg["content"]) == {"error": PARTNER_LIMIT_TEXT}
+    state = kit.services.signer.verify_state(of(events, "state")[0].state, max_bytes=2000)
+    assert state.partner_reports == []
+    assert [r["type"] for r in trace].count("state_full") == 1
+
+
+# --- photos ------------------------------------------------------------------------------------
+
+
+def test_shoppers_photo_reaches_the_model_and_the_search():
+    photo = fixture_image("project-2020", "B01MYTOKV8")
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("search", {"use_shopper_photo": True, "filters": {}})]),
+            ScriptedReply(
+                content="That looks like the Triple Eight Sweatsaver helmet, $33.81 (2020 listing)."
+                "\n<sources>B01MYTOKV8</sources>"
+            ),
+        ]
+    )
+    events = run(kit, "What is this?", photo=photo)
+    last = kit.llm.requests[0]["messages"][-1]
+    assert last["role"] == "user" and last["content"][0]["text"] == "What is this?"
+    assert last["content"][1]["image_url"]["url"].endswith(base64.b64encode(photo).decode())
+    assert of(events, "step")[0].label == "Searching by your photo"
+    assert of(events, "tool_result")[0].product_ids[0] == "B01MYTOKV8"  # matched by the photo
+    assert of(events, "citation")[0].product_id == "B01MYTOKV8"
+
+
+# --- the step cap, the deadline and model missteps ---------------------------------------------
+
+
+def test_step_cap_forces_a_final_answer():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(tool_calls=[search("helmet")]),
+            ScriptedReply(content=TRIPLE_EIGHT),
+        ],
+        settings=make_settings(max_steps=3),
+    )
+    events = run(kit)
+    assert [r["tool_choice"] for r in kit.llm.requests] == ["auto", "auto", "none"]
+    assert "$33.81" in text_of(events)
+
+
+def test_turn_deadline_forces_the_final_step():
+    kit = make_kit([ScriptedReply(tool_calls=[search()]), ScriptedReply(content=TRIPLE_EIGHT)])
+    times = iter([0.0, 0.0])  # setup, step 0; then the deadline has passed
+
+    def clock() -> float:
+        return next(times, kit.settings.turn_timeout_s)
+
+    events = run(kit, clock=clock)
+    assert [r["tool_choice"] for r in kit.llm.requests] == ["auto", "none"]
+    assert types(events)[-4:] == ["text", "citation", "state", "done"]
+
+
+@pytest.mark.parametrize("narration", [None, "Let me check our extended range too."])
+def test_forced_final_step_with_tool_calls_gives_the_fallback(narration):
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=narration, tool_calls=[search("helmet")]),
+        ],
+        settings=make_settings(max_steps=2),
+    )
+    events = run(kit)
+    assert types(events) == ["step", "tool_call", "tool_result", "text", "state", "done"]
+    assert text_of(events) == GAVE_UP_TEXT
+
+
+def test_a_failed_check_on_the_forced_final_step_is_masked_not_repaired():
+    invented = "The Triple Eight helmet is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
+    kit = make_kit(
+        [ScriptedReply(tool_calls=[search()]), ScriptedReply(content=invented)],
+        settings=make_settings(max_steps=2),
+    )
+    events = run(kit)
+    assert len(kit.llm.requests) == 2
+    assert UNVERIFIED_MARK in text_of(events)
+
+
+@pytest.mark.parametrize("content", [None, "", "  \n ", "<sources>B01MYTOKV8</sources>"])
+def test_empty_final_message_gives_the_fallback(content):
+    kit = make_kit([ScriptedReply(content=content)])
+    events = run(kit)
+    assert types(events) == ["text", "state", "done"]
+    assert text_of(events) == GAVE_UP_TEXT
+
+
+def test_length_cut_tool_call_is_an_internal_error():
+    trace: list[dict] = []
+    kit = make_kit([ScriptedReply(tool_calls=[search()])])
+    scripted = kit.llm
+
+    def cut(**kwargs):
+        completion = scripted.chat.completions.create(**kwargs)
+        choice = completion.choices[0].model_copy(update={"finish_reason": "length"})
+        return completion.model_copy(update={"choices": [choice]})
+
+    kit.services.chat = client(cut)
+    events = run(kit, trace=trace)
+    assert types(events) == ["error"]
+    assert events[0].code == "internal" and events[0].message == INTERNAL_ERROR
+    assert [r["type"] for r in trace] == ["model_call", "error"]
+    assert trace[0]["finish_reason"] == "length"
+
+
+def test_model_failure_is_one_error_event():
+    trace: list[dict] = []
+    kit = make_kit([])  # ScriptedLLM runs out at once
+    events = run(kit, trace=trace)
+    assert types(events) == ["error"] and events[0].code == "internal"
+    assert events[0].message == INTERNAL_ERROR
+    assert [r["type"] for r in trace] == ["error"]
+
+
+def test_a_closed_stream_ends_silently():
+    trace: list[dict] = []
+    kit = make_kit([ScriptedReply(tool_calls=[search()]), ScriptedReply(content=TRIPLE_EIGHT)])
+    stream = run_turn(
+        msgs(QUESTION),
+        state=ConversationState(),
+        photo=None,
+        services=kit.services,
+        settings=kit.settings,
+        trace=trace,
+    )
+    assert next(stream).type == "step"
+    stream.close()  # what a client disconnect does: raises nothing, yields nothing more
+    assert len(kit.llm.requests) == 1
+    assert all(r["type"] != "error" for r in trace)
+
+
+# --- the trace ---------------------------------------------------------------------------------
+
+
+def test_trace_records_each_model_call_without_the_messages():
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(
+                content="Let me read that listing.",
+                tool_calls=[("get_products", {"ids": ["1604189274"]})],
+            ),
+            ScriptedReply(
+                content="The differentiated instruction cubes are $17.53 (2020 listing).\n"
+                "<sources>1604189274</sources>"
+            ),
+        ]
+    )
+    scripted = kit.llm
+
+    def served(**kwargs):
+        return scripted.chat.completions.create(**kwargs).model_copy(update={"provider": "venice"})
+
+    kit.services.chat = client(served)
+    events = run(kit, "Tell me about the cubes for my classroom", trace=trace, trace_id="t-1")
+    assert events[-1].trace_id == "t-1"
+    calls = [r for r in trace if r["type"] == "model_call"]
+    assert [r["step"] for r in calls] == [0, 1]
+    assert calls[0]["finish_reason"] == "tool_calls" and calls[1]["finish_reason"] == "stop"
+    assert calls[0]["tool_calls"] == [
+        {"call_id": "call_0_0", "name": "get_products", "arguments": {"ids": ["1604189274"]}}
+    ]
+    assert calls[1]["tool_calls"] == []
+    assert calls[0]["usage"]["prompt_tokens"] == 10 and calls[0]["served_by"] == "venice"
+    assert sum(r["cost_usd"] for r in calls) == pytest.approx(events[-1].cost_usd)
+    assert {"type": "narration", "step": 0, "text": "Let me read that listing."} in trace
+    assert "Let me read" not in text_of(events)  # narration is never shown
+    dumped = json.dumps(trace)
+    assert "classroom" not in dumped and "Flow" not in dumped  # no messages, no prompt
+
+
+def test_a_bad_tool_call_comes_back_as_an_error_result():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("teleport", {"to": "mars"}), ("search", {"filters": 3})]),
+            ScriptedReply(content="Sorry, I couldn't search just now."),
+        ]
+    )
+    events = run(kit)
+    assert types(events)[-3:] == ["text", "state", "done"]
+    unknown, bad = kit.llm.requests[1]["messages"][-2:]
+    assert "no tool named" in json.loads(unknown["content"])["error"]
+    assert "Invalid arguments for search" in json.loads(bad["content"])["error"]
+
+
+def test_garbled_tool_calls_never_break_the_history():
+    cut_json = '{"text": "helmet", "filters": {'
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search(), search("helmet"), search("bike helmet")]),
+            ScriptedReply(content="Sorry, I couldn't search just now."),
+        ]
+    )
+    scripted = kit.llm
+
+    def garbled(**kwargs):
+        completion = scripted.chat.completions.create(**kwargs)
+        if completion.choices[0].message.tool_calls:
+            blank, cut, repeated = completion.choices[0].message.tool_calls
+            blank.id = ""
+            cut.function.arguments = cut_json
+            repeated.id = cut.id
+        return completion
+
+    kit.services.chat = client(garbled)
+    events = run(kit)
+    assert types(events)[-3:] == ["text", "state", "done"]
+    calls = of(events, "tool_call")
+    ids = [call.call_id for call in calls]
+    assert all(ids) and len(set(ids)) == 3
+    assert calls[1].arguments == {"raw": cut_json}
+    assistant, *results = kit.llm.requests[1]["messages"][-4:]
+    assert [c["id"] for c in assistant["tool_calls"]] == ids
+    assert assistant["tool_calls"][1]["function"]["arguments"] == "{}"
+    assert [m["tool_call_id"] for m in results] == ids
+    assert "must be one JSON object" in json.loads(results[1]["content"])["error"]
+
+
+def test_tool_arguments_sent_as_an_object_still_run():
+    args = {"text": "skateboard helmet", "filters": {}}
+    kit = make_kit([ScriptedReply(tool_calls=[search()]), ScriptedReply(content=TRIPLE_EIGHT)])
+    scripted = kit.llm
+
+    def as_object(**kwargs):
+        completion = scripted.chat.completions.create(**kwargs)
+        for call in completion.choices[0].message.tool_calls or []:
+            call.function.arguments = dict(args)  # a provider sent an object, not JSON text
+        return completion
+
+    kit.services.chat = client(as_object)
+    events = run(kit)
+    assert types(events)[-5:] == ["tool_result", "text", "citation", "state", "done"]
+    assert of(events, "tool_call")[0].arguments == args
+    assert "B01MYTOKV8" in of(events, "tool_result")[0].product_ids
+    assistant = kit.llm.requests[1]["messages"][-2]
+    assert json.loads(assistant["tool_calls"][0]["function"]["arguments"]) == args

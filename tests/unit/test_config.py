@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from pydantic import SecretStr
+import pytest
+from pydantic import SecretStr, ValidationError
 
 from nackshop.config import DB_EXTENDED, DB_LIVE, DB_PROJECT, Settings, get_settings
 
@@ -109,3 +110,11 @@ def test_database_names():
     assert DB_PROJECT == "adsp32027_project"
     assert DB_EXTENDED == "adsp32027_extended"
     assert DB_LIVE == "adsp32027_live"
+
+
+def test_agent_limits_are_bounded():
+    with pytest.raises(ValidationError):
+        Settings(max_steps=0)
+    with pytest.raises(ValidationError):
+        Settings(answer_repairs=-1)
+    assert Settings(max_steps=1, answer_repairs=0).answer_repairs == 0

@@ -38,7 +38,7 @@ from nackshop.agent.arithmetic import (
     convert_units,
 )
 from nackshop.agent.checks import CitationCatalog
-from nackshop.agent.partners import compact_report, run_partners
+from nackshop.agent.partners import render_report, run_partners
 from nackshop.agent.services import Services
 from nackshop.agent.state import ConversationState
 from nackshop.config import Settings
@@ -140,7 +140,7 @@ _DESCRIPTIONS: dict[str, str] = {
 
 PRICE_STATS_UNAVAILABLE = "price comparison isn't available yet"
 PARTNERS_UNAVAILABLE = "partner search isn't available right now"
-PARTNERS_OFF = "Partner search is off. Only the shopper can turn it on, with the partner button."
+PARTNERS_OFF = "Partner search is off. Only the shopper can turn it on, with the Partners button."
 NO_PHOTO = "The shopper hasn't attached a photo this turn. Search by text instead."
 
 _MAX_WORKERS = 8
@@ -152,11 +152,13 @@ _FACET_LABELS = {
     "brand": "Looking through brands",
     "price_band": "Looking through price ranges",
 }
+# The progress line of a partner search: `ask_partners`, and the partner button's turn.
+PARTNER_SEARCH_LABEL = "Searching partner merchants"
 _STATIC_LABELS = {
     "price_stats": "Comparing prices",
     "calculate": "Calculating",
     "convert_units": "Converting units",
-    "ask_partners": "Searching partner merchants",
+    "ask_partners": PARTNER_SEARCH_LABEL,
 }
 
 
@@ -268,7 +270,9 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def _error(message: str, *, refused: str | None = None) -> ToolOutcome:
+def error_outcome(message: str, *, refused: str | None = None) -> ToolOutcome:
+    """A call that could not run: `{"error": message}` for the model, the message (cut) as the
+    summary, nothing citable. `refused` names the gate that stopped it, if one did."""
     return ToolOutcome(
         content=_dumps({"error": message}),
         is_error=True,
@@ -287,7 +291,6 @@ def _ok(
     product_ids: Sequence[str] = (),
     citable: dict[str, CitationCatalog] | None = None,
     searched: Sequence[Catalog] = (),
-    partner_report: SignedPartnerReport | None = None,
 ) -> ToolOutcome:
     return ToolOutcome(
         content=_dumps(body),
@@ -296,7 +299,6 @@ def _ok(
         product_ids=list(product_ids),
         citable=dict(citable or {}),
         searched=list(searched),
-        partner_report=partner_report,
     )
 
 
@@ -315,7 +317,7 @@ def _describe(error: ValidationError) -> str:
 
 
 def _timed_out(name: str) -> ToolOutcome:
-    return _error(f"{name} took too long and was stopped. Try again, or answer without it.")
+    return error_outcome(f"{name} took too long and was stopped. Try again, or answer without it.")
 
 
 # --- running each tool (on a worker thread) ----------------------------------------------------
@@ -402,7 +404,7 @@ def _get_products(ctx: TurnContext, ids: list[str]) -> ToolOutcome:
 def _price_stats(ctx: TurnContext, request: PriceStatsRequest) -> ToolOutcome:
     price_stats = ctx.services.price_stats
     if price_stats is None:  # checked at the start of the step; kept for type checkers
-        return _error(PRICE_STATS_UNAVAILABLE, refused="unavailable")
+        return error_outcome(PRICE_STATS_UNAVAILABLE, refused="unavailable")
     stats = price_stats(
         request,
         ctx.services.retriever,
@@ -443,11 +445,13 @@ def _ask_partners(ctx: TurnContext, request: AskPartnersInput) -> ToolOutcome:
         purpose="ask_partners",
     )
     ids = [record.partner_id for record in signed.report.records]
-    return _ok(
-        compact_report(signed.report),
-        _counted(len(ids), "partner product"),
+    return ToolOutcome(
+        content=render_report(signed.report),
+        is_error=False,
+        summary=_counted(len(ids), "partner product"),
         product_ids=ids,
         citable=dict.fromkeys(ids, "partner"),
+        searched=[],
         partner_report=signed,
     )
 
@@ -467,10 +471,10 @@ def _guarded(name: str, fn: Callable[[], ToolOutcome]) -> Callable[[], ToolOutco
         try:
             return fn()
         except ArithmeticInputError as error:  # written for the model to fix its call
-            return _error(str(error))
+            return error_outcome(str(error))
         except Exception:
             log.exception("tool %s failed", name)
-            return _error(f"{name} failed")
+            return error_outcome(f"{name} failed")
 
     return run
 
@@ -484,34 +488,34 @@ def _prepare(
     services, settings = ctx.services, ctx.settings
     if name not in TOOL_NAMES:
         offered = [n for n in TOOL_NAMES if ctx.state.partners_on or n != "ask_partners"]
-        return _error(
+        return error_outcome(
             f"There is no tool named {_clip(name, 60)!r}. The tools: {', '.join(offered)}."
         )
     if name == "ask_partners":
         if not ctx.state.partners_on:
-            return _error(PARTNERS_OFF, refused="partners_off")
+            return error_outcome(PARTNERS_OFF, refused="partners_off")
         if services.partner_search is None or services.partner_catalog is None:
-            return _error(PARTNERS_UNAVAILABLE, refused="unavailable")
+            return error_outcome(PARTNERS_UNAVAILABLE, refused="unavailable")
     if name == "price_stats" and services.price_stats is None:
-        return _error(PRICE_STATS_UNAVAILABLE, refused="unavailable")
+        return error_outcome(PRICE_STATS_UNAVAILABLE, refused="unavailable")
 
     args = parse_arguments(call)
     if args is None:
-        return _error(f"The arguments for {name} must be one JSON object.")
+        return error_outcome(f"The arguments for {name} must be one JSON object.")
     try:
         inp = _INPUTS[name].model_validate(args)
     except ValidationError as error:
-        return _error(f"Invalid arguments for {name}: {_describe(error)}")
+        return error_outcome(f"Invalid arguments for {name}: {_describe(error)}")
 
     timeout = settings.tool_timeout_s
     run: Callable[[], ToolOutcome]
     if isinstance(inp, SearchToolInput | FacetsToolInput):
         refusal = evidence.order_refusal(inp.filters.catalogs, step)
         if refusal is not None:
-            return _error(refusal, refused="order_rule")
+            return error_outcome(refusal, refused="order_rule")
     if isinstance(inp, SearchToolInput):
         if inp.use_shopper_photo and not ctx.photo:
-            return _error(NO_PHOTO)
+            return error_outcome(NO_PHOTO)
         search = SearchRequest(
             text=inp.text,
             image=ctx.photo if inp.use_shopper_photo else None,
@@ -534,7 +538,7 @@ def _prepare(
         run = partial(_convert_units, inp)
     elif isinstance(inp, AskPartnersInput):
         if len(ctx.state.partner_reports) + partner_runs >= settings.max_partner_runs:
-            return _error(
+            return error_outcome(
                 f"This conversation has used all {settings.max_partner_runs} of its partner "
                 "searches. Answer from what you already have.",
                 refused="partner_cap",
@@ -615,7 +619,7 @@ def run_tool_calls(
             verdict = _prepare(call, ctx, evidence, step, partner_runs)
         except Exception:
             log.exception("tool call %s could not be prepared", index)
-            verdict = _error(f"{_name(call)} failed")
+            verdict = error_outcome(f"{_name(call)} failed")
         if isinstance(verdict, ToolOutcome):
             outcomes[index] = verdict
         else:
@@ -626,7 +630,8 @@ def run_tool_calls(
     except Exception:
         log.exception("tool calls could not be run")
     return [
-        outcomes.get(index) or _error(f"{_name(call)} failed") for index, call in enumerate(calls)
+        outcomes.get(index) or error_outcome(f"{_name(call)} failed")
+        for index, call in enumerate(calls)
     ]
 
 

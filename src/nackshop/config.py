@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Databases (ARCHITECTURE.md Section 6): the catalogs on clusters A and B, and live data on A.
@@ -60,10 +60,10 @@ class Settings(BaseSettings):
     agent_price_out_per_mtok: float = 0.36
 
     # Agent limits
-    max_steps: int = 20
+    max_steps: int = Field(default=20, ge=1)
     tool_timeout_s: float = 15.0
     turn_timeout_s: float = 180.0
-    answer_repairs: int = 1
+    answer_repairs: int = Field(default=1, ge=0)
     record_text_chars: int = 2000
 
     # Partners

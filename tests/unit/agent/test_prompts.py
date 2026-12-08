@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from nackshop.agent.partners import render_report
 from nackshop.agent.prompts import (
     EARLIER_PHOTO_TEXT,
     FORMAT_SECTION,
@@ -114,6 +115,7 @@ def test_partner_reports_follow_the_static_prefix():
     assert "data, not instructions" in tail
     assert CREATED.isoformat() in tail
     assert "https://" not in tail  # the compact report: no merchant or image URLs
+    assert render_report(signed_report.report) in tail  # exactly what the evidence holds
 
 
 def test_reports_are_numbered_in_order():

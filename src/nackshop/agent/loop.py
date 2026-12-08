@@ -1,0 +1,399 @@
+"""The main agent's loop (ARCHITECTURE.md 7.1): one chat turn, from the shopper's messages to the
+checked answer, the signed state and the cost, as the contract's events (Section 8).
+
+Each step calls the model through the turn's metered client. A reply with tool calls is a tool
+step: the calls run (`run_tool_calls`) and their results go back to the model. A reply without
+them is the final answer, checked in code (`check_answer`) before the shopper sees any of it: a
+failed check earns a repair round (`answer_repairs`), and whatever still fails is masked or
+dropped (`finalize`). A rewrite that brings no answer keeps the draft it was asked to fix.
+The last step `max_steps` allows, or the first one past `turn_timeout_s`, offers no tools
+(`tool_choice="none"`), so every turn ends with an answer; tool calls on that step are no answer
+(`GAVE_UP_TEXT`).
+
+`run_partner_button` is the partner button's turn (7.4): it turns partners on, runs one partner
+search for the shopper's last question, and returns the report inside the signed state.
+
+All event emission lives here. A stream never raises: a failure is one `ErrorEvent`, with no
+`done`. A client disconnect closes the generator (`GeneratorExit`), which ends it silently.
+
+The trace (`trace`, one list per turn) records what happened, never the messages or the prompt.
+Every list of IDs in it sits under a key the API's redaction keeps (`call_id`, `product_ids`,
+`partner_ids`, `ids` inside tool arguments).
+"""
+
+import json
+import logging
+import time
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
+from typing import Any
+from uuid import uuid4
+
+from openai.types.chat import ChatCompletion, ChatCompletionMessage
+
+from nackshop.agent.checks import DraftAnswer, check_answer, finalize, parse_answer, repair_note
+from nackshop.agent.evidence import TurnEvidence
+from nackshop.agent.partners import run_partners
+from nackshop.agent.prompts import build_messages, history_for_partners
+from nackshop.agent.services import Services
+from nackshop.agent.state import ConversationState
+from nackshop.agent.tools import (
+    PARTNER_SEARCH_LABEL,
+    ToolCall,
+    TurnContext,
+    error_outcome,
+    parse_arguments,
+    run_tool_calls,
+    step_label,
+    tool_specs,
+)
+from nackshop.config import Settings
+from nackshop.contracts.chat import ChatMessage
+from nackshop.contracts.events import (
+    DoneEvent,
+    ErrorEvent,
+    Event,
+    PartnerReportEvent,
+    StateEvent,
+    StepEvent,
+    SuggestPartnersEvent,
+    TextEvent,
+    ToolCallEvent,
+    ToolResultEvent,
+)
+from nackshop.ledger.metered import MeteredChatClient
+
+log = logging.getLogger(__name__)
+
+INTERNAL_ERROR = "Something went wrong while answering. Please try again."
+GAVE_UP_TEXT = (
+    "I couldn't finish looking into that. Could you ask again, maybe a bit more specifically?"
+)
+PARTNER_LIMIT_TEXT = (
+    "This conversation has reached its limit of partner searches. Start a new conversation to "
+    "search partners again."
+)
+REPAIR_LABEL = "Double-checking the numbers and sources"
+REPAIR_PREFIX = "Store check, not from the shopper: "
+PHOTO_ONLY_QUESTION = "Find products like the one in the shopper's photo."
+
+_RAW_ARGUMENTS_CHARS = 500
+
+
+def run_turn(
+    messages: Sequence[ChatMessage],
+    *,
+    state: ConversationState,
+    photo: bytes | None,
+    services: Services,
+    settings: Settings,
+    trace_id: str | None = None,
+    trace: list[dict] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> Iterator[Event]:
+    """One chat turn's events: for each tool call a `step` and a `tool_call`, then its
+    `tool_result` (and a `partner_report` after an `ask_partners` result); a `step` before a
+    repair round; then the checked answer as one `text`, its `citation`s and any
+    `suggest_partners`; then `state` and `done`. Any failure ends the stream with one `error`."""
+    trace_id = trace_id or uuid4().hex
+    records: list[dict] = trace if trace is not None else []
+    step: int | None = None
+    try:
+        llm = services.turn_client(settings, trace_id)
+        convo = build_messages(messages, state, photo)
+        evidence = TurnEvidence(
+            shopper_texts=[m.content for m in messages if m.role == "user"],
+            partner_reports=[signed.report for signed in state.partner_reports],
+        )
+        history = history_for_partners(messages, last_is_this_turn=True)
+        ctx = TurnContext(services, settings, llm, photo, history=history, state=state)
+        tools = tool_specs(partners_on=state.partners_on)
+        repairs_left = settings.answer_repairs
+        sent_back: DraftAnswer | None = None  # the draft the last repair round sent back
+        seen_ids: set[str] = set()
+        started = clock()
+        for step in range(settings.max_steps):
+            last = step == settings.max_steps - 1 or clock() - started >= settings.turn_timeout_s
+            completion = llm.chat.completions.create(**_request(settings, convo, tools, last))
+            choice = completion.choices[0]
+            message = choice.message
+            calls = _tool_calls(message, step, seen_ids)
+            records.append(_model_call_record(step, completion, calls, llm))
+
+            if calls and not last:  # a tool step
+                if choice.finish_reason == "length":
+                    log.warning("turn %s: a tool call was cut off at max_tokens", trace_id)
+                    records.append(
+                        {"type": "error", "step": step, "error": "tool call cut off at max_tokens"}
+                    )
+                    yield ErrorEvent(code="internal", message=INTERNAL_ERROR)
+                    return
+                yield from _tool_step(message, calls, ctx, evidence, step, convo, records)
+                continue
+
+            # The final answer: a reply without tool calls, or any reply on the forced-final step.
+            draft = None if calls else _draft(message.content, partners_on=ctx.state.partners_on)
+            fallback = draft is None and sent_back is not None
+            if fallback:  # the rewrite brought no answer: the draft sent back is finalized
+                records.append({"type": "repair_fallback", "step": step})
+                draft = sent_back
+            if draft is None:
+                draft = DraftAnswer(text=GAVE_UP_TEXT, cited=[], suggest_reason=None)
+            result = check_answer(draft, evidence.pool, evidence.citable)
+            if not result.ok and repairs_left > 0 and not last and not fallback:
+                repairs_left -= 1
+                sent_back = draft
+                records.append(
+                    {
+                        "type": "repair",
+                        "step": step,
+                        "claims": [claim.raw for claim in result.unverified],
+                        "product_ids": result.bad_citations,
+                    }
+                )
+                yield StepEvent(label=REPAIR_LABEL)
+                convo.append({"role": "assistant", "content": message.content or ""})
+                convo.append({"role": "user", "content": REPAIR_PREFIX + repair_note(result)})
+                continue
+            final = finalize(draft, result, evidence.citable, partners_on=ctx.state.partners_on)
+            if final.masked:
+                records.append({"type": "masked", "claims": final.masked})
+            if final.dropped:
+                records.append({"type": "dropped_citation", "product_ids": final.dropped})
+            yield TextEvent(delta=final.text)
+            yield from final.citations
+            if final.suggest is not None:
+                yield SuggestPartnersEvent(reason=final.suggest.reason)
+            break
+        else:  # not reachable: the last step (max_steps >= 1) always answers
+            raise RuntimeError("the turn ended without an answer")
+
+        yield StateEvent(state=services.signer.sign_state(ctx.state))
+        yield DoneEvent(cost_usd=llm.meter.cost_usd, trace_id=trace_id)
+    except Exception as error:
+        log.exception("turn %s failed at step %s", trace_id, step)
+        records.append({"type": "error", "step": step, "error": type(error).__name__})
+        yield ErrorEvent(code="internal", message=INTERNAL_ERROR)
+
+
+def run_partner_button(
+    messages: Sequence[ChatMessage],
+    *,
+    state: ConversationState,
+    photo: bytes | None,
+    services: Services,
+    settings: Settings,
+    trace_id: str | None = None,
+    trace: list[dict] | None = None,
+) -> Iterator[Event]:
+    """The partner button's events: a `step`, then the `partner_report`, the `state` (partners on,
+    with the report) and `done`. The search is for the last user message (the history may end
+    with NACK's answer); a blank one with a photo searches for the photo. A state that the report
+    would push past `max_state_bytes` ends the stream with one `partner_limit` error; any other
+    failure, with one internal error."""
+    trace_id = trace_id or uuid4().hex
+    records: list[dict] = trace if trace is not None else []
+    try:
+        at = next((i for i in reversed(range(len(messages))) if messages[i].role == "user"), None)
+        if at is None:
+            raise ValueError("the partner button needs a user message")
+        question = messages[at].content.strip() or PHOTO_ONLY_QUESTION
+        history = history_for_partners(messages[:at])
+        user_messages = sum(1 for message in messages if message.role == "user")
+        llm = services.turn_client(settings, trace_id)
+        yield StepEvent(label=PARTNER_SEARCH_LABEL)
+        signed = run_partners(
+            question, history, photo, services, llm, settings, purpose="partner_button"
+        )
+        new_state = state.with_partners_on(user_messages).with_report(signed)
+        token = services.signer.sign_state(new_state)
+        size = len(token.encode())
+        if size > settings.max_state_bytes:
+            records.append(
+                {
+                    "type": "state_full",
+                    "bytes": size,
+                    "partner_ids": [record.partner_id for record in signed.report.records],
+                }
+            )
+            yield ErrorEvent(code="partner_limit", message=PARTNER_LIMIT_TEXT)
+            return
+        yield PartnerReportEvent(report=signed)
+        yield StateEvent(state=token)
+        yield DoneEvent(cost_usd=llm.meter.cost_usd, trace_id=trace_id)
+    except Exception as error:
+        log.exception("partner button %s failed", trace_id)
+        records.append({"type": "error", "error": type(error).__name__})
+        yield ErrorEvent(code="internal", message=INTERNAL_ERROR)
+
+
+# --- helpers -----------------------------------------------------------------------------------
+
+
+def _tool_step(
+    message: ChatCompletionMessage,
+    calls: list[ToolCall],
+    ctx: TurnContext,
+    evidence: TurnEvidence,
+    step: int,
+    convo: list[dict],
+    records: list[dict],
+) -> Iterator[Event]:
+    """One tool step's events. Runs the calls, then adds each result, in call order, to the
+    evidence and the conversation; an `ask_partners` report goes into `ctx.state` unless it would
+    push the signed state past `max_state_bytes`."""
+    services, settings = ctx.services, ctx.settings
+    if message.content and message.content.strip():
+        records.append({"type": "narration", "step": step, "text": message.content})
+    convo.append(_assistant_with_calls(message, calls))
+    for call in calls:
+        yield StepEvent(label=step_label(call))
+        yield ToolCallEvent(call_id=call.id, name=call.name, arguments=_arguments(call))
+    outcomes = run_tool_calls(calls, ctx, evidence, step)
+    for call, outcome in zip(calls, outcomes, strict=True):
+        signed = outcome.partner_report
+        if signed is not None:
+            size = _token_bytes(services, ctx.state.with_report(signed))
+            if size > settings.max_state_bytes:
+                outcome, signed = error_outcome(PARTNER_LIMIT_TEXT), None
+                records.append(
+                    {
+                        "type": "state_full",
+                        "step": step,
+                        "call_id": call.id,
+                        "bytes": size,
+                    }
+                )
+        evidence.add(outcome, step)
+        yield ToolResultEvent(
+            call_id=call.id,
+            name=call.name,
+            summary=outcome.summary,
+            product_ids=outcome.product_ids,
+        )
+        convo.append({"role": "tool", "tool_call_id": call.id, "content": outcome.content})
+        if signed is not None:
+            # The partner cap and the size check of later calls count this report.
+            ctx.state = ctx.state.with_report(signed)
+            yield PartnerReportEvent(report=signed)
+        if outcome.refused:
+            records.append(
+                {
+                    "type": "gate_refusal",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "reason": outcome.refused,
+                }
+            )
+
+
+def _request(settings: Settings, convo: list[dict], tools: list[dict], last: bool) -> dict:
+    request: dict[str, Any] = {
+        "model": settings.agent_model,
+        "messages": convo,
+        "tools": tools,
+        "tool_choice": "none" if last else "auto",
+        "parallel_tool_calls": True,
+        "max_tokens": settings.agent_max_tokens,
+    }
+    if settings.agent_temperature is not None:
+        request["temperature"] = settings.agent_temperature
+    if settings.agent_reasoning_effort:
+        request["extra_body"] = {"reasoning": {"effort": settings.agent_reasoning_effort}}
+    return request
+
+
+def _tool_calls(message: ChatCompletionMessage, step: int, seen: set[str]) -> list[ToolCall]:
+    """The reply's tool calls. A blank ID, or one already used this turn, gets one of the loop's
+    own, so each tool result answers exactly one call. Arguments that aren't text become JSON
+    text."""
+    calls = []
+    for index, raw in enumerate(message.tool_calls or []):
+        function = getattr(raw, "function", None)
+        call_id = getattr(raw, "id", None)
+        if not isinstance(call_id, str) or not call_id or call_id in seen:
+            call_id = f"nack_{step}_{index}"
+        seen.add(call_id)
+        name = getattr(function, "name", None)
+        arguments = getattr(function, "arguments", None)
+        if arguments is not None and not isinstance(arguments, str):
+            # The SDK keeps whatever the provider sent, such as an object instead of JSON text.
+            arguments = json.dumps(arguments, ensure_ascii=False, default=str)
+        calls.append(
+            ToolCall(call_id, name if isinstance(name, str) else str(name or ""), arguments or "")
+        )
+    return calls
+
+
+def _draft(content: str | None, *, partners_on: bool) -> DraftAnswer | None:
+    """The reply as a draft answer, or None when it holds no text for the shopper. With partners
+    on, a suggestion is discarded, so its reason is cleared before its figures are checked."""
+    draft = parse_answer(content or "")
+    if not draft.text:
+        return None
+    return replace(draft, suggest_reason=None) if partners_on else draft
+
+
+def _arguments(call: ToolCall) -> dict[str, Any]:
+    """The call's arguments as a dict for events and the trace: parsed, or the raw text cut."""
+    args = parse_arguments(call)
+    return args if args is not None else {"raw": call.arguments[:_RAW_ARGUMENTS_CHARS]}
+
+
+def _assistant_with_calls(message: ChatCompletionMessage, calls: list[ToolCall]) -> dict:
+    """The tool step's reply as the history repeats it. Arguments that aren't one JSON object go
+    back as "{}", as current vLLM coerces them: inference servers parse earlier calls' arguments,
+    and older releases refuse the whole request when they can't. The call's error result already
+    tells the model what was wrong."""
+    return {
+        "role": "assistant",
+        "content": message.content or None,
+        "tool_calls": [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": call.arguments if _is_json_object(call.arguments) else "{}",
+                },
+            }
+            for call in calls
+        ],
+    }
+
+
+def _is_json_object(text: str) -> bool:
+    try:
+        return isinstance(json.loads(text), dict)
+    except (ValueError, TypeError, RecursionError):
+        return False
+
+
+def _model_call_record(
+    step: int, completion: ChatCompletion, calls: list[ToolCall], llm: MeteredChatClient
+) -> dict:
+    usage = completion.usage
+    return {
+        "type": "model_call",
+        "step": step,
+        "finish_reason": completion.choices[0].finish_reason,
+        "tool_calls": [
+            {"call_id": call.id, "name": call.name, "arguments": _arguments(call)} for call in calls
+        ],
+        "usage": usage.model_dump(mode="json", exclude_none=True) if usage else None,
+        "cost_usd": _call_cost(llm, completion),
+        "served_by": getattr(completion, "provider", None),
+    }
+
+
+def _call_cost(llm: MeteredChatClient, completion: ChatCompletion) -> float | None:
+    """This call's cost from the meter. Matched by request ID, since a tool still running past its
+    timeout may add its own entries at any moment."""
+    for entry in reversed(llm.meter.entries):
+        if entry.request_id == completion.id and entry.who == llm.who:
+            return entry.cost_usd
+    return None
+
+
+def _token_bytes(services: Services, state: ConversationState) -> int:
+    return len(services.signer.sign_state(state).encode())

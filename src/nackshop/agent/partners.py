@@ -2,9 +2,11 @@
 that goes back into the main thread.
 
 The compact form leaves out every URL and image: the model never needs them, and the shopper sees
-the full records in the partner panel. Merchant text inside it is untrusted data.
+the full records in the partner panel. Merchant text inside it is untrusted data. `render_report`
+is its one text form: what the model reads and what the turn's number evidence holds.
 """
 
+import json
 from typing import Any
 
 from nackshop.agent.services import Services
@@ -49,6 +51,13 @@ def compact_report(report: PartnerReport) -> dict[str, Any]:
         ],
         "note": PARTNER_REPORT_NOTE,
     }
+
+
+def render_report(report: PartnerReport) -> str:
+    """The compact report as the JSON text the model reads, and the text the turn's number
+    evidence is built from, so the two can never differ. ensure_ascii=False: an escape such as
+    \\u2019 would put its digits in the evidence pool."""
+    return json.dumps(compact_report(report), ensure_ascii=False, separators=(",", ":"))
 
 
 def run_partners(
