@@ -620,3 +620,10 @@ def test_an_old_state_without_a_cart_is_accepted():
 - **Core interfaces extended:** `ConversationState.cart` and `with_cart`, `StateSigner.fits`, `Services.colors`, `ToolOutcome.cards` and `.cart`, `TurnContext.offered`, `TurnEvidence.cards`, `tool_specs(exclude=)`, `finalize(cards=)`, `run_turn(llm=)`, `run_partner_button`'s question rule and follow-up, `system_prompt(turn_note=)`, `build_messages`, `history_for_partners`, `admit` rule 2, settings `followup_max_steps` and `color_tables`.
 - **Taste review before commit:** `CART_SECTION`, `CHECKOUT_NOTE`, `PARTNER_FOLLOWUP_NOTE`, the partners-on wording change (Task 4); `CART_NOTE`, the refusal messages and the three cart tool descriptions (Task 3); `FOLLOWUP_FALLBACK_TEXT` (Task 5).
 - **Deploy note:** the color tables are read from `manifests/` at run time, so the API image must include that folder.
+
+---
+
+## Orchestrator rulings (2026-12-08)
+
+- The plan's choices are accepted as written (partner cards show the lowest new USD offer, else no price; `cart_add` adds to the quantity; partner IDs looked up in the state's reports first; cart calls refused in the same step as `ask_partners`; successful cart calls make their products citable; the follow-up may use the store's tools, `followup_max_steps = 6`; `/api/partners` requires the Partners press last; `/api/chat` refuses a Partners press and a photo with Checkout).
+- From the web UI plan (binding here too): cart tool step labels are "Adding to your cart", "Updating your cart" and "Checking your cart"; an assistant message is never empty (a failed follow-up sends a fixed sentence); the UI trims history to 20 messages and 40,000 characters, so a `partners_on_at` beyond the user messages present must read as "partners were turned on earlier in this conversation", never fail; `/api/partners` accepts a photo with the Partners press and passes it to the partner search; every citation, follow-up ones included, carries its `card`.
