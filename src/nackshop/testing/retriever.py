@@ -16,11 +16,13 @@ from nackshop.contracts.retrieval import (
 )
 
 # The facet value of a product that lacks the field (no color row, no brand, no price, no
-# category at that level), so every facet counts each matching product exactly once.
+# category at that level), so every matching product counts in every facet: once, or under both
+# its colors in the `color` facet when it is two-tone.
 UNKNOWN = "unknown"
 
 # Price bands for the `price_band` facet, on `price.low`: (lower bound inclusive, upper bound
-# exclusive or None, label).
+# exclusive or None, label). A band's count is the number of products in that band. These bands
+# are this fake's own; the Retrieval seat defines the real retriever's.
 PRICE_BANDS: tuple[tuple[float, float | None, str], ...] = (
     (0, 10, "under $10"),
     (10, 25, "$10-$25"),
@@ -49,6 +51,11 @@ class FixtureRetriever:
     - **Image:** `request.image` equal, byte for byte, to a product's photo in `images` adds
       IMAGE_MATCH_SCORE. There is no similarity beyond that: other photos match nothing.
     - Products scoring 0 are not hits.
+    This scoring is the fake's own. Whether the real retriever applies a relevance cutoff, and
+    how its text relevance combines with a price or rating sort, is the Retrieval seat's design
+    (F23); its acceptance tests check only that every hit passes the filters, the order matches
+    the sort, there are at most `k` hits, and a product's own indexed text or own photo brings it
+    back first.
 
     Filters (the rules the real retriever follows too):
     - `catalogs`: the record's catalog is in the list.
@@ -67,14 +74,15 @@ class FixtureRetriever:
       unpriced products last, by product ID.
     - `rating`: rating descending, ties by product ID; unrated products last, by product ID.
 
-    `facets` counts, among the products matching the filters (and the text, when given), the
-    values of one field. A value's count is the number of products that filtering on that value
-    would return under the same filters:
+    `facets` counts the values of one field over the filtered catalog: the products that pass the
+    filters (and match the text, when given). A value's count is the number of those products
+    that carry that value, which is what a filter on that value would match:
     - `color` counts a product under its primary and its secondary color, as the `colors` filter
       matches either; so color counts add up to more than the products when some are two-tone.
     - The single-valued fields count each product once: `category` (the level right below
       `category_prefix`; the top level without one), `brand`, and `price_band` (the band of
-      `price.low`, PRICE_BANDS).
+      `price.low`, PRICE_BANDS; a band's count is the number of products in that band). The
+      bands are this fake's own; the Retrieval seat defines the real retriever's.
     - A missing value (no color row, no brand, no price, no category at that level) counts as
       UNKNOWN, once per product.
     Sorted by count descending, then value.

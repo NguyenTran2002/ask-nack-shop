@@ -129,10 +129,15 @@ with `FakeEmbedder` and `render=simple_document`, then checks, among other thing
 - A text search returns `Hit`s sorted by score, at most `k` of them.
 - Every filter rule below holds for every hit; the price and rating sorts follow the sort rules;
   the default filters return only `project-2020`.
-- Searching with a fixture product's own photo returns that product first.
+- Searching with a fixture product's own indexed text (its document, as the build rendered it) or
+  its own photo returns that product first.
 - `get_products` returns the records in the order asked and drops unknown IDs.
-- Each `color` facet count equals the number of hits a search with `colors=[that value]` returns
-  under the same filters; `category`, `brand` and `price_band` count each product once.
+- Each facet count equals the number of fixture products, under the same filters, that carry that
+  value: for `color`, what a `colors=[that value]` filter would match; `category`, `brand` and
+  `price_band` count each product once. Facets are checked against the fixture records, never
+  against a search.
+
+Searches are checked only for those outcomes (the **Search** rule below); no test counts hits.
 
 Your own unit tests go in `tests/unit/retrieval/`; reports in `reports/retrieval/`.
 
@@ -143,8 +148,9 @@ Records and colors: `src/nackshop/contracts/products.py` and `colors.py`. The ph
 from MongoDB carry an `_id` field: drop it before validating as `ProductRecord` or `ColorRecord`.
 The contracts forbid unknown fields on purpose; don't loosen them.
 
-**Filter, sort and facet rules** (decision F23; `FixtureRetriever` in `nackshop.testing.retriever`
-is the reference, so read its docstring and code when in doubt):
+**Filter, sort, facet and search rules** (decision F23; `FixtureRetriever` in
+`nackshop.testing.retriever` is the reference for filters, sorts and facets, so read its docstring
+and code when in doubt; its keyword search is the fake's own, not a model for yours):
 
 - **Filters.** Price filters overlap with a product's price range: `price_max` keeps a product if
   its low price is at most the max; `price_min` keeps it if its high price is at least the min. A
@@ -155,12 +161,17 @@ is the reference, so read its docstring and code when in doubt):
 - **Sorts.** `price_asc` and `price_desc` sort by `price.low` (in both directions); `rating` sorts
   best first. Ties go by product ID, and products missing the value (no price, no rating) come
   last.
-- **Facets.** A value's count is the number of hits a search filtering on that value would return
-  under the same filters. So `color` counts a product under its primary and its secondary color
-  (color counts can add up to more than the products). The single-valued facets (`category`, the
-  level right below `category_prefix`; `brand`; `price_band`) count each product once, with
-  `unknown` for a missing value (`FixtureRetriever` also counts a product with no color as
-  `unknown` in the `color` facet).
+- **Facets.** A value's count is the number of products in the filtered catalog that carry that
+  value: what a filter on that value would match. So `color` counts a product under its primary
+  and its secondary color (color counts can add up to more than the products). The single-valued
+  facets (`category`, the level right below `category_prefix`; `brand`; `price_band`) count each
+  product once, with `unknown` for a missing value (`FixtureRetriever` also counts a product with
+  no color as `unknown` in the `color` facet). A price band's count is the number of products in
+  that band; you define the bands (`FixtureRetriever`'s are its own).
+- **Search.** Whether `search` applies a relevance cutoff, and how text relevance combines with a
+  price or rating sort, is your design. The acceptance tests check only that every hit passes the
+  filters, the order matches the sort, there are at most `k` hits, and that a product's own
+  indexed text or own photo brings it back first.
 
 **Vectors stored as int8 need int8 query vectors.** If you store Voyage's int8 vectors (or
 quantize your own), send every query vector as int8 too: a float query against int8 vectors

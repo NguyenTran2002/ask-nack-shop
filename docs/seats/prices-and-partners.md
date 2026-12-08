@@ -101,8 +101,12 @@ In `src/nackshop/partners/`:
 - `client.py`: `ShopifyCatalogClient(profile_url: str, http: httpx.Client | None = None)`,
   implementing the `PartnerCatalog` contract (`search` and `get`) over Shopify's catalog.
 - `subagent.py`: `run_partner_search(history: list[dict], question: str, image: bytes | None, llm:
-  ChatClient, catalog: PartnerCatalog, limits: PartnerLimits, *, model: str) -> PartnerReport`.
-  The partner subagent's loop and its report.
+  ChatClient, catalog: PartnerCatalog, limits: PartnerLimits, *, model: str, judge:
+  Callable[[Listing, list[Listing], str | None], list[JudgedListing]] | None = None) ->
+  PartnerReport`. The partner subagent's loop and its report. `judge` is keyword-only: a callable
+  with the comparables judge's signature (`target`, `candidates`, `context`; no model client).
+  `None` means the subagent uses `judge_comparables` with the same model client (`llm`) and
+  `model`.
 
 **Your acceptance tests** (the lead's, read-only): `tests/acceptance/pricing/test_stats.py`,
 `tests/acceptance/pricing/test_judge.py` and `tests/acceptance/partners/test_subagent.py`. Run
@@ -121,7 +125,10 @@ reason for each skip). Among other things they check:
   `lowest <= median <= highest`, and is refused when fewer than 3 are labelled `same_new`.
 - `run_partner_search`, scripted to search the catalog once and then answer, returns a report with
   a non-empty `query_understood`, only records that came from the catalog, and `catalog_calls`
-  within `limits.max_catalog_calls`; a model that keeps searching is stopped at that limit.
+  within `limits.max_catalog_calls`; a model that keeps searching is stopped at that limit. Every
+  run gets a fake judge as `judge`, so the scripted replies cover only the search loop; the tests
+  don't fix how many times the subagent calls it (zero included). Like the real judge, the fake
+  takes at most `MAX_JUDGE_CANDIDATES` (50) candidates per call.
 
 `ShopifyCatalogClient` has no acceptance test until you record real responses from your
 exploration. Cover it with your own unit tests in `tests/unit/partners/`, using a fake HTTP
@@ -150,6 +157,12 @@ replies with `ScriptedLLM`, so these shapes are fixed:
   `{"query_understood": "...", "text": "...", "partner_ids": ["..."]}`, or at a limit
   (`max_steps`, `max_catalog_calls` in `PartnerLimits`), which still returns a `PartnerReport`.
   The report's records come only from catalog results, never from IDs the model invents.
+- **The subagent's judge:** `run_partner_search` takes a keyword-only `judge: Callable[[Listing,
+  list[Listing], str | None], list[JudgedListing]] | None = None`, a callable with the
+  comparables judge's signature (`target`, `candidates`, `context`; no model client). `None`
+  means the subagent uses `judge_comparables` with the same model client (`llm`) and `model`. The
+  acceptance tests pass a fake judge, so their scripted replies are the search loop's only, and
+  they don't fix how many times it is called (zero included).
 - **`price_stats`** makes no model calls besides the judge's.
 
 The exact wording is in the docstrings of `src/nackshop/pricing/judge.py` and
