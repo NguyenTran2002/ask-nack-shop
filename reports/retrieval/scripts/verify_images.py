@@ -82,8 +82,10 @@ def main() -> int:
     print(f"size mismatches       {bad_size:>7,}")
     print(f"unreadable images     {bad_image:>7,}")
     if sizes:
-        print(f"total {sum(sizes) / 1e6:,.1f} MB; mean {sum(sizes) / len(sizes) / 1e3:.1f} KB; "
-              f"min {min(sizes):,} B; max {max(sizes) / 1e3:.1f} KB")
+        print(
+            f"total {sum(sizes) / 1e6:,.1f} MB; mean {sum(sizes) / len(sizes) / 1e3:.1f} KB; "
+            f"min {min(sizes):,} B; max {max(sizes) / 1e3:.1f} KB"
+        )
     print("OK" if not problems else f"{len(problems)} problem(s):")
     for p in problems[:20]:
         print("  ", p)
