@@ -77,7 +77,7 @@ RUNTIME
 
 ### 4.3 Product record and document (contracts, final shapes in the setup phase)
 
-- **Record:** `id` (ASIN), `catalog` (`project-2020` or `extended-2023`), `title`, `category_path` (list), `price` (`low`, `high`, `raw`, `listed_year`, USD; a single price has `low == high`), `age` (`min_months`, `max_months`, `raw`; when stated), `brand` (2023 `store`; empty for 2020), `rating` and `rating_count` (2023 only), `about`, `specs` (verbatim text), `description`, `main_image_url`, `source_url`, `extras` (anything else, named).
+- **Record:** `id` (ASIN), `catalog` (`project-2020` or `extended-2023`), `title`, `category_path` (list), `price` (`low`, `high`, `raw`, `listed_year`, USD; a single price has `low == high`), `age` (`min_months`, `max_months`, `raw`; when stated), `brand` (2023 `store`; empty for 2020), `rating` and `rating_count` (2023 only), `about`, `specs` (verbatim text), `description`, `main_image_url`, `source_url` (2020's verbatim product URL; empty for 2023, F29), `extras` (anything else, named).
 - **Model-derived table, separate:** `product_id`, `color_primary`, `color_secondary`, `model`, `prompt_version`, `created_at`. Never written over source fields; labelled wherever shown ("judged by a model from the photo").
 - **Document:** the plain text one shared function renders from a record. It is what gets embedded, keyword-indexed and read by the model. Which fields go in is decided by the field-combination study (Section 10).
 - **Prices:** always shown with their listing year ("$99.95, 2020 listing"). No inflation adjustment. Price filtering and sorting are database queries; the model only quotes.
@@ -242,7 +242,7 @@ ask-nack-shop/
 
 ## 13. Decision log
 
-All dated December 7, 2026.
+All dated December 7, 2026, unless an entry says otherwise.
 
 | ID | Decision | Why |
 |---|---|---|
@@ -274,6 +274,7 @@ All dated December 7, 2026.
 | F26 | The acceptance tests script the Prices & Partners model replies in fixed shapes. Comparables judge: one call whose reply content is `{"judgments": [{"listing_id", "label", "reason"}, ...]}`. Partner subagent: offers a `search_catalog` function tool (argument `query`; more may be added), gets each result back as a `tool` message answering that call, and ends at a reply without tool calls whose content is `{"query_understood", "text", "partner_ids"}`, or at a limit (still a report). `run_partner_search` takes a keyword-only `judge: Callable[[Listing, list[Listing], str \| None], list[JudgedListing]] \| None = None`, a callable with the comparables judge's signature (`target`, `candidates`, `context`; no model client); `None` means the subagent uses `judge_comparables` with the same model client (`llm`) and `model`. The acceptance tests pass a fake judge, so their scripted replies cover only the search loop, and they don't fix how many times it is called (zero included). `price_stats` makes no model calls but the judge's. The seat may propose changes in a "Note for the lead" | Scripted tests need a fixed protocol to replay, so they can check the seat's code without a real model |
 | F27 | The 2023 extended range is selected: 75,000 products from 23 departments (`manifests/extended-2023.csv`, summary in `manifests/extended-2023-summary.json`); the raw records are in the private release `data-2023-v1` (`make raw-2023`) | Carries out F3 and F19 once, so the Catalogs and Retrieval seats work from one fixed list |
 | F28 | Both catalogs' colors are the v1 zero-shot, thinking-off pass: `manifests/colors-project-2020.jsonl` (9,962 rows) and `manifests/colors-extended-2023.jsonl` (74,991 rows; a product with no usable photo has no row). A thinking-on re-run is optional, if time allows, and would replace both tables with new stamps | Thinking on measured about 10 to 15 points higher on the primary color (Section 4.5), but at about 3.1 s per product the two catalogs would take about 73 hours on Roar, which the schedule doesn't allow (lead, December 7, 9:30 PM) |
+| F29 | (December 8) Catalog cleaning, settled with the Catalogs seat (PR #2; rules and counts in `reports/catalogs/2020-quirks.md`): the price and age rules as implemented there; a 2020 sale + list price takes the first (sale) amount; a range ending at the placeholder `$9,999.99` keeps only its low end (`high = low`, `raw` keeps the range); the 2020 `description` is Technical Details without its page boilerplate; the 2023 `source_url` stays empty, and a helper builds a product link on demand, never stored; a 2023 product with no categories gets the top-level name the categorized records of its department use, never a name no other record uses or one containing "Amazon" | The 2020 file has no description column; a placeholder kept as a real high would match every "over $X" filter; a record keeps only what its source has, and one of three built links opened by hand was dead; one name per department keeps category filters and counts whole, and the store is never presented as Amazon (F1) |
 
 ## 14. Open items
 
@@ -283,9 +284,8 @@ All dated December 7, 2026.
 | Color pass with thinking on: optional, if time allows (F28; Section 4.5) | Nguyen |
 | 512 vs 1,024 dimensions | Adi (Recall@k) |
 | Which fields go into the document | Cecilia with Adi (field study) |
-| Price and age cleaning rules | Cecilia |
 | Exact OpenRouter providers | Nguyen (measure speed) |
 | Partner subagent limits and report format | Kevin |
 | Spend caps and rate limits | Nguyen |
-| UI design | Nguyen |
+| UI design, including whether product photos and links load on demand (F1, F29) | Nguyen |
 | Documentation and research report plan | Nguyen, later |
