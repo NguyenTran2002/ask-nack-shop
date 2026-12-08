@@ -8,7 +8,9 @@ import pytest
 from openai import OpenAI
 from pydantic import ValidationError
 
+from nackshop.contracts.cart import Cart
 from nackshop.contracts.events import (
+    CartEvent,
     CitationEvent,
     DoneEvent,
     ErrorEvent,
@@ -315,6 +317,7 @@ EVENTS = [
     CitationEvent(product_id="gid://shopify/p/1", catalog="partner"),
     SuggestPartnersEvent(reason="We don't carry that brand."),
     PartnerReportEvent(report=SignedPartnerReport(report=report(2), signature="sig")),
+    CartEvent(cart=Cart()),
     StateEvent(state="tok"),
     DoneEvent(cost_usd=0.0031),
     ErrorEvent(message="The model timed out."),
@@ -336,6 +339,7 @@ def test_every_event_type_is_covered():
         "citation",
         "suggest_partners",
         "partner_report",
+        "cart",
         "state",
         "done",
         "error",

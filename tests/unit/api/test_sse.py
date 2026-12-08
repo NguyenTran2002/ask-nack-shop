@@ -6,7 +6,9 @@ from fastapi.sse import format_sse_event
 from nackshop.agent.loop import INTERNAL_ERROR, PARTNER_LIMIT_TEXT
 from nackshop.api.sse import BUDGET_TEXT, ERROR_TEXT, error_body, parse_sse, to_sse
 from nackshop.config import Settings
+from nackshop.contracts.cart import Cart
 from nackshop.contracts.events import (
+    CartEvent,
     CitationEvent,
     DoneEvent,
     ErrorCode,
@@ -39,6 +41,7 @@ def _every_event() -> list:
         CitationEvent(product_id="1604189274", catalog="project-2020"),
         SuggestPartnersEvent(reason="Not in the store."),
         PartnerReportEvent(report=SignedPartnerReport(report=report, signature="sig")),
+        CartEvent(cart=Cart()),
         StateEvent(state="abc.def"),
         DoneEvent(cost_usd=0.0031, trace_id="t1"),
         ErrorEvent(code="internal", message="oops"),

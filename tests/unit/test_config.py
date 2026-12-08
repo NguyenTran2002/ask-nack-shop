@@ -118,3 +118,14 @@ def test_agent_limits_are_bounded():
     with pytest.raises(ValidationError):
         Settings(answer_repairs=-1)
     assert Settings(max_steps=1, answer_repairs=0).answer_repairs == 0
+
+
+def test_checkout_defaults():
+    s = Settings()
+    assert s.followup_max_steps == 6
+    assert s.color_tables == [
+        Path("manifests/colors-project-2020.jsonl"),
+        Path("manifests/colors-extended-2023.jsonl"),
+    ]
+    with pytest.raises(ValidationError):
+        Settings(followup_max_steps=0)

@@ -63,8 +63,16 @@ class Settings(BaseSettings):
     max_steps: int = Field(default=20, ge=1)
     tool_timeout_s: float = 15.0
     turn_timeout_s: float = 180.0
+    # The partner follow-up's step cap (ge=1: a cap of 0 ends the turn without an answer)
+    followup_max_steps: int = Field(default=6, ge=1)
     answer_repairs: int = Field(default=1, ge=0)
     record_text_chars: int = 2000
+
+    # Model-derived color tables, read at startup to fill product cards
+    color_tables: list[Path] = [
+        Path("manifests/colors-project-2020.jsonl"),
+        Path("manifests/colors-extended-2023.jsonl"),
+    ]
 
     # Partners
     max_partner_runs: int = 5  # per conversation

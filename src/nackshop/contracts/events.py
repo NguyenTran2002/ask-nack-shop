@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from nackshop.contracts.cart import Cart
 from nackshop.contracts.partners import SignedPartnerReport
 from nackshop.contracts.products import Catalog
 
@@ -85,6 +86,15 @@ class PartnerReportEvent(BaseModel):
     report: SignedPartnerReport
 
 
+class CartEvent(BaseModel):
+    """The shopper's cart after a cart tool ran (the whole cart, so the UI just replaces it)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["cart"] = "cart"
+    cart: Cart
+
+
 class StateEvent(BaseModel):
     """The signed conversation state token, emitted once per successful turn, just before `done`."""
 
@@ -122,6 +132,7 @@ Event = Annotated[
     | CitationEvent
     | SuggestPartnersEvent
     | PartnerReportEvent
+    | CartEvent
     | StateEvent
     | DoneEvent
     | ErrorEvent,

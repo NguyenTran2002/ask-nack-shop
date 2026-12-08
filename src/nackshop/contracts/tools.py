@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from nackshop.contracts.cart import MAX_LINE_QUANTITY
 from nackshop.contracts.products import PRODUCT_ID_PATTERN
 from nackshop.contracts.retrieval import FacetField, SearchFilters, Sort
 
@@ -106,6 +107,30 @@ class SuggestPartners(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=1)
+
+
+class CartAddInput(BaseModel):
+    """`cart_add`: put a product in the shopper's cart (quantities add up)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: str = Field(min_length=1, max_length=200)
+    quantity: int = Field(default=1, ge=1, le=MAX_LINE_QUANTITY)
+
+
+class CartRemoveInput(BaseModel):
+    """`cart_remove`: take some or all of a product out of the cart."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: str = Field(min_length=1, max_length=200)
+    quantity: int | None = Field(default=None, ge=1, le=MAX_LINE_QUANTITY)
+
+
+class CartViewInput(BaseModel):
+    """`cart_view`: read the cart. No arguments."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 def tool_schema(model: type[BaseModel]) -> dict[str, Any]:

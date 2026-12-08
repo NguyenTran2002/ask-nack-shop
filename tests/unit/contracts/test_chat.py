@@ -24,3 +24,16 @@ def test_at_most_twenty_citations_and_no_unknown_fields():
         ChatMessage(role="user", content="q", extra="x")
     with pytest.raises(ValidationError):
         ChatMessage(role="system", content="q")
+
+
+def test_pressed_turns_are_empty_user_messages():
+    assert ChatMessage(role="user", content="q").kind == "text"
+    ChatMessage(role="user", content="", kind="checkout")
+    ChatMessage(role="user", content="", kind="partners")
+    for bad in [
+        dict(role="assistant", content="", kind="partners"),
+        dict(role="user", content="go", kind="checkout"),
+        dict(role="user", content="", kind="buy"),
+    ]:
+        with pytest.raises(ValidationError):
+            ChatMessage(**bad)
