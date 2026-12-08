@@ -1,0 +1,58 @@
+# Every Python command runs through uv. `make help` lists the targets.
+.DEFAULT_GOAL := help
+.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023
+
+help:  ## List targets
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+
+venv:  ## Create .venv with uv (the exact packages in uv.lock)
+	uv sync
+
+lint:  ## Ruff lint and format check
+	uv run ruff check .
+	uv run ruff format --check .
+
+fmt:  ## Ruff autofix and format
+	-uv run ruff check --fix .
+	uv run ruff format .
+
+test:  ## Every test, offline (no network, no paid calls; atlas tests skip without make up)
+	uv run pytest
+
+progress:  ## Unfinished work per seat: acceptance tests, @stub entry points [SEAT=cecilia|adi|kevin]
+	@uv run tools/progress.py $(if $(SEAT),--seat $(SEAT))
+
+# Local Atlas (docker-compose.yml): one container, waited on through its healthcheck.
+ATLAS_WAIT_S := 90
+
+up:  ## Start local Atlas on localhost:27019 and wait until it is healthy (90 s at most)
+	@docker compose up -d atlas || { echo "Hint: is Docker running? Is port 27019 free?"; exit 1; }
+	@echo "Waiting for local Atlas ($(ATLAS_WAIT_S) s at most)..."; \
+	cid=$$(docker compose ps -a -q atlas); deadline=$$(( $$(date +%s) + $(ATLAS_WAIT_S) )); \
+	while :; do \
+	  state=$$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' $$cid 2>/dev/null); \
+	  case "$$state" in \
+	    "running healthy") echo "Local Atlas is up: mongodb://localhost:27019/?directConnection=true"; exit 0;; \
+	    "running starting") [ "$$(date +%s)" -lt "$$deadline" ] || break;; \
+	    *) break;; \
+	  esac; \
+	  sleep 1; \
+	done; \
+	echo "Local Atlas is not healthy (state: $${state:-no container})."; \
+	echo "Hint: 'docker compose logs atlas' says why; 'make down-clean' then 'make up' starts fresh (deletes local Atlas data)."; \
+	exit 1
+
+down:  ## Stop local Atlas (keeps its data)
+	docker compose down
+
+down-clean:  ## Stop local Atlas and delete its data volumes
+	docker compose down -v
+
+test-atlas: up  ## make up, then the tests marked atlas
+	uv run pytest -m atlas
+
+raw-2020:  ## The pinned 2020 Parquet file to data/raw/2020/ (sha256 checked)
+	uv run tools/fetch_raw.py raw-2020
+
+raw-2023:  ## The 2023 raw records to data/raw/2023/ from the private release (needs gh)
+	uv run tools/fetch_raw.py raw-2023

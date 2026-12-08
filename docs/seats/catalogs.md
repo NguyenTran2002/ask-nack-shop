@@ -5,9 +5,8 @@ store's assistant for a fictional store; its catalog is two Amazon datasets, but
 never presented as Amazon. Branch: `cecilia/catalogs`. Your output goes in `reports/catalogs/`
 (reports) on your branch, then a pull request to `main`.
 
-**Right now the repo holds docs only.** The setup-phase code (contracts, fixtures, stubs, tests,
-`Makefile`, product lists) lands on `main` by 9:00 PM Central tonight (2026-12-07). Your first
-mission below needs none of it.
+The setup-phase code is on `main`. Start with the first mission below; then "After the first
+mission" lists your stubs, your tests and the commands.
 
 ## What you own
 
@@ -26,12 +25,13 @@ mission below needs none of it.
 
 ## What you do not own
 
-- **Selecting the 2023 products.** Nguyen's setup phase runs the selection once (75K most-rated
-  physical products, department quotas) and commits the product list as a manifest.
+- **Selecting the 2023 products.** Nguyen's setup phase ran the selection once (75K most-rated
+  physical products, department quotas) and committed the product list as a manifest,
+  `manifests/extended-2023.csv` (decision F27).
 - **The color pass.** Nguyen runs it on his own hardware and writes it to a separate table.
 - **Embeddings, indexes and search.** That is Adi's seat.
-- **Downloading images.** Adi's first mission finds the fastest polite way; you only need the
-  image URLs.
+- **Downloading images.** Adi's first mission runs, checks and tunes the lead's photo downloader
+  (`tools/fetch_images.py`) and measures the numbers; you only need the image URLs.
 
 ## Locked rules
 
@@ -40,7 +40,10 @@ mission below needs none of it.
   clear rule stays as written, and the chat model reads it as is.
 - **Price fields are fixed by contract:** lowest price, highest price, the raw text, the listing
   year, currency USD. How you get there from the raw text is yours to decide.
-- **Main photo** = the first image URL that is not the transparent-pixel placeholder.
+- **Main photo (2020)** = the first image URL under `/images/I/` that is not a placeholder. Both
+  are excluded: the transparent pixel and Amazon's "No image available" picture
+  (`https://images-na.ssl-images-amazon.com/images/I/01RmK%2BJ4pJL.jpg`; decision F21). For 2023
+  it is the MAIN-variant image (decision F19).
 - **Product id** = the ASIN, taken from the `/dp/` part of `Product Url`.
 
 ## Raw sources (pinned)
@@ -71,9 +74,9 @@ Earlier measurements to verify, not copy (load with pandas through `uv run`):
 | Category | Path present for 9,172 (92%); 853 distinct leaf categories; depth 2-7; vague leaves like "Accessories" (208); 830 uncategorized |
 | Boilerplate | "Make sure this fits by entering your model number." in 7,357 About Product fields |
 | Spec keys | Lost their spaces ("ShippingWeight", "Itemmodelnumber") |
-| Images | Every listing carries a transparent-pixel placeholder URL; 34,094 real image URLs, all JPEG, at most 500x500 |
+| Images | A transparent-pixel placeholder (a 1x1 GIF named .jpg) in 9,776 rows, always the last URL; Amazon's "No image available" picture as the only image of 12 listings; 25 site graphics under `/images/G/` (size charts); 34,057 product photo URLs under `/images/I/`, all JPEG, at most 500x500 |
 | Missing values | Arrive as NaN (float), not empty strings |
-| Columns | 13 of 28 original columns are empty, brand among them |
+| Columns | The pinned Parquet conversion has 15 columns: the 13 empty ones of the original 28 (brand among them) are absent |
 | Brand | Licensed franchises (Batman, Kirby, Thor, Ninja Turtles) blur maker and franchise |
 | Ids | 10,002 rows but 10,001 unique ASINs: 1 duplicate |
 | Mix | About two-thirds of rows are Toys & Games |
@@ -81,12 +84,79 @@ Earlier measurements to verify, not copy (load with pandas through `uv run`):
 Look for quirks beyond this list too: odd characters, very long fields, empty titles, prices in
 other currencies, specs that contradict each other.
 
-## After the code lands
+## After the first mission: your code
 
-Pull `main` into your branch (`git merge origin/main`). Then: turn your decisions into the
-cleaning code that writes project records matching the contract, remove the `@stub` markers as
-your pieces land (that un-skips your acceptance tests), then convert the 2023 manifest's products
-the same way. `ARCHITECTURE.md` has the record format and how your output feeds Adi's index.
+Every session: `git merge origin/main`, then check `handoffs/` for files addressed to `cecilia`
+or `everyone` not yet in your note's "Handoffs read" list, then `uv sync`, `make test` and
+`make progress SEAT=cecilia` (your acceptance-test counts, plus your entry points still marked
+`@stub`; `CLAUDE.md` Section 0). Your work needs no Docker and no keys.
+
+**Your stubs,** in `src/nackshop/catalogs/`. Each raises `NotImplementedError` and carries
+`@stub`. Write the real code, then delete the `@stub` line: your acceptance tests un-skip and must
+pass. Keep the names and signatures; other code calls them.
+
+- `project.py`: `build_project_records(raw: pandas.DataFrame) -> list[ProductRecord]`. The raw
+  2020 rows become project records.
+- `extended.py`: `build_extended_records(raw: Iterable[dict], manifest: pandas.DataFrame) ->
+  list[ProductRecord]`. The selected 2023 raw records become extended records. The manifest's
+  `main_image_url` already holds each main photo (decision F19).
+- `document.py`: `render_document(record: ProductRecord, color: ColorRecord | None = None,
+  fields: Sequence[DocField] = DEFAULT_FIELDS) -> str`. `DocField` names the fields it can
+  include (`title`, `category`, `about`, `specs`, `description`, `price`, `age`, `brand`,
+  `color`); `DEFAULT_FIELDS = ("title", "category", "about")`. Adi's real index builds use this
+  function (his tests use a simple stand-in), so a first version early lets him embed real
+  products; the field-combination study settles the final `fields`.
+
+**Your acceptance tests** (the lead's, read-only): `tests/acceptance/catalogs/test_records.py` and
+`tests/acceptance/catalogs/test_document.py`. Run them with
+`uv run pytest tests/acceptance/catalogs -rs` (`-rs` prints the reason for each skip). Among other
+things they check:
+
+- On the 2020 sample: every record validates; one record per product ID; a price range has
+  `low < high`; a missing price is `None`; every price has `listed_year == 2020`; no main photo is
+  a placeholder; the raw table is left unchanged.
+- On the 2023 sample and its manifest: `rating_count` comes from `rating_number`, and
+  `listed_year == 2023`.
+- `render_document`: the same input always gives the same text; it contains the title, never the
+  string `nan`, and changes when `fields` changes.
+
+Your own unit tests go in `tests/unit/catalogs/`; reports, including the data-quality counts, in
+`reports/catalogs/`.
+
+**Contracts** (read-only): `ProductRecord`, `Price` and `Age` in
+`src/nackshop/contracts/products.py`; `ColorRecord` in `src/nackshop/contracts/colors.py`; ID and
+photo helpers in `src/nackshop/contracts/ids.py` (`product_id_from_url`, `main_image_url`,
+`split_image_field`, `PLACEHOLDER_IMAGE_URLS`). Use the helpers, so every seat reads IDs and main
+photos the same way.
+
+**Test data** (`nackshop.testing`, files in `fixtures/`, read-only): `raw_2020_sample()` (60 raw
+2020 rows chosen to cover the quirks), `raw_2023_sample()`, `fixture_manifest(catalog)` and
+`fixture_colors()`. `fixture_records(catalog)` are the lead's mechanical test records for the
+other seats' tests, not your cleaning (decision F20); your code is what makes the real records.
+
+**Real data:**
+
+- `make raw-2020` downloads the pinned 2020 file to `data/raw/2020/0000.parquet` and checks its
+  hash.
+- `manifests/project-2020.csv` is in the repo: the 2020 product list with each main photo URL
+  (columns `product_id`, `source_row`, `main_image_url`). A handy cross-check for your IDs and
+  main photos.
+- `manifests/extended-2023.csv` is in the repo (decision F27): the 75,000 selected 2023 products,
+  with columns `product_id`, `department`, `rating_number`, `main_image_url` (summary in
+  `manifests/extended-2023-summary.json`). `make raw-2023` fetches their raw records, one JSON
+  record per line, to `data/raw/2023/extended-2023-raw.jsonl.gz` (about 96 MB, sha256 checked;
+  needs `gh auth login`). Your acceptance tests use `raw_2023_sample()` and
+  `fixture_manifest("extended-2023")`, so build `build_extended_records` against those first.
+- The color table `manifests/colors-project-2020.jsonl` (one `ColorRecord` per line) arrives when
+  the color pass finishes. It is what `render_document`'s `color` argument takes; until then, use
+  `fixture_colors()`.
+
+**Order of work:** turn your quirks decisions into `build_project_records` and get its tests
+passing; then `render_document`; then `build_extended_records`. `ARCHITECTURE.md` Section 4.3 has
+the record format and how your output feeds Adi's index.
+
+**Commands:** `make test`, `make progress SEAT=cecilia`, `make lint` (and `make fmt` to fix
+formatting), `make raw-2020`, `make raw-2023`, `make help`.
 
 ## Keys and money
 
@@ -96,6 +166,8 @@ None. Your work makes no paid calls.
 
 - Run all Python through `uv run`.
 - Never commit `data/`, images or `.env`.
-- Once code exists, a skipped acceptance test is unfinished work, not a pass.
-- Every `CLAUDE.md` and everything in `docs/seats/` is read-only to you. If something shared looks
-  wrong, add a "Note for the lead" to your pull request.
+- A `STUB:` skip in your acceptance tests is unfinished work, not a pass.
+- Every `CLAUDE.md`, everything in `docs/seats/`, the contracts, `nackshop.testing`, `fixtures/`,
+  `tests/acceptance/` and the shared files (`pyproject.toml`, `uv.lock`, `Makefile`) are read-only
+  to you. If something shared looks wrong, or you need a new dependency, add a "Note for the lead"
+  to your pull request.

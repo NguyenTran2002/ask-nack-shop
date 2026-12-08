@@ -1,0 +1,22 @@
+# Lint and tests on every pull request and push to main. No secrets: tests never make network or
+# paid calls, and the tests marked atlas skip (no local Atlas container here).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make lint test

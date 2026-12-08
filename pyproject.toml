@@ -1,0 +1,67 @@
+[project]
+name = "nackshop"
+version = "0.1.0"
+description = "NACK Shop: a multimodal store-support assistant over the course's Amazon product data"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+# Every seat's expected dependency is added here up front: seats cannot change this file or
+# uv.lock (ARCHITECTURE.md Section 12.1). A new one goes in a "Note for the lead".
+dependencies = [
+    # Contracts, config and shared helpers
+    "pydantic>=2.14",
+    "pydantic-settings>=2.16",
+    "pyyaml>=6.0",
+    # Catalogs and data files
+    "numpy>=2.5",
+    "pandas>=3.1",
+    "pyarrow>=26.0",
+    "pillow>=13.0",
+    # Retrieval and storage
+    "voyageai>=0.6",
+    "pymongo>=4.20",
+    # Models (OpenRouter and Roar), partners (Shopify's catalog MCP) and HTTP
+    "openai>=3.66",
+    "mcp>=2.3",
+    "httpx>=0.29",
+    # API
+    "fastapi>=0.165",
+    "uvicorn[standard]>=0.56",
+    # CLI
+    "rich>=15.0",
+    "typer>=0.29",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "ruff>=0.17",
+    # The 2023 selection script (manifests/select_extended_2023.py), imported by its unit tests
+    "orjson>=3.13",
+]
+# The CLIP baseline (ARCHITECTURE.md Section 5), local only: `uv sync --group clip`. Not in CI.
+clip = [
+    "open-clip-torch>=4.2",
+    "torch>=2.15",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["web", "data", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --import-mode=importlib"
+markers = [
+    "atlas: needs the local Atlas container (make up); may connect to localhost only",
+]

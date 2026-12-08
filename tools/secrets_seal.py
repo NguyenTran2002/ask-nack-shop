@@ -42,7 +42,11 @@ def main() -> None:
         sys.exit("usage: uv run tools/secrets_seal.py <plain.env> <out.env.enc>")
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     plain = src.read_bytes()
-    keys = [ln.split("=", 1)[0].strip() for ln in plain.decode().splitlines() if "=" in ln and not ln.lstrip().startswith("#")]
+    keys = [
+        ln.split("=", 1)[0].strip()
+        for ln in plain.decode().splitlines()
+        if "=" in ln and not ln.lstrip().startswith("#")
+    ]
     if not keys:
         sys.exit(f"{src}: no KEY=VALUE lines found")
     passphrase = os.environ.get("NACK_SECRET_PASSPHRASE")

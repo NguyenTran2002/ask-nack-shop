@@ -1,0 +1,37 @@
+# Local Atlas for development and tests: MongoDB with Atlas Search and Vector Search in one
+# container. `make up` starts it on localhost:27019 and waits until it is healthy; `make down`
+# stops it and keeps the data; `make down-clean` also deletes the volumes.
+#
+# The image is pinned to a dated build, never `latest`. 8.0 because Atlas free clusters (A and B)
+# run MongoDB 8.0; 8.0.38-20261124T121746Z is the newest 8.0 build on Docker Hub (2026-11-24,
+# mongot 1.80.0). The dated tag never moves, so every machine runs the same mongod and search
+# engine; the plain `8.0.38` tag is rebuilt with OS updates. To upgrade: pick a newer
+# `8.0.<n>-<date>` tag on Docker Hub, change it here, and run `make test-atlas`.
+name: ask-nack-shop
+
+services:
+  atlas:
+    image: mongodb/mongodb-atlas-local:8.0.38-20261124T121746Z
+    # A fixed hostname: the single-node replica set saves it in the volume. Without one, each new
+    # container gets a random hostname and, after `make down` and `make up`, finds no primary.
+    hostname: atlas
+    # This machine only: the container runs without users or a password.
+    ports: ["127.0.0.1:27019:27017"]
+    volumes:
+      - atlas-db:/data/db
+      - atlas-configdb:/data/configdb
+      - atlas-mongot:/data/mongot  # Atlas Search and Vector Search indexes
+    healthcheck:
+      # The image's own check (mongod and the search engine are both ready), polled every 2 s
+      # while starting instead of the image's 30 s, so `make up` returns as soon as it is ready.
+      test: ["CMD", "/usr/local/bin/runner", "healthcheck"]
+      interval: 10s
+      timeout: 30s
+      retries: 3
+      start_period: 90s
+      start_interval: 2s
+
+volumes:
+  atlas-db:
+  atlas-configdb:
+  atlas-mongot:
