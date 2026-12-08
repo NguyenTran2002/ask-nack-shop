@@ -83,7 +83,17 @@ def partners_on(reports: int = 0, kit=None) -> ConversationState:
 
 def test_tool_specs_follow_the_partner_mode():
     off = {t["function"]["name"] for t in tool_specs(partners_on=False)}
-    assert off == {"search", "facets", "get_products", "price_stats", "calculate", "convert_units"}
+    assert off == {
+        "search",
+        "facets",
+        "get_products",
+        "price_stats",
+        "calculate",
+        "convert_units",
+        "cart_add",
+        "cart_remove",
+        "cart_view",
+    }
     assert {t["function"]["name"] for t in tool_specs(partners_on=True)} == off | {"ask_partners"}
     assert set(TOOL_NAMES) == off | {"ask_partners"}
 

@@ -6,8 +6,11 @@ text as received. Anything that does not verify is refused with `StateError`; no
 repaired or reset silently. Partner reports inside the state carry their own signatures, so a
 report can never be forged or edited by the client.
 
-The state is extensible: a later plan adds a defaulted `cart` field, and `/api/chat` turns update
-the state too, so nothing here assumes only the partners endpoint changes it.
+The state also carries the shopper's simulated cart (decision F31). It is a defaulted field, so a
+token signed before the cart existed still verifies, with an empty cart (`v` stays 1). A cart line
+holds its product card and price, so an edited cart fails the signature like any other edit.
+`/api/chat` turns update the state too, so nothing here assumes only the partners endpoint
+changes it.
 """
 
 import base64
@@ -19,6 +22,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from nackshop.contracts.cart import Cart
 from nackshop.contracts.partners import PartnerReport, SignedPartnerReport
 
 MIN_SECRET_BYTES = 16
@@ -41,6 +45,7 @@ class ConversationState(BaseModel):
     # The number of user messages in the conversation when the shopper turned partners on.
     partners_on_at: int | None = None
     partner_reports: list[SignedPartnerReport] = Field(default_factory=list)
+    cart: Cart = Field(default_factory=Cart)
 
     def with_partners_on(self, user_messages: int) -> "ConversationState":
         """Partners on, remembering the first moment (a repeat call changes nothing)."""
@@ -51,6 +56,10 @@ class ConversationState(BaseModel):
     def with_report(self, report: SignedPartnerReport) -> "ConversationState":
         """The state with one more signed partner report appended."""
         return self._updated(partner_reports=[*self.partner_reports, report])
+
+    def with_cart(self, cart: Cart) -> "ConversationState":
+        """The state with its cart replaced by `cart`."""
+        return self._updated(cart=cart)
 
     def _updated(self, **changes: object) -> "ConversationState":
         """A new state built through validation, sharing no lists with this one."""
@@ -89,6 +98,14 @@ class StateSigner:
     def sign_state(self, state: ConversationState) -> str:
         payload = _b64(state.model_dump_json().encode())
         return f"{payload}.{_b64(self._mac(_STATE_DOMAIN, payload.encode('ascii')))}"
+
+    def token_bytes(self, state: ConversationState) -> int:
+        """The length of `state`'s signed token in UTF-8 bytes, as `verify_state` measures it."""
+        return len(self.sign_state(state).encode("utf-8"))
+
+    def fits(self, state: ConversationState, *, max_bytes: int) -> bool:
+        """Whether `state`'s signed token is at most `max_bytes` long, so it verifies next turn."""
+        return self.token_bytes(state) <= max_bytes
 
     def verify_state(self, token: str, *, max_bytes: int) -> ConversationState:
         """The state a token carries, or `StateError`; embedded reports are re-verified."""

@@ -2,10 +2,11 @@
 may cite (each with its product card), and the order rule's memory of which catalogs were searched
 in which step.
 
-The loop builds it from the shopper's messages and the verified partner reports in the signed
-state, then adds each tool outcome after its step. The tool runtime only reads it.
+The loop builds it from the shopper's messages and, from the verified signed state, the cart and
+the partner reports, then adds each tool outcome after its step. The tool runtime only reads it.
 """
 
+import json
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,7 @@ from nackshop.agent.cards import card_from_partner
 from nackshop.agent.checks import CitationCatalog, NumberPool
 from nackshop.agent.partners import render_report
 from nackshop.contracts.cards import ProductCard
+from nackshop.contracts.cart import Cart, cart_subtotal
 from nackshop.contracts.partners import PartnerReport
 from nackshop.contracts.products import Catalog
 
@@ -31,7 +33,11 @@ _EXTENDED: Catalog = "extended-2023"
 
 class TurnEvidence:
     def __init__(
-        self, *, shopper_texts: Sequence[str], partner_reports: Sequence[PartnerReport]
+        self,
+        *,
+        shopper_texts: Sequence[str],
+        partner_reports: Sequence[PartnerReport],
+        cart: Cart | None = None,
     ) -> None:
         self.pool = NumberPool()
         self.citable: dict[str, CitationCatalog] = {}
@@ -39,11 +45,33 @@ class TurnEvidence:
         self._project_opened_at: int | None = None  # the first step with a project search
         for text in shopper_texts:
             self.pool.add_text(text)
-        for report in partner_reports:  # a later report's record wins
+        if cart is not None and cart.lines:
+            self._add_cart(cart)
+        for report in partner_reports:  # a later report's record wins, over the cart's too
             self.pool.add_text(render_report(report))  # the text the model reads
             for record in report.records:
                 self.citable[record.partner_id] = "partner"
                 self.cards[record.partner_id] = card_from_partner(record)
+
+    def _add_cart(self, cart: Cart) -> None:
+        """The cart already in the state: its products citable with their cards, and its figures
+        (each line's quantity, unit price and total, and the subtotal) as evidence. Only the
+        figures: a number in a title the model didn't read this turn is no evidence."""
+        figures = {
+            "lines": [
+                {
+                    "quantity": line.quantity,
+                    "unit_price": line.unit_price,
+                    "line_total": cart_subtotal([line]),
+                }
+                for line in cart.lines
+            ],
+            "subtotal": cart.subtotal,
+        }
+        self.pool.add_text(json.dumps(figures))
+        for line in cart.lines:
+            self.citable[line.card.product_id] = line.card.source
+            self.cards[line.card.product_id] = line.card
 
     def order_refusal(self, catalogs: Sequence[Catalog], step: int) -> str | None:
         """ORDER_RULE_MESSAGE when `catalogs` asks for the extended range and no successful

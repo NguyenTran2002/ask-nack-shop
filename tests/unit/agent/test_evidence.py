@@ -1,11 +1,14 @@
 from datetime import UTC, datetime
 
-from nackshop.agent.cards import card_from_hit
+from nackshop.agent.cards import card_from_hit, card_from_partner, card_from_record
+from nackshop.agent.cart import add_to_cart
 from nackshop.agent.checks import number_claims
 from nackshop.agent.evidence import ORDER_RULE_MESSAGE, TurnEvidence
 from nackshop.agent.tools import ToolOutcome
+from nackshop.contracts.cart import Cart
 from nackshop.contracts.partners import PartnerOffer, PartnerReport
 from nackshop.contracts.retrieval import Hit
+from nackshop.testing.fixtures import fixture_records
 from nackshop.testing.partners import fixture_partner_products
 
 HIT = Hit(product_id="B01MYTOKV8", catalog="project-2020", score=1.0, title="Triple Eight")
@@ -126,3 +129,40 @@ def test_a_later_report_wins_the_card():
     )
     ev = TurnEvidence(shopper_texts=[], partner_reports=[report(), newer])
     assert (ev.cards["fx-p1"].merchant, ev.cards["fx-p1"].price_low) == ("Helmet Hut", 40.0)
+
+
+# --- the cart in the state ---------------------------------------------------------------------
+
+
+def a_cart() -> Cart:
+    """2 x B01MYTOKV8 (33.81) and 1 x fx-p1 (42.00, Skate Supply Co): 109.62."""
+    helmet = next(r for r in fixture_records("project-2020") if r.id == "B01MYTOKV8")
+    helmet = helmet.model_copy(update={"title": "Helmet, fits 4.5 to 5.5 inch heads"})
+    cart = add_to_cart(Cart(), card_from_record(helmet, None), 2)
+    return add_to_cart(cart, card_from_partner(fixture_partner_products()[0]), 1)
+
+
+def test_the_cart_in_the_state_seeds_the_evidence():
+    cart = a_cart()
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[], cart=cart)
+    assert ev.citable == {"B01MYTOKV8": "project-2020", "fx-p1": "partner"}
+    assert ev.cards == {line.card.product_id: line.card for line in cart.lines}
+    # Unit prices, line totals and the subtotal; never the titles' numbers.
+    for figure in ("$33.81", "$67.62", "$42.00", "$109.62"):
+        assert supported(ev, figure), figure
+    assert not supported(ev, "4.5")
+    assert not supported(ev, "$24.50")  # fx-p1's used offer is not in the cart
+
+
+def test_an_empty_cart_adds_nothing():
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[], cart=Cart())
+    assert ev.citable == {} and ev.cards == {}
+    assert not supported(ev, "$0.00") and not supported(ev, "0.0")
+
+
+def test_a_report_in_the_state_wins_the_card_over_the_cart():
+    newer = report()
+    newer.records[0].offers[0].price = 40.0  # fx-p1 new at 40.00 today; the cart holds it at 42.00
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[newer], cart=a_cart())
+    assert ev.cards["fx-p1"].price_low == 40.0
+    assert supported(ev, "$42.00") and supported(ev, "$40.00")  # both are evidence

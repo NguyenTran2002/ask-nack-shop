@@ -20,8 +20,9 @@ from nackshop.api.app import Admitted, _event_record, _stream, create_app
 from nackshop.api.sse import BUDGET_TEXT, ERROR_TEXT, parse_sse
 from nackshop.api.store import MemoryTraceStore, MongoTraceStore
 from nackshop.config import DB_LIVE
+from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage
-from nackshop.contracts.events import ErrorEvent, StepEvent, TextEvent
+from nackshop.contracts.events import CartEvent, ErrorEvent, StepEvent, TextEvent
 from nackshop.contracts.ledger import LedgerEntry
 from nackshop.ledger.store import MongoLedger
 from nackshop.testing.fixtures import fixture_image
@@ -280,7 +281,7 @@ def test_trace_redacts_pii_and_keeps_ids(serve):
     assert "a@b.com" not in str(doc) and "312-555-0199" not in str(doc)
     # Every ID survives, the all-digit one included.
     citation = next(e for e in doc["events"] if e["type"] == "citation")
-    assert citation["product_id"] == "1604189274"
+    assert citation == {"type": "citation", "product_id": "1604189274", "catalog": "project-2020"}
     tool_result = next(e for e in doc["events"] if e["type"] == "tool_result")
     assert tool_result["product_ids"] == ["1604189274"]
     tool_call = next(e for e in doc["events"] if e["type"] == "tool_call")
@@ -291,6 +292,43 @@ def test_trace_redacts_pii_and_keeps_ids(serve):
     assert {"type": "state", "bytes": len(token)} in doc["events"] and token not in str(doc)
     signer = kit.services.signer
     assert doc["conversation_id"] == signer.verify_state(token, max_bytes=10**6).conversation_id
+
+
+def test_trace_keeps_cart_and_citation_events_small(serve):
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("cart_add", {"product_id": "B01MYTOKV8", "quantity": 2})]),
+            ScriptedReply(
+                content="Two helmets are in your cart: a simulated total of $67.62."
+                "<sources>B01MYTOKV8</sources>"
+            ),
+        ]
+    )
+    api = serve(kit)
+    events = parse_sse(api.chat("Add two of the Triple Eight helmet").text)
+    assert "cart" in types(events) and "citation" in types(events)
+    [doc] = api.traces.docs
+    cart = next(e for e in doc["events"] if e["type"] == "cart")
+    assert cart == {
+        "type": "cart",
+        "product_ids": ["B01MYTOKV8"],
+        "quantities": [2],
+        "subtotal": 67.62,
+    }
+    citation = next(e for e in doc["events"] if e["type"] == "citation")
+    assert citation == {"type": "citation", "product_id": "B01MYTOKV8", "catalog": "project-2020"}
+    # No product card in the recorded events: the shopper saw it, the trace keeps the IDs.
+    recorded = json.dumps(doc["events"])
+    assert '"card"' not in recorded and "image_url" not in recorded
+
+
+def test_an_empty_cart_event_is_recorded_by_its_ids():
+    assert _event_record(CartEvent(cart=Cart())) == {
+        "type": "cart",
+        "product_ids": [],
+        "quantities": [],
+        "subtotal": 0.0,
+    }
 
 
 def test_model_failure_streams_one_error_and_logs_the_trace(serve):

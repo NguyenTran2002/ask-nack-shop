@@ -8,10 +8,11 @@ text the shopper sees. `check_answer` then holds the answer to two rules, in cod
 - **Numbers:** every checked figure in the text, and in the suggestion's reason, must exist in this
   turn's evidence (`NumberPool`): the numbers in the text the model read from successful tool
   results, in the shopper's messages, and in verified partner reports carried by the signed
-  state. Money is matched to the cent; percentages and other numbers with a decimal point at
-  their written precision. Bare integers are not checked: counts, ages, sizes, years and model
-  numbers are almost always copied from records. Product IDs and URLs are blanked out on both
-  sides first, so the digits inside an ID can never vouch for a price.
+  state, plus the figures of the cart it carries. Money is matched to the cent; percentages and
+  other numbers with a decimal point at their written precision. Bare integers are not checked:
+  counts, ages, sizes, years and model numbers are almost always copied from records. Product IDs
+  and URLs are blanked out on both sides first, so the digits inside an ID can never vouch for a
+  price.
 
 A failed check earns one repair round (`repair_note`); `finalize` then masks each figure that still
 fails, drops each citation that still fails, and drops a suggestion whose reason holds one. Each
@@ -225,7 +226,8 @@ def evidence_numbers(text: str) -> set[Decimal]:
 
 class NumberPool:
     """This turn's evidence: feed it every text the figures may come from (successful tool
-    results, the shopper's messages, verified partner reports), then ask about each claim."""
+    results, the shopper's messages, verified partner reports, the signed cart's figures), then
+    ask about each claim."""
 
     def __init__(self) -> None:
         self._values: set[Decimal] = set()

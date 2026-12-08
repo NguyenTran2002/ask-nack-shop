@@ -43,6 +43,8 @@ from nackshop.api.store import MemoryTraceStore, MongoTraceStore, TraceStore
 from nackshop.config import DB_LIVE, Settings, get_settings
 from nackshop.contracts.chat import ChatMessage
 from nackshop.contracts.events import (
+    CartEvent,
+    CitationEvent,
     DoneEvent,
     ErrorCode,
     ErrorEvent,
@@ -357,13 +359,25 @@ def _record(records: list[dict], event: Event, trace_id: str) -> None:
 
 
 def _event_record(event: Event) -> dict:
-    """An event as the trace keeps it: the state token by its size only, a partner report by its
-    partner IDs (the shopper saw the rest), anything else whole."""
+    """An event as the trace keeps it: the state token by its size only; a partner report by its
+    partner IDs, a citation by its product ID and catalog, and a cart by its product IDs,
+    quantities and subtotal (the shopper saw the cards; traces stay small); anything else
+    whole."""
     if isinstance(event, StateEvent):
         return {"type": "state", "bytes": len(event.state)}
     if isinstance(event, PartnerReportEvent):
         ids = [record.partner_id for record in event.report.report.records]
         return {"type": "partner_report", "partner_ids": ids, "count": len(ids)}
+    if isinstance(event, CitationEvent):
+        return {"type": "citation", "product_id": event.product_id, "catalog": event.catalog}
+    if isinstance(event, CartEvent):
+        lines = event.cart.lines
+        return {
+            "type": "cart",
+            "product_ids": [line.card.product_id for line in lines],
+            "quantities": [line.quantity for line in lines],
+            "subtotal": event.cart.subtotal,
+        }
     return event.model_dump(mode="json")
 
 

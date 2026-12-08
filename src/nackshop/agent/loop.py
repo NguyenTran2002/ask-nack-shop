@@ -50,6 +50,7 @@ from nackshop.agent.tools import (
 from nackshop.config import Settings
 from nackshop.contracts.chat import ChatMessage
 from nackshop.contracts.events import (
+    CartEvent,
     DoneEvent,
     ErrorEvent,
     Event,
@@ -92,9 +93,10 @@ def run_turn(
     clock: Callable[[], float] = time.monotonic,
 ) -> Iterator[Event]:
     """One chat turn's events: for each tool call a `step` and a `tool_call`, then its
-    `tool_result` (and a `partner_report` after an `ask_partners` result); a `step` before a
-    repair round; then the checked answer as one `text`, its `citation`s and any
-    `suggest_partners`; then `state` and `done`. Any failure ends the stream with one `error`."""
+    `tool_result` (and a `partner_report` after an `ask_partners` result, a `cart` after a cart
+    call that changed the cart); a `step` before a repair round; then the checked answer as one
+    `text`, its `citation`s and any `suggest_partners`; then `state` and `done`. Any failure ends
+    the stream with one `error`."""
     trace_id = trace_id or uuid4().hex
     records: list[dict] = trace if trace is not None else []
     step: int | None = None
@@ -104,6 +106,7 @@ def run_turn(
         evidence = TurnEvidence(
             shopper_texts=[m.content for m in messages if m.role == "user"],
             partner_reports=[signed.report for signed in state.partner_reports],
+            cart=state.cart,
         )
         history = history_for_partners(messages, last_is_this_turn=True)
         ctx = TurnContext(services, settings, llm, photo, history=history, state=state)
@@ -247,7 +250,8 @@ def _tool_step(
 ) -> Iterator[Event]:
     """One tool step's events. Runs the calls, then adds each result, in call order, to the
     evidence and the conversation; an `ask_partners` report goes into `ctx.state` unless it would
-    push the signed state past `max_state_bytes`."""
+    push the signed state past `max_state_bytes`, and so does a changed cart (the runtime checked
+    its size)."""
     services, settings = ctx.services, ctx.settings
     if message.content and message.content.strip():
         records.append({"type": "narration", "step": step, "text": message.content})
@@ -259,7 +263,7 @@ def _tool_step(
     for call, outcome in zip(calls, outcomes, strict=True):
         signed = outcome.partner_report
         if signed is not None:
-            size = _token_bytes(services, ctx.state.with_report(signed))
+            size = services.signer.token_bytes(ctx.state.with_report(signed))
             if size > settings.max_state_bytes:
                 outcome, signed = error_outcome(PARTNER_LIMIT_TEXT), None
                 records.append(
@@ -282,6 +286,18 @@ def _tool_step(
             # The partner cap and the size check of later calls count this report.
             ctx.state = ctx.state.with_report(signed)
             yield PartnerReportEvent(report=signed)
+        if outcome.cart is not None:
+            ctx.state = ctx.state.with_cart(outcome.cart)
+            records.append(
+                {
+                    "type": "cart",
+                    "step": step,
+                    "call_id": call.id,
+                    "product_ids": [line.card.product_id for line in outcome.cart.lines],
+                    "subtotal": outcome.cart.subtotal,
+                }
+            )
+            yield CartEvent(cart=outcome.cart)
         if outcome.refused:
             records.append(
                 {
@@ -399,7 +415,3 @@ def _call_cost(llm: MeteredChatClient, completion: ChatCompletion) -> float | No
         if entry.request_id == completion.id and entry.who == llm.who:
             return entry.cost_usd
     return None
-
-
-def _token_bytes(services: Services, state: ConversationState) -> int:
-    return len(services.signer.sign_state(state).encode())
