@@ -38,6 +38,7 @@ are strings; missing values arrive as NaN.
 | Same price printed twice | 94 | row 39 `$6.94 $ 6 . 94`; row 282 `$10.44 $ 10 . 44` | **Parse the first number.** In 92 the second copy has identical digits; in 2 rows it is truncated (`$8.99 $ 8`), so the first is the safe one. |
 | Dollars and cents separated by a space | 3 | `$ 12 63`, `$ 59 99`, `$ 14 94` | **Parse** as 12.63, 59.99, 14.94 (rule `$ D CC`). |
 | Sale price + list price + scraped page CSS | 3 | row 136 `$ 19 99 $39.95 #listPriceLegalMessageText { margin-left: 4px...`; row 316 `$ 53 98 $59.95 ...` | **Parse the first number as the price** (sale, `$ 19 99` is 19.99), `low = high`. Keep the raw text verbatim in `Price.raw`. The CSS junk stays out of any document text. |
+| Range ending at the placeholder `$9,999.99` | 6 (of the 229 ranges) | `$61.81 - $9,999.99` (Skywalker mini trampoline), `$32.43 - $9,999.99` (Spalding basketball), `$6.99 - $9,999.99` (hockey sticks) | **Found while writing the code.** $9,999.99 is the source's own ceiling, not a price. **Parse as `low = high = the lower end`**, raw text kept. Otherwise "over $100" filters and sorts would match a $6.99 stick. 223 real ranges remain. |
 | `Total price:` with no number | 42 | rows 225, 286, 290 | **No price** (`None`). |
 | `from N sellers` / `from 1 seller` | 9 | `from 2 sellers` | **No price** (`None`): there is no amount. |
 | `Currently unavailable.` | 3 | | **No price.** |
@@ -239,3 +240,4 @@ over 5,000). It is mixed scraped page text:
 1. `%2B` count: I get 1,190 products (main URL); the handoff says 1,203. Which definition did you use?
 2. Is putting Technical Details into `description` what you intended, or should it stay out?
 3. The 3 "sale + list" prices: I take the first (sale) number as the price. Confirm.
+4. The 6 ranges ending at `$9,999.99`: I keep only the lower end (`low = high`). Confirm.
