@@ -1,6 +1,6 @@
 # Every Python command runs through uv. `make help` lists the targets.
 .DEFAULT_GOAL := help
-.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023 web-dev web-test web-build
+.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023 ask web-dev web-test web-build
 
 help:  ## List targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -56,6 +56,10 @@ raw-2020:  ## The pinned 2020 Parquet file to data/raw/2020/ (sha256 checked)
 
 raw-2023:  ## The 2023 raw records to data/raw/2023/ from the private release (needs gh)
 	uv run tools/fetch_raw.py raw-2023
+
+ask:  ## Ask NACK in the terminal: make ask Q="..." [PHOTO=path] [PARTNERS=1] [NO_LLM=1] (on the make command line write $$ for a dollar sign, or pass Q through the environment)
+	@case "$$Q" in *[![:space:]]*) ;; *) echo 'Usage: make ask Q="your question" [PHOTO=path] [PARTNERS=1] [NO_LLM=1]'; exit 1;; esac
+	@uv run python -m nackshop.agent.ask $${PHOTO:+--photo "$$PHOTO"} $(if $(PARTNERS),--partners) $(if $(NO_LLM),--no-llm) -- "$$Q"
 
 web-dev:  ## Web UI dev server on :5173, /api proxied to :8000 (?api=scripted plays scripted turns)
 	cd web && npm install && npm run dev

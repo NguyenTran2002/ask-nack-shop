@@ -1,17 +1,30 @@
 """What a chat turn runs on: the retriever, the chat client, the ledger, the state signer, and the
 other seats' entry points while they are optional (`None` while a seat's code is a stub)."""
 
+import logging
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
+
+import openai
+from pymongo import MongoClient
 
 from nackshop.agent.state import StateSigner
-from nackshop.config import Settings
+from nackshop.config import DB_LIVE, Settings
 from nackshop.contracts.ledger import Ledger
 from nackshop.contracts.llm import ChatClient
 from nackshop.contracts.partners import PartnerCatalog, PartnerReport
 from nackshop.contracts.pricing import PriceStats
 from nackshop.contracts.retrieval import Retriever
+from nackshop.contracts.stub import is_stub
 from nackshop.ledger.metered import Meter, MeteredChatClient, openrouter_routing
+from nackshop.ledger.store import InMemoryLedger, MongoLedger
+from nackshop.partners.client import ShopifyCatalogClient
+from nackshop.partners.subagent import run_partner_search
+from nackshop.pricing.tool import price_stats
+
+log = logging.getLogger(__name__)
 
 # The signature of `nackshop.pricing.tool.price_stats(req, retriever, llm, *, model)`.
 PriceStatsFn = Callable[..., PriceStats]
@@ -49,3 +62,69 @@ class Services:
                 )
             },
         )
+
+
+class NoKeyChatClient:
+    """A `ChatClient` for a process with no OpenRouter key: services still build (the retriever
+    and the tools work), and the first model call says what is missing."""
+
+    def __init__(self) -> None:
+        self.chat = self
+        self.completions = self
+
+    def create(self, **kwargs: Any) -> Any:
+        raise RuntimeError("OPENROUTER_API_KEY is not set")
+
+
+def build_services(settings: Settings) -> Services:
+    """The services of a running process. **The one place other seats' real code plugs in**: each
+    optional piece is used only once its owner removed the `@stub` marker, and a missing piece
+    falls back with a warning, so `retriever_kind` and the `None`s say what is wired."""
+    key = settings.openrouter_api_key
+    if key is None:
+        log.warning("OPENROUTER_API_KEY is not set: model calls will fail")
+        chat: ChatClient = NoKeyChatClient()
+    else:
+        chat = openai.OpenAI(
+            base_url=settings.openrouter_base_url,
+            api_key=key.get_secret_value(),
+            timeout=settings.model_timeout_s,
+        )
+
+    if settings.mongo_uri_project is None:
+        log.warning("MONGO_URI_PROJECT is not set: the ledger is in memory and lost on exit")
+        ledger: Ledger = InMemoryLedger()
+    else:
+        client = MongoClient(settings.mongo_uri_project.get_secret_value(), tz_aware=True)
+        ledger = MongoLedger(client[DB_LIVE])
+
+    if settings.state_secret is None:
+        log.warning("STATE_SECRET is not set: a random key signs state tokens until this exits")
+        secret = secrets.token_bytes(32)
+    else:
+        secret = settings.state_secret.get_secret_value().encode()
+
+    partner_catalog = None
+    if not is_stub(ShopifyCatalogClient) and settings.partner_profile_url:
+        partner_catalog = ShopifyCatalogClient(settings.partner_profile_url)
+
+    retriever, retriever_kind = _build_retriever(settings)
+    return Services(
+        retriever=retriever,
+        chat=chat,
+        ledger=ledger,
+        signer=StateSigner(secret),
+        price_stats=None if is_stub(price_stats) else price_stats,
+        partner_search=None if is_stub(run_partner_search) else run_partner_search,
+        partner_catalog=partner_catalog,
+        retriever_kind=retriever_kind,
+    )
+
+
+def _build_retriever(settings: Settings) -> tuple[Retriever, str]:
+    """The retriever and its kind. For now the fixture catalogs; the integration task replaces
+    this with `AtlasRetriever(dbs, <Voyage embedder>)` once the Retrieval seat lands."""
+    from nackshop.testing.services import fixture_retriever  # a module-level import is a cycle
+
+    log.warning("no real retriever yet: answering from the fixture catalogs")
+    return fixture_retriever(), "fixture"

@@ -1,0 +1,84 @@
+import openai
+
+from nackshop.agent import services as services_module
+from nackshop.agent.services import NoKeyChatClient, build_services
+from nackshop.agent.state import ConversationState
+from nackshop.contracts.llm import ChatClient
+from nackshop.contracts.stub import is_stub
+from nackshop.ledger.store import InMemoryLedger
+from nackshop.partners import subagent
+from nackshop.pricing import tool as pricing_tool
+from nackshop.testing.services import make_settings
+
+
+def test_seat_functions_plug_in_only_when_real():
+    services = build_services(make_settings())
+    assert (services.price_stats is None) == is_stub(pricing_tool.price_stats)
+    assert (services.partner_search is None) == is_stub(subagent.run_partner_search)
+    assert services.retriever_kind == "fixture" and isinstance(services.chat, NoKeyChatClient)
+    assert isinstance(services.ledger, InMemoryLedger)
+
+
+def test_real_seat_code_is_used_once_its_stub_marker_is_gone(monkeypatch):
+    def real_price_stats(*args, **kwargs): ...
+
+    def real_partner_search(*args, **kwargs): ...
+
+    class RealCatalog:
+        def __init__(self, profile_url):
+            self.profile_url = profile_url
+
+    monkeypatch.setattr(services_module, "price_stats", real_price_stats)
+    monkeypatch.setattr(services_module, "run_partner_search", real_partner_search)
+    monkeypatch.setattr(services_module, "ShopifyCatalogClient", RealCatalog)
+
+    services = build_services(make_settings(partner_profile_url="https://example.test/profile"))
+    assert services.price_stats is real_price_stats
+    assert services.partner_search is real_partner_search
+    assert services.partner_catalog.profile_url == "https://example.test/profile"
+    # No profile URL, no catalog, even when the class is real.
+    assert build_services(make_settings()).partner_catalog is None
+
+
+def test_a_stub_catalog_class_is_never_built():
+    services = build_services(make_settings(partner_profile_url="https://example.test/profile"))
+    assert services.partner_catalog is None
+
+
+def test_no_key_chat_client_fails_with_the_missing_variable():
+    client = NoKeyChatClient()
+    assert isinstance(client, ChatClient)
+    try:
+        client.chat.completions.create(model="m", messages=[])
+    except RuntimeError as error:
+        assert str(error) == "OPENROUTER_API_KEY is not set"
+    else:
+        raise AssertionError("expected a RuntimeError")
+
+
+def test_a_key_builds_the_openrouter_client():
+    settings = make_settings(openrouter_api_key="sk-test", model_timeout_s=12.5)
+    chat = build_services(settings).chat
+    assert isinstance(chat, openai.OpenAI)
+    assert str(chat.base_url).startswith(settings.openrouter_base_url)
+    assert chat.timeout == 12.5
+
+
+def test_the_signer_uses_the_state_secret_or_a_random_key(caplog):
+    state = ConversationState()
+    token = build_services(make_settings()).signer.sign_state(state)
+    assert build_services(make_settings()).signer.verify_state(token, max_bytes=10_000) == state
+
+    keyless = make_settings(state_secret=None)
+    with caplog.at_level("WARNING"):
+        first, second = build_services(keyless), build_services(keyless)
+    assert "STATE_SECRET" in caplog.text
+    assert first.signer.verify_state(first.signer.sign_state(state), max_bytes=10_000) == state
+    assert first.signer.sign_state(state) != second.signer.sign_state(state)
+
+
+def test_the_fallbacks_are_warned_about(caplog):
+    with caplog.at_level("WARNING"):
+        build_services(make_settings())
+    for name in ("OPENROUTER_API_KEY", "MONGO_URI_PROJECT", "fixture"):
+        assert name in caplog.text
