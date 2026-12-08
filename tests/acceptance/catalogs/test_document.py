@@ -3,9 +3,10 @@
 The text it renders is what gets embedded, keyword-indexed and read by the model (ARCHITECTURE.md
 4.3). Which fields go in by default (`DEFAULT_FIELDS`), and how each is written, is the seat's
 (the field-combination study); these tests check only that it is deterministic, keeps the title,
-never leaks missing values as "nan" or "None", reacts to `fields`, and shows a price with its
-listing year. Text is compared after NFKC normalization and with whitespace collapsed. Skips with
-`STUB:` while `render_document` is a stub.
+never leaks missing values as "nan" or "None", reacts to `fields` (a field whose text the title
+already contains may be left out), and shows a price with its listing year. Text is compared
+after NFKC normalization and with whitespace collapsed. Skips with `STUB:` while `render_document`
+is a stub.
 """
 
 import re
@@ -73,6 +74,12 @@ def _has(record: ProductRecord, color: ColorRecord | None, field: DocField) -> b
         return color is not None and color.color_primary is not None
     attribute = {"category": "category_path"}.get(field, field)
     return bool(getattr(record, attribute))
+
+
+def _in_title(record: ProductRecord, field: DocField) -> bool:
+    """Whether the field's text is already in the title (a renderer may leave it out)."""
+    value = getattr(record, field) if field in ("brand", "about", "specs", "description") else None
+    return isinstance(value, str) and _squash(value).casefold() in _squash(record.title).casefold()
 
 
 def test_the_doc_fields_and_the_default():
@@ -158,10 +165,10 @@ def test_the_text_changes_when_fields_change():
         if field != "title":
             with_field = render_document(FULL, FULL_COLOR, ("title", field))
             assert with_field != title_only, field
-    for record, color in _fixture_pairs():  # each field the record has changes its text
-        title_only = render_document(record, color, ("title",))
+    for record, color in _fixture_pairs():  # each field the record has changes its text,
+        title_only = render_document(record, color, ("title",))  # unless the title says it
         for field in ALL_FIELDS:
-            if field != "title" and _has(record, color, field):
+            if field != "title" and _has(record, color, field) and not _in_title(record, field):
                 with_field = render_document(record, color, ("title", field))
                 assert with_field != title_only, (record.id, field)
 

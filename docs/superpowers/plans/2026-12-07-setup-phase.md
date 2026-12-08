@@ -1,6 +1,6 @@
 # Setup Phase Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Status:** executed on 2026-12-07; kept as a record, not instructions. The code and `ARCHITECTURE.md` are the source of truth; where they differ from this plan, they win.
 
 **Goal:** Land the shared scaffolding every seat builds on (package, tooling, contracts, fixtures, fakes, stubs, acceptance tests, local Atlas, product lists, color table) so each seat works independently from tonight.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, uv (`uv_build`), pydantic 2, pydantic-settings, pymongo, pandas + pyarrow, Pillow, httpx, openai (OpenAI-compatible client for OpenRouter and Roar), voyageai, FastAPI, pytest, ruff, Docker Compose with `mongodb/mongodb-atlas-local`.
 
-**Spec:** `ARCHITECTURE.md` (every decision; Sections 4, 5, 6, 7, 12). Seat guides: `docs/seats/*.md`. Conventions copied from the Ask NACK midterm repo (`../../Midterm Project/ask-nack/`, read-only): `pyproject.toml`, `Makefile`, `tests/conftest.py`, `src/nack/contracts/stub.py`, `src/nack/testing/`.
+**Spec:** `ARCHITECTURE.md` (every decision; Sections 4, 5, 6, 7, 12). Seat guides: `docs/seats/*.md`. Conventions copied from the team's earlier project (read-only): `pyproject.toml`, `Makefile`, `tests/conftest.py`, `src/nack/contracts/stub.py`, `src/nack/testing/`.
 
 ## Global Constraints
 
@@ -187,7 +187,7 @@ Runs in parallel with Task 2 (separate files). Imports `Catalog`, `Price`, `Prod
 - `pricing.judge.judge_comparables(target: Listing, candidates: list[Listing], context: str | None, llm: ChatClient, *, model: str) -> list[JudgedListing]`
 - `pricing.tool.price_stats(req: PriceStatsRequest, retriever: Retriever, llm: ChatClient, *, model: str) -> PriceStats`
 - `partners.client.ShopifyCatalogClient(profile_url: str, http: httpx.Client | None = None)` implementing `PartnerCatalog`
-- `partners.subagent.run_partner_search(history: list[dict], question: str, image: bytes | None, llm: ChatClient, catalog: PartnerCatalog, limits: PartnerLimits, *, model: str) -> PartnerReport`
+- `partners.subagent.run_partner_search(history: list[dict], question: str, image: bytes | None, llm: ChatClient, catalog: PartnerCatalog, limits: PartnerLimits, *, model: str, judge: Callable[[Listing, list[Listing], str | None], list[JudgedListing]] | None = None) -> PartnerReport`
 
 - [ ] **Step 1: Acceptance tests** (each starts with `skip_if_stub`), key assertions:
   - Catalogs: on `raw_2020_sample()`, every record validates; one record per unique product ID; the range row has `low < high`; the missing-price row has `price is None`; every price has `listed_year == 2020`; no `main_image_url` is a placeholder; the raw frame is unchanged afterwards (`pandas.testing.assert_frame_equal` against a copy); on `raw_2023_sample()` + manifest, `rating_count` comes from `rating_number` and `listed_year == 2023`; `render_document` is deterministic, contains the title, never contains the string `nan`, and changes when `fields` changes.
@@ -205,7 +205,7 @@ Runs in parallel with Task 2 (separate files). Imports `Catalog`, `Price`, `Prod
 
 ### Task D1: 2020 product list and photos
 
-- `manifests/build_project_2020.py` → `manifests/project-2020.csv` (`product_id,source_row,main_image_url`), tests in `tests/unit/manifests/`. Private downloader `../scripts/fetch_images.py` (outside the repo). Full download runs in the background into `data/images/project/` with `checksums.tsv` and `failures.tsv`.
+- `manifests/build_project_2020.py` → `manifests/project-2020.csv` (`product_id,source_row,main_image_url`), tests in `tests/unit/manifests/`. Photos: a private copy of the downloader, later moved to `tools/fetch_images.py`. Full download runs in the background into `data/images/project/` with `checksums.tsv` and `failures.tsv`.
 - Later (Nguyen's call, 2026-12-07): once the download has run steadily and if Adi still hasn't accepted the invite, the downloader moves into the repo as `tools/fetch_images.py` and Adi's first mission changes to measuring and tuning it.
 - Lead commits `Manifest: 2020 product list` after review.
 
@@ -218,7 +218,7 @@ Runs in parallel with Task 2 (separate files). Imports `Catalog`, `Price`, `Prod
 
 **Files:** `src/nackshop/enrichment/colors.py`, `tests/unit/enrichment/test_colors.py`; output `manifests/colors-project-2020.jsonl`.
 
-**Interfaces:** `PROMPT_VERSION: str`; `build_messages(image: bytes, *, few_shot: bool) -> list[dict]`; `response_schema() -> dict` (strict JSON schema: `color_primary` and `color_secondary`, each one of the 16 colors or `null`); `classify(image: bytes, client: ChatClient, *, model: str, few_shot: bool) -> tuple[Color | None, Color | None]`; `run_color_pass(manifest: Path, images_dir: Path, out: Path, *, catalog: Catalog, model: str, few_shot: bool, workers: int = 2, limit: int | None = None) -> None` (resumable: skips IDs already in `out`; appends `ColorRecord` JSON lines; sorts the file by `product_id` at the end); CLI `uv run python -m nackshop.enrichment.colors --catalog project-2020 [--limit N] [--few-shot/--zero-shot]`. Client: `openai.OpenAI(base_url=f"{li_base_url}/v1", api_key=li_api_key)`; thinking off; Roar's settings from `../LI-gemma-moe-listing-handoff.md`.
+**Interfaces:** `PROMPT_VERSION: str`; `build_messages(image: bytes, *, few_shot: bool) -> list[dict]`; `response_schema() -> dict` (strict JSON schema: `color_primary` and `color_secondary`, each one of the 16 colors or `null`); `classify(image: bytes, client: ChatClient, *, model: str, few_shot: bool) -> tuple[Color | None, Color | None]`; `run_color_pass(manifest: Path, images_dir: Path, out: Path, *, catalog: Catalog, model: str, few_shot: bool, workers: int = 2, limit: int | None = None) -> None` (resumable: skips IDs already in `out`; appends `ColorRecord` JSON lines; sorts the file by `product_id` at the end); CLI `uv run python -m nackshop.enrichment.colors --catalog project-2020 [--limit N] [--few-shot/--zero-shot]`. Client: `openai.OpenAI(base_url=f"{li_base_url}/v1", api_key=li_api_key)`; thinking off; Roar's settings from the GPU server's usage notes.
 
 - [ ] Unit tests with a local fake client: schema rejects `"teal"`; a `null` primary forces a `null` secondary; resume skips done IDs; output rows validate as `ColorRecord`.
 - [ ] **Few-shot check before the full run:** 40 products not used as examples; the agent judges each photo itself as the reference; report agreement for zero-shot vs few-shot and seconds per product. Few-shot stays only if it beats zero-shot (ARCHITECTURE 7.6).
@@ -231,4 +231,4 @@ Runs in parallel with Task 2 (separate files). Imports `Catalog`, `Price`, `Prod
 - [ ] `uv sync --locked && make lint test` green; `make test-atlas` green; `make progress` shows every seat's stubs as unfinished.
 - [ ] A fresh reviewer reads the whole diff against this plan and ARCHITECTURE.md; fix what it finds.
 - [ ] Push `main`; CI green (`gh run list --repo NguyenTran2002/ask-nack-shop --limit 2`).
-- [ ] Update `../notes/handoff.md`.
+- [ ] Update the lead's private notes.
