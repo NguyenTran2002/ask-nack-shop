@@ -1,6 +1,6 @@
 # Flow UI and checkout: design
 
-December 8, 2026. Owner: Nguyen (lead; the UI is his alone, F17). Status: draft for approval.
+December 8, 2026. Owner: Nguyen (lead; the UI is his alone, F17). Status: for approval (builder check done; its six questions are answered in Sections 5.1, 5.3, 5.9, 5.10 and 7).
 Builds on ARCHITECTURE.md Sections 1, 7 and 8 and decisions F1, F12, F22, F29 and F30. Adds F31
 (simulated cart and checkout) when approved.
 
@@ -26,7 +26,7 @@ the model takes is visible, but quietly, and the final answer stays the focal po
 - Partner offers and the cart slide over from the right ("dashboardy"), while the conversation
   continues in the main thread.
 - A simulated checkout that ends in a printed receipt, then a clean reset.
-- Light and dark paper palettes, following the system setting. Desktop-first.
+- A bright paper palette (dark mode optional, last). Desktop-first.
 - A demo that runs without the API or spend, from recorded replays.
 
 **Non-goals**
@@ -88,7 +88,9 @@ paper design) or plain HTML (streaming, sheets and replays need real state manag
 
 ### 5.1 Start
 The Flow wordmark and tagline, the composer centered, and three example prompts as paper slips
-(one with a photo). Clicking a slip sends it. A quiet **Demo** entry (bottom corner, also a
+(one with a photo). The example photos are shopper-style photos made with OpenAI's image model
+(within the $50 cap, every call's cost logged) and committed under `web/public/`; no catalog
+photo is ever committed (F20). Clicking a slip sends it. A quiet **Demo** entry (bottom corner, also a
 keyboard shortcut) lists the recorded replays.
 
 ### 5.2 A turn
@@ -109,12 +111,16 @@ keyboard shortcut) lists the recorded replays.
 - The **Partners** pill is always present (7.4). The first click turns partners on for the
   conversation (consent is structural) and runs the partner subagent on the conversation; the
   pill then shows it is on.
-- Its steps tick in the thread like any turn; the `partner_report` slides the **sheet** over
-  from the right: what the subagent understood it searched for (its opening line), offers grouped
-  by product (photo, title, merchant, price "today", condition, "Inferred" labels), each offer
-  linking out to the merchant in a new tab.
-- Then the conversation continues in the main thread: NACK writes a short follow-up comparing
-  the partner offers with what the store carries.
+- The click appears in the thread as a small "Partners" stamp (a pressed turn, Section 7). The
+  working line shows "Searching partner merchants" (the subagent returns a finished report, so
+  this is one step; its own searches stay inside the Prices & Partners seat's entry point), then
+  the `partner_report` slides the **sheet** over from the right: what the subagent understood it
+  searched for (its opening line), offers grouped by product (photo, title, merchant, price
+  "today", condition, "Inferred" labels), each offer linking out to the merchant in a new tab.
+- Then the conversation continues in the main thread: in the same `/api/partners` request, the
+  main agent writes a short follow-up (one to three sentences) comparing the partner offers with
+  what the store carries, under the same checks as any answer (my call: one more model call, but
+  the conversation stays in one voice and every number is checked).
 - Later clicks open the sheet with the latest report, or run a new partner search when the
   conversation has moved to a new question since the last report.
 
@@ -156,17 +162,47 @@ minute"). A broken photo shows a paper placeholder; an empty search is NACK's to
 Desktop-first; below about 760 px the sheet becomes full-screen and the composer pills shrink to
 icons with labels. `prefers-reduced-motion` turns movement into fades. Keyboard: Enter sends,
 Escape closes the sheet, focus moves into the sheet when it opens. Colors meet WCAG AA contrast
-in both palettes.
+(in the dark palette too, if built).
 
 ### 5.9 Replays
-Recorded replays (event streams with their timings, recorded from the live API) sit next to the
-live API, as in Ask NACK (`web/src/demo/`), so a demo plays without the API or spend. They play
-through the same components as live turns.
+Recorded replays sit next to the live API, as in Ask NACK (`web/src/demo/`), so a demo plays
+without the API or spend, through the same components as live turns. A recording is a list of
+requests (typed, photo, Partners or Checkout) each with its event stream and timings; Place
+order and the confirmation are client-side, so a replay ends with the cart open and the presenter
+clicks Place order live. The player and a recording script are built now; tests use recordings
+made against the fixtures; the demo recordings are made from the live API once the real
+retriever and partner subagent have landed (tonight), and re-made if they change.
+
+## 5.10 Milestones and cuts
+
+Everything is due by noon on December 9 (Nguyen). Build order, each milestone demoable: (1) a
+typed turn end to end: steps, answer, cards, photo; (2) Partners: the sheet and the follow-up;
+(3) Checkout: cart tools, the cart sheet, Place order, the confirmation and the return; (4)
+replays; (5) polish. If time runs short, cut in this order: dark mode (Nguyen: optional), then the
+partner sheet's extras (grouping, condition, "Inferred" labels beyond a plain list), then
+secondary animations. Checkout and the confirmation are never cut: they are Nguyen's vision.
 
 ## 6. The look
 
-To be filled from the mockup Nguyen picks: palette (light and dark), fonts, paper material and
-texture, card and sheet treatment, motion vocabulary.
+**Look A · Washi**, picked by Nguyen on December 8 with three changes (a white or brighter page; a
+confirmation that isn't a roll; micro-animations on the return to chatting), then revised and
+shown again as v2. The full visual spec is `2026-12-08-flow-look-washi.md` (next to this file): palette,
+fonts and licences, paper technique, every animation with its timing and easing, the take-over,
+the confirmation and the return, layout, and two font traps. The clickable mockup is local only
+(`Final Project/.superpowers/brainstorm/33143-1796760800/content/flow-look-a-v2.html`; not
+committed, because it embeds catalog photos, F20).
+
+In short: bright kozo paper (near white, faint fibres); every piece the shopper touches is a
+slip of toned washi with a torn edge and a soft shadow (the question, the product tags, the
+composer, the sheet, the confirmation); NACK's answer is set straight onto the page in a calm
+Mincho serif, so it stays the focal point; ink plus one verdigris accent. One motion vocabulary:
+ink soaks in, paper drifts and settles, paper lifts away, the seal is pressed. The confirmation
+is one sheet that lands, inks in line by line and takes a pressed "Flow · simulated" seal; the
+return lifts it away and the start page inks in.
+
+**Dark mode is optional (Nguyen): built last, only if time allows.** If built, it is the
+mockup's indigo konshi paper with silver ink, following the system setting; the light theme is
+the default and the only one the demo needs.
 
 ## 7. Contract and API additions (F31)
 
@@ -188,9 +224,17 @@ All in the lead's contracts (`src/nackshop/contracts/`); the agent and API core 
   `cart_remove(product_id, quantity=None)` (None removes the line), `cart_view()`. A catalog
   product's price comes from its record (`get_products` underneath, so a product from an earlier
   turn works too); a partner product's from a signed partner report in the state (its lowest new
-  USD offer). The model never states a price for the cart.
+  USD offer). The model never states a price for the cart. A line needs one price: a listing
+  with a price range (variants the shopper would have to choose), no price, or a partner product
+  with no new USD offer is refused with a reason NACK passes on (my call: no invented or averaged
+  number ever reaches the total).
 - **`CartEvent`** (`type: "cart"`): the new signed cart after any change; the UI opens or updates
   the cart sheet.
+- **Pressed turns**: `ChatMessage` gains `kind`: `"text"` (default), `"partners"` or
+  `"checkout"`. A click adds a user message of that kind (empty text) to the history; the UI shows
+  it as a small stamp; the model sees it as "(The shopper pressed Partners.)" or "(The shopper
+  pressed Checkout.)". Admission accepts a pressed message as the last message. So every turn is
+  one user message (typed or pressed) and one assistant reply, in the history like any other.
 - **Requests**: the Partners pill calls `POST /api/partners` (the core plan's endpoint, the only
   route that can turn partners on, F12). The chat request gains `action`: `null` (a typed message)
   or `"checkout"` (the pill). Checkout adds a short instruction to that turn: fill the cart from
@@ -206,7 +250,8 @@ All in the lead's contracts (`src/nackshop/contracts/`); the agent and API core 
 - Python tests for the card builder, the cart tools (prices from records and signed reports only;
   rejects unknown IDs, tampered state and quantities out of range), the checkout action and
   `CartEvent`, on the existing fakes.
-- A manual pass in the browser in both palettes and with reduced motion, before handing over.
+- A manual pass in the browser, with and without reduced motion (and in dark mode if built),
+  before handing over.
 
 ## 9. Left to the builder
 
