@@ -12,7 +12,7 @@ This is the single source of truth for what we build and why: scenario, data, re
 
 ## 1. Scenario and deliverables
 
-**Scenario.** NACK is the customer-support assistant of a fictional online store (never presented as Amazon). Shoppers ask about the store's products by text or by uploading a photo: features, specs, compatibility, "what is this?", "show me a picture", "compare these two", "is this a good price?". The brief's payoff: faster, accurate answers and less load on human support agents.
+**Scenario.** NACK is the customer-support assistant of Flow, a fictional online store (F30; never presented as Amazon). Shoppers ask about the store's products by text or by uploading a photo: features, specs, compatibility, "what is this?", "show me a picture", "compare these two", "is this a good price?". The brief's payoff: faster, accurate answers and less load on human support agents.
 
 **The store's catalog** is two Amazon datasets:
 - **Project catalog:** 100% of the course's Amazon Product Dataset 2020. Always searched first. This is the assignment.
@@ -162,7 +162,7 @@ Few-shot by default for fixed-answer and fixed-format tasks: color pass, compara
 ## 8. API and UI
 
 - **API:** FastAPI, server-sent events, stateless (the client sends the history each turn). Conversation state (partner flag, partner reports) is signed by the server. Photo uploads are sized-limited and never stored (traces keep a hash).
-- **UI:** Nguyen's alone. A custom web UI (Ask NACK's design language upgraded or redesigned).
+- **UI:** Nguyen's alone. A custom web UI with a new brand for the store (Flow, F30); its design is being written.
 - **Deploy:** Cloud Run, like Ask NACK, on Nguyen's professional GCP account.
 
 ## 9. Guardrails and money
@@ -275,12 +275,12 @@ All dated December 7, 2026, unless an entry says otherwise.
 | F27 | The 2023 extended range is selected: 75,000 products from 23 departments (`manifests/extended-2023.csv`, summary in `manifests/extended-2023-summary.json`); the raw records are in the private release `data-2023-v1` (`make raw-2023`) | Carries out F3 and F19 once, so the Catalogs and Retrieval seats work from one fixed list |
 | F28 | Both catalogs' colors are the v1 zero-shot, thinking-off pass: `manifests/colors-project-2020.jsonl` (9,962 rows) and `manifests/colors-extended-2023.jsonl` (74,991 rows; a product with no usable photo has no row). A thinking-on re-run is optional, if time allows, and would replace both tables with new stamps | Thinking on measured about 10 to 15 points higher on the primary color (Section 4.5), but at about 3.1 s per product the two catalogs would take about 73 hours on Roar, which the schedule doesn't allow (lead, December 7, 9:30 PM) |
 | F29 | (December 8) Catalog cleaning, settled with the Catalogs seat (PR #2; rules and counts in `reports/catalogs/2020-quirks.md`): the price and age rules as implemented there; a 2020 sale + list price takes the first (sale) amount; a range ending at the placeholder `$9,999.99` keeps only its low end (`high = low`, `raw` keeps the range); the 2020 `description` is Technical Details without its page boilerplate; the 2023 `source_url` stays empty, and a helper builds a product link on demand, never stored; a 2023 product with no categories gets the top-level name the categorized records of its department use, never a name no other record uses or one containing "Amazon" | The 2020 file has no description column; a placeholder kept as a real high would match every "over $X" filter; a record keeps only what its source has, and one of three built links opened by hand was dead; one name per department keeps category filters and counts whole, and the store is never presented as Amazon (F1) |
+| F30 | (December 8) The store is named **Flow**, with the tagline "A store where you don't lift a finger"; NACK stays its assistant. The code and repo names (`nackshop`, `ask-nack-shop`) stay | A fresh brand for the new UI that keeps the thread from Ask NACK; renaming the code mid-build would break every seat's imports for no shopper benefit |
 
 ## 14. Open items
 
 | Item | Owner |
 |---|---|
-| Final product and repo name | Nguyen |
 | Color pass with thinking on: optional, if time allows (F28; Section 4.5) | Nguyen |
 | 512 vs 1,024 dimensions | Adi (Recall@k) |
 | Which fields go into the document | Cecilia with Adi (field study) |

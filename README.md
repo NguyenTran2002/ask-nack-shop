@@ -1,6 +1,8 @@
-# NACK Shop (working name)
+# Flow
 
-NACK is the customer-support assistant of a fictional online store. Shoppers ask about products by
+*A store where you don't lift a finger.*
+
+NACK is the customer-support assistant of Flow, a fictional online store. Shoppers ask about products by
 text or by photo, and NACK answers from the store's catalog: the course's Amazon Product Dataset
 2020 first, a 2023 extended range second, both labelled. With the shopper's opt-in it can also
 search partner merchants live.
