@@ -162,13 +162,13 @@ Few-shot by default for fixed-answer and fixed-format tasks: color pass, compara
 ## 8. API and UI
 
 - **API:** FastAPI, server-sent events, stateless (the client sends the history each turn). Conversation state (partner flag, partner reports) is signed by the server. Photo uploads are sized-limited and never stored (traces keep a hash).
-- **UI:** Nguyen's alone. A custom web UI with a new brand for the store (Flow, F30); its design is being written.
+- **UI:** Nguyen's alone. A custom web UI for Flow (F30) in the Washi paper look, with a simulated cart and checkout (F31, F34); design in `docs/superpowers/specs/2026-12-08-flow-ui-design.md`. Product photos load on demand from `main_image_url`; catalog products never link out (F1); partner offers link to their merchant.
 - **Deploy:** Cloud Run, like Ask NACK, on Nguyen's professional GCP account.
 
 ## 9. Guardrails and money
 
 - **Cost ledger:** one entry per paid call (OpenRouter chat and judge calls; Voyage embeddings, priced at $0 inside the free allowance but recorded; Roar calls recorded at $0): time, who, purpose, provider, model, request ID, tokens or pixels, cost as charged where the provider reports it. Stored in `adsp32027_live`.
-- **Spend caps and rate limits** as in Ask NACK (amounts set later). Message, history and photo size limits.
+- **Spend caps and rate limits** as in Ask NACK, plus message, history and photo size limits (values in F33; every limit is a setting in `nackshop.config`).
 - **PII:** emails and phone numbers redacted before logging; uploaded photos never stored.
 
 ## 10. Evaluation
@@ -276,6 +276,10 @@ All dated December 7, 2026, unless an entry says otherwise.
 | F28 | Both catalogs' colors are the v1 zero-shot, thinking-off pass: `manifests/colors-project-2020.jsonl` (9,962 rows) and `manifests/colors-extended-2023.jsonl` (74,991 rows; a product with no usable photo has no row). A thinking-on re-run is optional, if time allows, and would replace both tables with new stamps | Thinking on measured about 10 to 15 points higher on the primary color (Section 4.5), but at about 3.1 s per product the two catalogs would take about 73 hours on Roar, which the schedule doesn't allow (lead, December 7, 9:30 PM) |
 | F29 | (December 8) Catalog cleaning, settled with the Catalogs seat (PR #2; rules and counts in `reports/catalogs/2020-quirks.md`): the price and age rules as implemented there; a 2020 sale + list price takes the first (sale) amount; a range ending at the placeholder `$9,999.99` keeps only its low end (`high = low`, `raw` keeps the range); the 2020 `description` is Technical Details without its page boilerplate; the 2023 `source_url` stays empty, and a helper builds a product link on demand, never stored; a 2023 product with no categories gets the top-level name the categorized records of its department use, never a name no other record uses or one containing "Amazon" | The 2020 file has no description column; a placeholder kept as a real high would match every "over $X" filter; a record keeps only what its source has, and one of three built links opened by hand was dead; one name per department keeps category filters and counts whole, and the store is never presented as Amazon (F1) |
 | F30 | (December 8) The store is named **Flow**, with the tagline "A store where you don't lift a finger"; NACK stays its assistant. The code and repo names (`nackshop`, `ask-nack-shop`) stay | A fresh brand for the new UI that keeps the thread from Ask NACK; renaming the code mid-build would break every seat's imports for no shopper benefit |
+| F31 | (December 8) **Simulated cart and checkout.** The Checkout button makes the main agent fill a cart from the conversation with cart tools (`cart_add`, `cart_remove`, `cart_view`); a line needs one price, taken from a record or a signed partner report, never from the model; the cart rides in the signed conversation state; a `cart` event updates the UI. Cited products reach the UI as a `card` on each `citation` event. Button presses are history messages (`ChatMessage.kind`: `partners`, `checkout`). After a partner run, the main agent writes a short follow-up in the same request. Place order is simulated in the browser: no name, address or payment, nothing sent to any merchant (7.4's "no checkout" holds). Design: `docs/superpowers/specs/2026-12-08-flow-ui-design.md` | Nguyen's "a store where you don't lift a finger": the shopper chats, clicks Checkout and Place order; prices and totals stay facts from records (Principle 3) |
+| F32 | (December 8) **OpenRouter providers** for `qwen/qwen4-35b-a3b`: PrimeIntellect (flex tier), then Venice, then AkashML, as both `order` and `only`, with fallbacks on, `quantizations` fp8/bf16, `require_parameters` on and ZDR forced on every call; never `service_tier` or `seed`. Measured on 8 ZDR, non-fp4 endpoints (`reports/agent/openrouter-providers.md`, about $0.05) | Quality first (no fp4), then cost and speed: flex was the cheapest and fastest in the sample; `require_parameters` keeps forced-JSON calls off endpoints without `response_format`. Re-measure under load before the demo |
+| F33 | (December 8) **Spend caps and limits:** Ask NACK's caps kept ($5 a day, $10 a week, $15 a month in Chicago time, summed from the ledger; per IP 20 a minute, 100 per 10 minutes, 200 an hour) plus 600 a day per IP; messages up to 2,000 characters, 20 messages and 40,000 characters of history; photos up to 5 MB and 16 million pixels, normalized to a JPEG of at most 1,024 px; 20 agent steps and 180 s per turn, 15 s per tool call; 5 partner runs per conversation; one Cloud Run instance at deploy so the per-IP limiter is exact. Proposal: lead's notes; values in `nackshop.config` | Ask NACK's caps held up in its live run; the additions bound what a stateless API receives and what a partner-heavy session can spend |
+| F34 | (December 8) **The look: Washi** (Look A of three paper mockups, picked by Nguyen), revised to a bright page, a landing confirmation sheet with a pressed seal, and an animated return to chatting. Dark mode is optional, built last. Spec: `docs/superpowers/specs/2026-12-08-flow-look-washi.md`. The revised look and the design doc went ahead under Nguyen's standing instruction to keep going while he was away (3:31 PM), for his review | Paper on every surface with ink and one accent; the answer stays the focal point |
 
 ## 14. Open items
 
@@ -284,8 +288,5 @@ All dated December 7, 2026, unless an entry says otherwise.
 | Color pass with thinking on: optional, if time allows (F28; Section 4.5) | Nguyen |
 | 512 vs 1,024 dimensions | Adi (Recall@k) |
 | Which fields go into the document | Cecilia with Adi (field study) |
-| Exact OpenRouter providers | Nguyen (measure speed) |
 | Partner subagent limits and report format | Kevin |
-| Spend caps and rate limits | Nguyen |
-| UI design, including whether product photos and links load on demand (F1, F29) | Nguyen |
 | Documentation and research report plan | Nguyen, later |
