@@ -1,11 +1,15 @@
 """The color pass, offline: a local fake client stands in for Roar's server."""
 
+import base64
 import io
 import json
+import logging
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
+import openai
 import pytest
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
 from openai.types.chat.chat_completion import Choice
@@ -85,8 +89,64 @@ def catalog_files(tmp_path: Path, ids: list[str], *, photos: list[str] | None = 
     images = tmp_path / "images"
     images.mkdir()
     for pid in ids if photos is None else photos:
-        (images / f"{pid}.jpg").write_bytes(jpeg())
+        # The run sends the file's bytes as they are; a product's ID as its "photo" lets a fake
+        # client tell products apart.
+        (images / f"{pid}.jpg").write_bytes(pid.encode())
     return manifest, images, tmp_path / "out" / "colors.jsonl"
+
+
+REQUEST = httpx.Request("POST", "http://roar.test/v1/chat/completions")
+RED = answer("red")
+
+
+def timeout() -> openai.APITimeoutError:
+    return openai.APITimeoutError(request=REQUEST)
+
+
+def status(code: int) -> openai.APIStatusError:
+    error = openai.AuthenticationError if code == 401 else openai.APIStatusError
+    if code >= 500:
+        error = openai.InternalServerError
+    return error(f"HTTP {code}", response=httpx.Response(code, request=REQUEST), body=None)
+
+
+def product_of(request: dict) -> str:
+    url = request["messages"][-1]["content"][1]["image_url"]["url"]
+    return base64.b64decode(url.split(",", 1)[1]).decode()
+
+
+class ByProduct:
+    """A fake client scripted per product: each product's replies are used in order (an exception
+    is raised, a string is the answer's content), then `default` for every later request."""
+
+    def __init__(self, script: dict[str, list] | None = None, default=RED):
+        self.script = {pid: list(replies) for pid, replies in (script or {}).items()}
+        self.default = default
+        self.asked: list[str] = []
+        self._lock = threading.Lock()
+        self.chat = self
+        self.completions = self
+
+    def create(self, **kwargs) -> ChatCompletion:
+        product_id = product_of(kwargs)
+        with self._lock:
+            self.asked.append(product_id)
+            queue = self.script.get(product_id)
+            reply = queue.pop(0) if queue else self.default
+        if isinstance(reply, BaseException):
+            raise reply
+        return completion(reply)
+
+    def count(self, product_id: str) -> int:
+        return self.asked.count(product_id)
+
+
+@pytest.fixture
+def waits(monkeypatch) -> list[float]:
+    """The run's pauses before retries, recorded instead of slept."""
+    seen: list[float] = []
+    monkeypatch.setattr(colors, "_wait", lambda seconds, stop: seen.append(seconds))
+    return seen
 
 
 def rows(out: Path) -> list[ColorRecord]:
@@ -392,3 +452,109 @@ def test_without_a_client_or_a_key_the_run_refuses_to_start(tmp_path):
     manifest, images, out = catalog_files(tmp_path, ["B000000001"])
     with pytest.raises(colors.ServerUnavailable):
         run_color_pass(manifest, images, out, catalog="project-2020", model=MODEL, few_shot=False)
+
+
+# --- failures during a run (no real waiting: the `waits` fixture records the pauses) -----------
+
+IDS = [f"B00000000{i}" for i in range(1, 6)]
+
+
+def test_a_timeout_then_success_is_retried_after_a_pause(tmp_path, waits, caplog):
+    manifest, images, out = catalog_files(tmp_path, IDS)
+    client = ByProduct({"B000000002": [timeout(), openai.APIConnectionError(request=REQUEST)]})
+    with caplog.at_level(logging.WARNING, logger=colors.__name__):
+        run(manifest, images, out, client)
+
+    assert [r.product_id for r in rows(out)] == IDS  # nothing lost
+    assert client.count("B000000002") == 3
+    assert waits == list(colors.CONNECTION_RETRY_DELAYS_S[:2])
+    retries = [r.getMessage() for r in caplog.records if "retrying" in r.getMessage()]
+    assert retries == [
+        "B000000002: APITimeoutError on try 1; waiting 5 s, then retrying",
+        "B000000002: APIConnectionError on try 2; waiting 15 s, then retrying",
+    ]
+
+
+def test_a_timeout_that_never_heals_stops_the_run_and_keeps_the_rows(tmp_path, waits):
+    manifest, images, out = catalog_files(tmp_path, IDS)
+    client = ByProduct({"B000000003": [timeout()] * 10})
+    with pytest.raises(colors.ServerUnavailable, match="re-run the same command to resume"):
+        run(manifest, images, out, client, workers=1)
+
+    assert [r.product_id for r in rows(out)] == IDS[:2]  # written before the stop, intact
+    assert client.count("B000000003") == len(colors.CONNECTION_RETRY_DELAYS_S) + 1
+    assert waits == list(colors.CONNECTION_RETRY_DELAYS_S)
+    assert "B000000004" not in client.asked  # nothing after the stop
+
+
+def test_a_bad_key_stops_the_run_without_retrying(tmp_path, waits):
+    manifest, images, out = catalog_files(tmp_path, IDS)
+    client = ByProduct({"B000000001": [status(401)]})
+    with pytest.raises(colors.ServerUnavailable, match="refused the key"):
+        run(manifest, images, out, client, workers=1)
+    assert client.asked == ["B000000001"] and waits == []
+
+
+def test_a_server_error_skips_one_product_and_the_run_continues(tmp_path, waits):
+    manifest, images, out = catalog_files(tmp_path, IDS)
+    client = ByProduct({"B000000002": [status(500), status(503)]})
+    run(manifest, images, out, client)
+
+    assert [r.product_id for r in rows(out)] == [p for p in IDS if p != "B000000002"]
+    assert client.count("B000000002") == 2  # one retry, then the product fails (no row)
+    assert waits == [colors.SERVER_ERROR_RETRY_DELAY_S]
+
+
+def test_a_server_error_then_an_answer_gets_the_row(tmp_path, waits):
+    manifest, images, out = catalog_files(tmp_path, IDS)
+    client = ByProduct({"B000000004": [status(502), answer("blue", "white")]})
+    run(manifest, images, out, client)
+    records = {r.product_id: r for r in rows(out)}
+    assert sorted(records) == IDS
+    assert (records["B000000004"].color_primary, records["B000000004"].color_secondary) == (
+        "blue",
+        "white",
+    )
+
+
+def test_a_client_error_is_not_retried(waits):
+    client = ByProduct(default=status(413))  # the photo is too large: asking again can't help
+    with pytest.raises(openai.APIStatusError):
+        classify(b"x", client, model=MODEL, few_shot=False)
+    assert client.asked == ["x"] and waits == []
+
+
+def test_an_unexpected_error_fails_only_that_product(tmp_path, waits):
+    manifest, images, out = catalog_files(tmp_path, IDS)
+    client = ByProduct({"B000000003": [ValueError("something odd")]})
+    run(manifest, images, out, client)
+    assert [r.product_id for r in rows(out)] == [p for p in IDS if p != "B000000003"]
+
+
+def test_twenty_failures_in_a_row_stop_the_run(tmp_path, waits):
+    ids = [f"B0000000{i:02d}" for i in range(1, 31)]
+    manifest, images, out = catalog_files(tmp_path, ids)
+    client = ByProduct({pid: [answer("red")] for pid in ids[:3]}, default="not json")
+    with pytest.raises(colors.ServerUnavailable, match="20 failures in a row"):
+        run(manifest, images, out, client, workers=1)
+
+    assert [r.product_id for r in rows(out)] == ids[:3]
+    assert len(set(client.asked)) == 3 + colors.MAX_CONSECUTIVE_FAILURES  # stopped right there
+
+
+def test_resume_after_an_aborted_run_sorts_and_never_duplicates(tmp_path, waits):
+    ids = list(reversed(IDS))  # manifest order is not sorted order
+    manifest, images, out = catalog_files(tmp_path, ids)
+    first = ByProduct({"B000000003": [timeout()] * 10}, default=answer("green"))
+    with pytest.raises(colors.ServerUnavailable):
+        run(manifest, images, out, first, workers=1)
+    aborted = out.read_text().splitlines()
+    assert [json.loads(line)["product_id"] for line in aborted] == ["B000000005", "B000000004"]
+
+    second = ByProduct(default=answer("blue"))
+    run(manifest, images, out, second)
+
+    assert sorted(second.asked) == ["B000000001", "B000000002", "B000000003"]
+    records = rows(out)
+    assert [r.product_id for r in records] == IDS  # sorted, one row each
+    assert [r.model_dump_json() for r in records[3:]] == sorted(aborted)  # kept as written

@@ -56,6 +56,11 @@ MAX_TOKENS = 200  # thinking off: the answer is about 25 tokens
 THINKING_BUDGET_TOKENS = 4096
 THINKING_MAX_TOKENS = 6000
 REQUEST_TIMEOUT_S = 300.0
+CONNECT_TIMEOUT_S = 15.0  # a dead link shows in seconds, not after the 300 s read timeout
+# A timeout or dropped connection: wait, then ask for the same product again (enough to ride out a
+# Wi-Fi drop or the server restarting); after the last wait, stop the run cleanly.
+CONNECTION_RETRY_DELAYS_S: tuple[float, ...] = (5.0, 15.0, 45.0, 120.0)
+SERVER_ERROR_RETRY_DELAY_S = 5.0  # an HTTP 5xx gets one retry, then the product fails
 MAX_WORKERS = 2  # Roar's server has two request slots; more only queue
 MAX_CONSECUTIVE_FAILURES = 20  # stop a run that fails product after product
 
@@ -153,6 +158,10 @@ class ColorPassError(RuntimeError):
 
 class ServerUnavailable(RuntimeError):
     """The server can't be reached, refuses the key, or isn't serving the model: stop the run."""
+
+
+class _Stopped(Exception):
+    """A worker gave up waiting to retry because the run is stopping."""
 
 
 class _Answer(BaseModel):
@@ -254,10 +263,63 @@ def build_messages(
 
 
 @dataclass
-class _Outcome:
-    colors: tuple[Color | None, Color | None]
-    requests: int
-    invalid: int  # answers that came back but failed the schema or were cut off
+class _Tally:
+    """Counts for the end-of-run summary, shared by the workers."""
+
+    requests: int = 0  # every request sent, retries included
+    answers: int = 0  # requests that came back with a response
+    invalid: int = 0  # answers outside the schema, cut off, or empty
+    server_errors: int = 0  # HTTP 5xx responses
+    connection_retries: int = 0  # waits after a timeout or dropped connection
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def add(self, **counts: int) -> None:
+        with self.lock:
+            for name, n in counts.items():
+                setattr(self, name, getattr(self, name) + n)
+
+
+def _wait(seconds: float, stop: threading.Event | None) -> None:
+    """Pause before a retry. Raises _Stopped at once if the run is stopping meanwhile."""
+    if stop is None:
+        time.sleep(seconds)
+    elif stop.wait(seconds):
+        raise _Stopped
+
+
+def _send(
+    client: ChatClient,
+    request: dict[str, Any],
+    *,
+    product_id: str,
+    tally: _Tally,
+    stop: threading.Event | None,
+) -> Any:
+    """One chat completion. A timeout or dropped connection is retried after each wait in
+    CONNECTION_RETRY_DELAYS_S, then re-raised: the server isn't coming back by itself."""
+    delays = iter(CONNECTION_RETRY_DELAYS_S)
+    attempt = 0
+    while True:
+        attempt += 1
+        tally.add(requests=1)
+        try:
+            response = client.chat.completions.create(**request)
+        except openai.APIConnectionError as exc:  # timeouts included
+            delay = next(delays, None)
+            if delay is None:
+                raise
+            tally.add(connection_retries=1)
+            log.warning(
+                "%s: %s on try %d; waiting %.0f s, then retrying",
+                product_id,
+                type(exc).__name__,
+                attempt,
+                delay,
+            )
+            _wait(delay, stop)
+            continue
+        tally.add(answers=1)
+        return response
 
 
 def _thinking_kwargs(thinking: bool) -> dict[str, Any]:
@@ -277,31 +339,52 @@ def _classify(
     few_shot: bool,
     prompt: str,
     thinking: bool = False,
-) -> _Outcome:
-    messages = build_messages(image, few_shot=few_shot, prompt=prompt)
-    invalid = 0
+    product_id: str = "-",
+    tally: _Tally | None = None,
+    stop: threading.Event | None = None,
+) -> tuple[Color | None, Color | None]:
+    """Ask once; a bad answer (schema, cut off, empty) or an HTTP 5xx gets one retry, then
+    ColorPassError or the APIStatusError. Timeouts and dropped connections are retried in _send."""
+    tally = tally or _Tally()
+    request = {
+        "model": model,
+        "messages": build_messages(image, few_shot=few_shot, prompt=prompt),
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "colors", "strict": True, "schema": response_schema()},
+        },
+        "temperature": 0,
+        **_thinking_kwargs(thinking),
+    }
     problem = ""
     for attempt in (1, 2):  # one retry, then flag (Roar's reliability rules)
-        response = client.chat.completions.create(
-            model=model,
-            messages=messages,
-            response_format={
-                "type": "json_schema",
-                "json_schema": {"name": "colors", "strict": True, "schema": response_schema()},
-            },
-            temperature=0,
-            **_thinking_kwargs(thinking),
-        )
-        choice = response.choices[0]
-        if choice.finish_reason != "stop":
-            invalid += 1
-            problem = f"finish_reason={choice.finish_reason}"
-            continue
         try:
-            return _Outcome(parse_answer(choice.message.content), attempt, invalid)
+            response = _send(client, request, product_id=product_id, tally=tally, stop=stop)
+        except openai.APIStatusError as exc:
+            if exc.status_code < 500 or attempt == 2:
+                raise  # 4xx (401, 413) never heals; a second 5xx fails the product
+            tally.add(server_errors=1)
+            log.warning(
+                "%s: HTTP %d on attempt %d; waiting %.0f s, then retrying once",
+                product_id,
+                exc.status_code,
+                attempt,
+                SERVER_ERROR_RETRY_DELAY_S,
+            )
+            _wait(SERVER_ERROR_RETRY_DELAY_S, stop)
+            continue
+        choice = response.choices[0] if response.choices else None
+        try:
+            if choice is None:
+                raise ColorPassError("no choices in the response")
+            if choice.finish_reason != "stop":
+                raise ColorPassError(f"finish_reason={choice.finish_reason}")
+            return parse_answer(choice.message.content)
         except ColorPassError as exc:
-            invalid += 1
+            tally.add(invalid=1)
             problem = str(exc)
+            if attempt == 1:
+                log.warning("%s: unusable answer on attempt 1 (%s); retrying once", product_id, exc)
     raise ColorPassError(f"no valid answer after 2 attempts ({problem})")
 
 
@@ -314,10 +397,12 @@ def classify(
     prompt: str = PROMPT_VERSION,
     thinking: bool = False,
 ) -> tuple[Color | None, Color | None]:
-    """One photo's (primary, secondary) colors. Raises ColorPassError after two bad answers."""
+    """One photo's (primary, secondary) colors. Raises ColorPassError after two bad answers, the
+    APIStatusError after a 4xx or a second 5xx, and APIConnectionError once the connection retries
+    run out."""
     return _classify(
         image, client, model=model, few_shot=few_shot, prompt=prompt, thinking=thinking
-    ).colors
+    )
 
 
 def make_client() -> openai.OpenAI:
@@ -328,8 +413,8 @@ def make_client() -> openai.OpenAI:
     return openai.OpenAI(
         base_url=f"{settings.li_base_url.rstrip('/')}/v1",
         api_key=settings.li_api_key.get_secret_value(),
-        timeout=REQUEST_TIMEOUT_S,
-        max_retries=0,  # a refused or reset connection stops the run; it is never retried
+        timeout=openai.Timeout(REQUEST_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
+        max_retries=0,  # retries are ours: bounded and logged (_send, _classify)
     )
 
 
@@ -337,7 +422,7 @@ def check_model(client: openai.OpenAI, model: str) -> None:
     """Refuse to start unless the server lists `model` (it may have been switched)."""
     try:
         served = [m.id for m in client.models.list().data]
-    except (openai.APIConnectionError, openai.AuthenticationError) as exc:
+    except openai.APIError as exc:
         raise ServerUnavailable(f"can't list the server's models: {exc}") from exc
     if model not in served:
         raise ServerUnavailable(f"the server serves {served}, not {model}: ask the PC's owner")
@@ -402,9 +487,7 @@ class _Stats:
     asked: int = 0
     written: int = 0
     failed: list[str] = field(default_factory=list)
-    requests: int = 0
-    invalid: int = 0
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    tally: _Tally = field(default_factory=_Tally)
 
 
 def run_color_pass(
@@ -463,28 +546,22 @@ def run_color_pass(
     )
 
     stats = _Stats()
+    stop = threading.Event()  # set when the run stops: waiting workers give up at once
     started = time.monotonic()
 
     def label(product_id: str) -> ColorRecord:
         image = (images_dir / f"{product_id}.jpg").read_bytes()
-        try:
-            outcome = _classify(
-                image,
-                client,
-                model=model,
-                few_shot=few_shot,
-                prompt=prompt,
-                thinking=thinking,
-            )
-        except ColorPassError:
-            with stats.lock:  # both attempts came back unusable
-                stats.requests += 2
-                stats.invalid += 2
-            raise
-        with stats.lock:
-            stats.requests += outcome.requests
-            stats.invalid += outcome.invalid
-        primary, secondary = outcome.colors
+        primary, secondary = _classify(
+            image,
+            client,
+            model=model,
+            few_shot=few_shot,
+            prompt=prompt,
+            thinking=thinking,
+            product_id=product_id,
+            tally=stats.tally,
+            stop=stop,
+        )
         return ColorRecord(
             product_id=product_id,
             color_primary=primary,
@@ -515,20 +592,32 @@ def run_color_pass(
                 try:
                     record = future.result()
                 except (openai.APIConnectionError, openai.AuthenticationError) as exc:
-                    # Refused, reset or timed out, or a bad key: the server won't heal by itself.
-                    for other in running:
-                        other.cancel()
+                    # Still unreachable after every wait in CONNECTION_RETRY_DELAYS_S, or a bad
+                    # key: neither heals by itself. Stop cleanly; the rows written so far stay.
+                    stop.set()
+                    reason = (
+                        "the server refused the key"
+                        if isinstance(exc, openai.AuthenticationError)
+                        else f"no connection after {len(CONNECTION_RETRY_DELAYS_S) + 1} tries "
+                        f"over {sum(CONNECTION_RETRY_DELAYS_S):.0f} s of waiting"
+                    )
                     raise ServerUnavailable(
-                        f"stopped at {product_id} ({type(exc).__name__}: {exc}); "
-                        f"{stats.written} rows saved, re-run to resume"
+                        f"stopped at {product_id}: {reason} ({type(exc).__name__}: {exc}). "
+                        f"{stats.written} rows written this run are saved in {out}; "
+                        "re-run the same command to resume"
                     ) from exc
-                except (ColorPassError, openai.APIStatusError) as exc:
+                except _Stopped:
+                    continue  # only after stop.set(), which ends the run
+                except Exception as exc:  # 5xx twice, bad answers, unreadable photo, anything else
                     stats.failed.append(product_id)
                     consecutive_failures += 1
-                    log.warning("%s: no color (%s)", product_id, exc)
+                    log.warning("%s: no color (%s: %s)", product_id, type(exc).__name__, exc)
                     if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                        stop.set()
                         raise ServerUnavailable(
-                            f"{consecutive_failures} failures in a row; stopped at {product_id}"
+                            f"{consecutive_failures} failures in a row; stopped at {product_id}. "
+                            f"{stats.written} rows written this run are saved in {out}; "
+                            "re-run the same command to resume once the cause is fixed"
                         ) from exc
                 else:
                     consecutive_failures = 0
@@ -539,9 +628,11 @@ def run_color_pass(
                     elapsed = time.monotonic() - started
                     rate = elapsed / stats.asked
                     log.info(
-                        "%d/%d labelled, %.2f s/product, about %.0f min left",
+                        "%d/%d asked (%d written, %d failed), %.2f s/product, about %.0f min left",
                         stats.asked,
                         len(todo),
+                        stats.written,
+                        len(stats.failed),
                         rate,
                         rate * (len(todo) - stats.asked) / 60,
                     )
@@ -549,22 +640,29 @@ def run_color_pass(
 
     elapsed = time.monotonic() - started
     total_rows = _sort_output(out) if out.exists() else 0
-    valid_rate = 1 - stats.invalid / stats.requests if stats.requests else 1.0
+    tally = stats.tally
+    valid_rate = 1 - tally.invalid / tally.answers if tally.answers else 1.0
     log.info(
         "done: %d written, %d failed %s, %d without a photo; %.1f s wall, %.2f s/product; "
-        "%d requests, %d invalid answers (%.1f%% valid); %s now has %d rows, sorted",
+        "%d requests, %d answers, %d invalid (%.1f%% valid), %d server errors, %d connection "
+        "retries; %s now has %d rows, sorted",
         stats.written,
         len(stats.failed),
         stats.failed[:20],
         len(no_photo),
         elapsed,
         elapsed / stats.asked if stats.asked else 0.0,
-        stats.requests,
-        stats.invalid,
+        tally.requests,
+        tally.answers,
+        tally.invalid,
         100 * valid_rate,
+        tally.server_errors,
+        tally.connection_retries,
         out,
         total_rows,
     )
+    if stats.failed:
+        log.info("re-run the same command to ask the %d failed products again", len(stats.failed))
 
 
 app = typer.Typer(add_completion=False, help="The color pass on Roar's local vision model.")
