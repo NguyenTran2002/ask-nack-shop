@@ -1,0 +1,15 @@
+/* The paper: the desk (the page itself) and the washi pieces laid on it. */
+
+/* The page: kozo fibers on the paper color, with soft mottling and fine grain multiplied over it. It sits at
+   z-index -1 inside the stage (base.css isolates it), so everything on the stage lies on the paper, positioned
+   or not. */
+.desk { position: absolute; inset: 0; z-index: -1; background-color: var(--paper); background-image: var(--fib); }
+.desk::before, .desk::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+.light .desk::before { background-image: var(--mottle); mix-blend-mode: multiply; opacity: .10; }
+.light .desk::after { background-image: var(--grain); mix-blend-mode: multiply; opacity: .16; }
+
+/* A paper piece (Paper.tsx): the element casts the shadow, its ::before is the deckled sheet. The shadow comes
+   from filter: drop-shadow, because the clip-path that tears the edge would clip a box-shadow. */
+.papered { position: relative; isolation: isolate;
+  filter: drop-shadow(0 1px .5px rgba(var(--sh), var(--sh-1))) drop-shadow(0 8px 18px rgba(var(--sh), var(--sh-2))); }
+.papered::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--fib-s), var(--sheet); clip-path: var(--deckle); }

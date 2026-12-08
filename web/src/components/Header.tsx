@@ -1,11 +1,13 @@
-// The brand and Start over, shown while a conversation is going. Minimal body: the look comes later.
-export interface HeaderProps { visible: boolean; onRestart: () => void }
+// The wordmark and tagline at the top left while a conversation is going. The stage's CSS fades it
+// on the Start page and during the take-over, and removes it on the confirmation (base.css, `.top`);
+// `visible` makes it inert whenever it is not shown.
+export interface HeaderProps { visible: boolean }
 
-export function Header({ visible, onRestart }: HeaderProps) {
+export function Header({ visible }: HeaderProps) {
   return (
     <header className="top" inert={!visible}>
-      <span className="brand">Flow</span>
-      <button type="button" className="restart" onClick={onRestart}>Start over</button>
+      <p className="wordmark">Flow</p>
+      <p className="tagline">A store where you don’t lift a finger</p>
     </header>
   );
 }

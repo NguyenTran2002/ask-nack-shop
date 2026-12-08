@@ -1,0 +1,30 @@
+/* Fonts, self-hosted through Fontsource: the Latin subsets only (the Japanese subsets are large and unused).
+   Shippori Mincho sets the answer, the question, titles, prices and the wordmark; Zen Kaku Gothic New the UI. */
+@import "@fontsource/shippori-mincho/latin-400.css";
+@import "@fontsource/shippori-mincho/latin-500.css";
+@import "@fontsource/shippori-mincho/latin-600.css";
+@import "@fontsource/shippori-mincho/latin-700.css";
+@import "@fontsource/zen-kaku-gothic-new/latin-400.css";
+@import "@fontsource/zen-kaku-gothic-new/latin-500.css";
+@import "@fontsource/zen-kaku-gothic-new/latin-700.css";
+
+/* Font trap 1: the Japanese faces draw "…" (U+2026) as centered dots, so "Ask about any product…" would read
+   "product···". These two faces cover only that glyph, come first in --serif and --sans (tokens.css), and map
+   to self-hosted Latin files (never local(), which differs per machine). The weight range stops the browser
+   from faking a bold version of the dots. */
+@font-face {
+  font-family: "Latin Ellipsis Serif";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource/noto-serif/files/noto-serif-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+2026;
+}
+@font-face {
+  font-family: "Latin Ellipsis Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+2026;
+}

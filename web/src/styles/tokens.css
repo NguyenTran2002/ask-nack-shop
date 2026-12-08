@@ -1,0 +1,45 @@
+/* Flow's look, Washi: bright kozo paper with slips of toned washi laid on it. Ink, plus one verdigris accent.
+   Every color, texture, font and easing is a custom property on .stage, so a theme class swaps the palette:
+   .light is the default (the look spec's "Light (v2)" column); a .dark palette would redefine the same names. */
+.stage {
+  --serif: "Latin Ellipsis Serif", "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --sans: "Latin Ellipsis Sans", "Zen Kaku Gothic New", "Hiragino Sans", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --soak: cubic-bezier(.16, 1, .3, 1);      /* expo out: ink settling, sheets settling */
+  --lift: cubic-bezier(.4, 0, .7, .45);     /* ease in, front-loaded enough to start moving at once */
+  --press: cubic-bezier(.3, 1.5, .5, 1);    /* overshoot: a seal pressed down */
+
+  --col: 680px;
+  --sheet-w: 440px;
+  --shift: calc(var(--sheet-w) / -2 - 10px); /* an open sheet pushes the thread left by half its width plus 10 px */
+
+  /* Pre-rendered by web/scripts/make-textures.mjs. */
+  --grain: url("./paper/grain.svg");        /* fine grain over the page */
+  --mottle: url("./paper/mottle.svg");      /* low-frequency mottling over the page */
+  --ink-mask: url("./paper/ink-mask.svg");  /* patchy seal ink */
+}
+
+.stage.light {
+  --paper: #FCFBF8;              /* the page: bright kozo */
+  --sheet: #F4F2EB;              /* slips, tags, the composer, sheets, the confirmation: toned washi */
+  --ink: #1F1E1B;
+  --ink2: #56544D;               /* secondary */
+  --ink3: #706D65;               /* quiet labels, 4.6:1 on the sheet */
+  --line: rgba(31, 30, 27, .12); /* hairlines */
+  --accent: #2F6A5B;             /* verdigris, 5.6:1 on the sheet */
+  --accent-2: rgba(47, 106, 91, .10);
+  --mount: #FFFFFF;              /* photo mounts */
+  --sh: 74, 62, 38;              /* shadow color, as r, g, b */
+  --sh-1: .07;                   /* the tight contact shadow */
+  --sh-2: .11;                   /* the soft lift shadow */
+  --btn: #1F1E1B;                /* Checkout, Place order */
+  --btn-ink: #F8F6F0;
+  --fib: url("./paper/fibers-page.svg");    /* kozo fibers on the page */
+  --fib-s: url("./paper/fibers-sheet.svg"); /* mostly white fibers in the washi slips */
+}
+
+/* Narrower windows: the open sheet overlays the thread instead of pushing it. */
+@media (max-width: 1180px) {
+  .stage { --shift: 0px; }
+}

@@ -1,0 +1,42 @@
+/* Motion: one vocabulary, every keyframe defined here once. Ink soaks in, paper drifts and settles, paper lifts
+   away, the seal is pressed. Easings are tokens (tokens.css): --soak, --lift, --press. Components set the
+   durations and delays from the look spec's tables. */
+
+/* ink and paper settling */
+@keyframes soak { from { opacity: 0; filter: blur(5px); } to { opacity: 1; filter: blur(0); } }
+/* a new step label in the working line: an ink halo that darkens into text */
+@keyframes ink-in { from { color: transparent; text-shadow: 0 0 7px rgba(var(--sh), 0); } 30% { color: transparent; text-shadow: 0 0 5px var(--ink3); } to { color: var(--ink2); text-shadow: 0 0 0 transparent; } }
+/* the working line's ink drop: rings spreading into the paper */
+@keyframes bleed { 0% { transform: scale(.8); opacity: .45; } 100% { transform: scale(3.6); opacity: 0; } }
+
+/* the take-over after Place order: the conversation lifts off the page in layers */
+@keyframes leave { to { opacity: 0; transform: translateY(-22px) rotate(-1.6deg); filter: blur(2px) drop-shadow(0 26px 30px rgba(var(--sh), .08)); } }
+@keyframes fade-ink { to { opacity: 0; filter: blur(6px); transform: translateY(-8px); } }
+@keyframes sink { to { opacity: 0; transform: translateY(28px); } }
+
+/* the confirmation: one sheet lands, the seal is pressed, the sheet gives under it, ink blooms from the seal */
+@keyframes land {
+  0%   { opacity: 0; transform: translateY(-44px) rotate(-4deg) scale(1.045);
+         filter: drop-shadow(0 2px 2px rgba(var(--sh), 0)) drop-shadow(0 48px 46px rgba(var(--sh), calc(var(--sh-2) * .6))); }
+  55%  { opacity: 1; transform: translateY(3px) rotate(.3deg) scale(.997);
+         filter: drop-shadow(0 1px .5px rgba(var(--sh), var(--sh-1))) drop-shadow(0 6px 12px rgba(var(--sh), var(--sh-2))); }
+  78%  { transform: translateY(-1px) rotate(-.7deg) scale(1); }
+  100% { opacity: 1; transform: rotate(-.3deg);
+         filter: drop-shadow(0 1px .5px rgba(var(--sh), var(--sh-1))) drop-shadow(0 8px 18px rgba(var(--sh), var(--sh-2))); } }
+@keyframes seal-press { 0% { opacity: 0; transform: rotate(-5deg) translateY(-8px) scale(1.4); } 70% { opacity: .95; transform: rotate(-5deg) scale(.95); } 100% { opacity: .9; transform: rotate(-5deg) scale(1); } }
+@keyframes seal-bloom { 0% { opacity: .55; transform: rotate(-5deg) scale(1); } 100% { opacity: 0; transform: rotate(-5deg) scale(1.32); } }
+@keyframes dip { 0% { transform: scale(1); } 35% { transform: scale(.993); } 100% { transform: scale(1); } }
+
+/* the return after Continue chatting: the sheet lifts away, a fresh page inks in */
+@keyframes lift-away { 0% { transform: none; opacity: 1; filter: none; }
+  100% { transform: translate(-18px, -64px) rotate(-3.5deg) scale(1.04); opacity: 0; filter: blur(1.5px) drop-shadow(0 50px 40px rgba(var(--sh), .1)); } }
+@keyframes settle { from { opacity: 0; transform: translateY(16px) rotate(2.2deg); } to { opacity: 1; transform: none; } }
+@keyframes rise { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+
+/* Motion off: the system's reduced motion or the page's `rm` class run everything in 1 ms (so end states and
+   animationend still happen); `still` (screenshots) stops it outright. */
+@media (prefers-reduced-motion: reduce) {
+  .stage *, .stage *::before, .stage *::after { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; transition-delay: 0s !important; }
+}
+.rm .stage *, .rm .stage *::before, .rm .stage *::after { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; transition-delay: 0s !important; }
+.still .stage *, .still .stage *::before, .still .stage *::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }

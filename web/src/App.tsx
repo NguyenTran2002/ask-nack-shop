@@ -42,7 +42,7 @@ export default function App({ transport, initial }: { transport?: Transport; ini
   return (
     <main className="stage light" data-stage={shown} data-sheet={sheetOpen ? conv.sheet.tab : undefined}>
       <div className="desk" aria-hidden="true" />
-      <Header visible={chatting} onRestart={session.restart} />
+      <Header visible={chatting} />
       {shown === "start" && <Start examples={EXAMPLES} onExample={(ex) => void session.sendExample(ex)} />}
       {chatting && (
         <Thread

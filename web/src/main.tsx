@@ -1,5 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+// The base sheets, before App, so every component's own sheet comes after them.
+import "./styles/fonts.css";
+import "./styles/tokens.css";
+import "./styles/base.css";
+import "./styles/paper.css";
+import "./styles/motion.css";
 import App from "./App";
 
 // Dev only: `?still=1` stops all motion (screenshots), `?rm=1` forces reduced motion, and dev/boot.ts
