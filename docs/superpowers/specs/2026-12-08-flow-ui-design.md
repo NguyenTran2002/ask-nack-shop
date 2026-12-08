@@ -217,9 +217,10 @@ All in the lead's contracts (`src/nackshop/contracts/`); the agent and API core 
   plus its `ColorRecord`, or a `PartnerProduct` (its lowest new USD offer).
 - **`CitationEvent.card: ProductCard`** (required): set by the citation check from this turn's
   tool results.
-- **Cart**: `CartLine` (`card`, `quantity` 1 to 10, `unit_price`, `label`), `Cart` (at most 20
-  lines, `subtotal` computed in code), carried in the signed conversation state next to the
-  partner flag and reports.
+- **Cart**: `CartLine` (`card: ProductCard`, `quantity` 1 to 10, `unit_price`, `label`: one of
+  `"2020 listing"`, `"2023 listing"`, `"partner, today"`; a partner line's merchant is on its
+  card), `Cart` (`lines`, at most 20; `subtotal` computed in code), carried in the signed
+  conversation state next to the partner flag and reports.
 - **Cart tools** (main agent, both prompts): `cart_add(product_id, quantity=1)`,
   `cart_remove(product_id, quantity=None)` (None removes the line), `cart_view()`. A catalog
   product's price comes from its record (`get_products` underneath, so a product from an earlier
@@ -228,8 +229,8 @@ All in the lead's contracts (`src/nackshop/contracts/`); the agent and API core 
   with a price range (variants the shopper would have to choose), no price, or a partner product
   with no new USD offer is refused with a reason NACK passes on (my call: no invented or averaged
   number ever reaches the total).
-- **`CartEvent`** (`type: "cart"`): the new signed cart after any change; the UI opens or updates
-  the cart sheet.
+- **`CartEvent`** (`type: "cart"`, `cart: Cart`): the cart after any change, for display; the
+  signed copy travels in the turn's `state` token. The UI opens or updates the cart sheet.
 - **Pressed turns**: `ChatMessage` gains `kind`: `"text"` (default), `"partners"` or
   `"checkout"`. A click adds a user message of that kind (empty text) to the history; the UI shows
   it as a small stamp; the model sees it as "(The shopper pressed Partners.)" or "(The shopper
