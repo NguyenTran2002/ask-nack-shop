@@ -68,11 +68,46 @@ items in the 2020 store (a tambourine photo scored 0.947 against "Rhythm Band Ta
 cable, a model train power supply). The floor rightly keeps those, so the cut rates above are, if
 anything, a little low.
 
+## Sorted searches need their own limit
+
+A search sorted by price or rating takes the products that clear the floor and orders them, so
+"cheapest bike helmet" returns the cheapest thing above 0.72: a bicycle bell, a Funko Pop, knee
+pads and a gladiator costume helmet scored 0.73 to 0.75 against 0.83 to 0.84 for the real helmets.
+The floor alone is far too loose for a sort.
+
+`Floors.sorted_within` keeps, for a sorted search only, the products whose score is within that
+much of the best one's. To choose it, 300 shopper queries (unique-photo ones, seeded) ran on the
+real retriever over the 2020 catalog, sorted by price (cheapest first) and by rating, with the five
+top results judged by a model from the title and category: "is this the kind of product the shopper
+asked for?" (6,100 judgements, $0.037; a sample of 14 looked sensible, if a little lenient).
+
+| `sorted_within` | Price sort: results that fit | Rating sort: results that fit | Results per query (of 5) | Queries with fewer than 5 |
+| --- | --- | --- | --- | --- |
+| no limit | 0.223 | 0.258 | 4.91 | 0.033 |
+| 0.10 | 0.350 | 0.388 | 4.73 | 0.100 |
+| 0.08 | 0.446 | 0.493 | 4.47 | 0.190 |
+| 0.06 | 0.554 | 0.576 | 4.01 | 0.350 |
+| **0.05** | **0.599** | **0.618** | **3.71** | **0.447** |
+| 0.04 | 0.650 | 0.647 | 3.30 | 0.553 |
+| 0.03 | 0.684 | 0.678 | 2.86 | 0.667 |
+| 0.02 | 0.699 | 0.716 | 2.31 | 0.830 |
+
+For reference, the plain relevance order's top five fit 0.612 of the time with this judge. With no
+limit, only about a quarter of a sorted search's results fit: the sort pulls the weak matches to
+the front. At **0.05** a sorted search is as good as the relevance order it is drawn from (0.599
+and 0.618 against 0.612), and no limit can do better than that. The price is fewer results: 3.7 of
+5 on average, and 45% of sorted queries return fewer than five. That is honest (the other products
+do not fit), and the agent can say so or widen the search. A tighter limit keeps improving the fit
+but returns even fewer products; 0.05 is where the sort stops making the results worse.
+
+`VOYAGE_512_FLOORS` now includes `sorted_within=0.05`. A relevance search is not affected.
+
 ## What changed in the code
 
-`AtlasRetriever(dbs, embedder, *, floors=None)`. `Floors(text, photo)` gives the lowest score for a
-text query and for a photo query; with `floors=None` nothing changes (the acceptance tests and
-`FakeEmbedder` run without a floor). `VOYAGE_512_FLOORS = Floors(text=0.72, photo=0.72)` is the
+`AtlasRetriever(dbs, embedder, *, floors=None)`. `Floors(text, photo, sorted_within)` gives the
+lowest score for a text query and for a photo query, and how close to the best match a price- or
+rating-sorted search must stay; with `floors=None` nothing changes (the acceptance tests and
+`FakeEmbedder` run without a floor). `VOYAGE_512_FLOORS = Floors(text=0.72, photo=0.72, sorted_within=0.05)` is the
 measured one. With a text and a photo together, a product stays when its two scores clear their
 floors on average (the margins `score - floor` sum to at least zero). A hit's `score` is still the
 plain sum.
@@ -95,6 +130,7 @@ dimension or Cecilia's document fields change, run `cutoff_study.py` again and u
 
 ## Not measured
 
+- The sorted-search limit on text and photo together, and on the 2023 catalog.
 - Searches with filters (price, color, age): a narrow filter can leave only weak matches, and the
   floor then returns fewer or no hits. The floor is the same, but this has not been measured.
 - Text and photo together, beyond the unit tests; the floors were measured on one kind at a time.
@@ -108,4 +144,5 @@ uv run reports/retrieval/scripts/text_queries.py --photos data/images/extended \
     --ids data/heldout/outofcatalog-ids.txt --out data/heldout/text-queries-outofcatalog.jsonl
 uv run reports/retrieval/scripts/cutoff_study.py          # embeds the 200 photos once; prints the tables
 make up && uv run reports/retrieval/scripts/atlas_check.py --floors
+uv run reports/retrieval/scripts/sorted_floor_study.py     # about 25 min; $0.04 of judging, cached
 ```

@@ -16,8 +16,9 @@ Search design (the parts the contract leaves to this seat, F23):
   stays when its scores clear their floors on average (the margins `score - floor` sum to at
   least zero).
 - **Sorts.** `relevance` takes the best `k`. `price_asc`, `price_desc` and `rating` first take the
-  `POOL` most relevant products, then order that pool as F23 says (ties by product ID, missing
-  values last) and keep `k`: the cheapest of the most relevant, never the cheapest in the store.
+  `POOL` most relevant products (and, with `Floors.sorted_within`, only those close in score to
+  the best one), then order that pool as F23 says (ties by product ID, missing values last) and
+  keep `k`: the cheapest of the most relevant, never the cheapest in the store.
 - **Facets** describe the filtered catalog, not one search: plain aggregations over the products
   that pass the filters (and, when `text` is given, match it by keyword), so they stay exact
   whatever the ranking does.
@@ -64,18 +65,25 @@ _BAND_BOUNDARIES = [*(float(lower) for lower, _ in PRICE_BANDS), 1e15]
 
 @dataclass(frozen=True)
 class Floors:
-    """The lowest score a product may have to be returned, for a text query and for a photo query
-    (None: no floor for that kind)."""
+    """How weak a match may be and still be returned.
+
+    `text` and `photo` are the lowest score of a product for a text query and for a photo query
+    (None: no floor for that kind). `sorted_within` applies only to a search sorted by price or
+    rating: it keeps the products whose score is within that much of the best one's (None: no
+    limit), because "cheapest" should mean the cheapest of the good matches, not of everything
+    above the floor. With a text and a photo the limit counts once per query."""
 
     text: float | None = None
     photo: float | None = None
+    sorted_within: float | None = None
 
 
 # Measured on the 2020 catalog with Voyage `voyage-multimodal-3.5` at 512 dimensions and the
 # default document layout (`reports/retrieval/cutoff.md`): 99.7% of in-catalog queries keep a
-# result and Recall@10 falls by 0.2 to 0.3 points. Measure again if the model, the dimension or
-# the fields change.
-VOYAGE_512_FLOORS = Floors(text=0.72, photo=0.72)
+# result and Recall@10 falls by 0.2 to 0.3 points. `sorted_within` is from the sorted-search study
+# (same report): at 0.05 the results of a price or rating sort fit the request as often as the
+# relevance order's do. Measure again if the model, the dimension or the fields change.
+VOYAGE_512_FLOORS = Floors(text=0.72, photo=0.72, sorted_within=0.05)
 
 
 class AtlasRetriever:
@@ -115,7 +123,12 @@ class AtlasRetriever:
                     scores[key] = scores.get(key, 0.0) + score
                     margins[key] = margins.get(key, 0.0) + (0.0 if floor is None else score - floor)
         ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0][1]))
-        pool = [item for item in ranked if margins[item[0]] >= 0][:POOL]
+        pool = [item for item in ranked if margins[item[0]] >= 0]
+        within = self._floors.sorted_within
+        if request.sort != "relevance" and within is not None and pool:
+            lowest = pool[0][1] - within * len(queries)
+            pool = [item for item in pool if item[1] >= lowest]
+        pool = pool[:POOL]
 
         hits = self._hits(pool)
         hits.sort(key=lambda hit: _sort_key(hit, request.sort))

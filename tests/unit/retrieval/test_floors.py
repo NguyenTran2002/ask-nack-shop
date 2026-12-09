@@ -3,6 +3,7 @@ fixed scores, so no Atlas, no model and no network."""
 
 import pytest
 
+from nackshop.contracts.products import Price
 from nackshop.contracts.retrieval import Hit, SearchFilters, SearchRequest
 from nackshop.retrieval import search as search_module
 from nackshop.retrieval.schema import VECTORS
@@ -98,4 +99,69 @@ def test_the_score_of_a_hit_is_still_the_plain_sum(monkeypatch):
 def test_the_measured_floors_are_a_valid_score_between_zero_and_one():
     for floor in (VOYAGE_512_FLOORS.text, VOYAGE_512_FLOORS.photo):
         assert floor is not None and 0.5 < floor < 1.0
+    assert VOYAGE_512_FLOORS.sorted_within is not None and 0 < VOYAGE_512_FLOORS.sorted_within < 0.5
     assert search_module.VOYAGE_512_FLOORS is VOYAGE_512_FLOORS
+
+
+def _priced_retriever(monkeypatch, scores, floors, prices):
+    """Like `_retriever`, but each hit carries a price, so a price sort has something to order."""
+    retriever = _retriever(monkeypatch, [scores], floors)
+
+    def hits(self, pool):
+        return [
+            Hit(
+                product_id=pid,
+                catalog=catalog,
+                score=score,
+                title=pid,
+                price=Price(low=prices[pid], high=prices[pid], raw="$", listed_year=2020),
+            )
+            for (catalog, pid), score in pool
+        ]
+
+    monkeypatch.setattr(AtlasRetriever, "_hits", hits)
+    return retriever
+
+
+def _sorted_search(retriever, sort):
+    request = SearchRequest(
+        text="bike helmet", filters=SearchFilters(catalogs=[CATALOG]), sort=sort, k=10
+    )
+    return [hit.product_id for hit in retriever.search(request)]
+
+
+def test_a_price_sort_keeps_only_products_close_to_the_best_match(monkeypatch):
+    scores = {"AAAAAAAAAA": 0.84, "BBBBBBBBBB": 0.80, "CCCCCCCCCC": 0.75}  # C is off-topic
+    prices = {"AAAAAAAAAA": 23.0, "BBBBBBBBBB": 17.0, "CCCCCCCCCC": 6.0}
+    near = _priced_retriever(monkeypatch, scores, Floors(sorted_within=0.05), prices)
+    assert _sorted_search(near, "price_asc") == ["BBBBBBBBBB", "AAAAAAAAAA"]  # not the $6 one
+
+    loose = _priced_retriever(monkeypatch, scores, Floors(), prices)
+    assert _sorted_search(loose, "price_asc") == ["CCCCCCCCCC", "BBBBBBBBBB", "AAAAAAAAAA"]
+
+
+def test_the_closeness_limit_does_not_apply_to_a_relevance_search(monkeypatch):
+    scores = {"AAAAAAAAAA": 0.84, "CCCCCCCCCC": 0.75}
+    prices = {"AAAAAAAAAA": 23.0, "CCCCCCCCCC": 6.0}
+    retriever = _priced_retriever(monkeypatch, scores, Floors(sorted_within=0.05), prices)
+
+    assert _sorted_search(retriever, "relevance") == ["AAAAAAAAAA", "CCCCCCCCCC"]
+
+
+def test_the_closeness_limit_counts_once_per_query_vector(monkeypatch):
+    floors = Floors(sorted_within=0.05)
+    retriever = _retriever(
+        monkeypatch,
+        [{"AAAAAAAAAA": 0.84, "BBBBBBBBBB": 0.76}, {"AAAAAAAAAA": 0.80, "BBBBBBBBBB": 0.72}],
+        floors,
+    )
+    request = SearchRequest(
+        text="mug",
+        image=b"photo",
+        filters=SearchFilters(catalogs=[CATALOG]),
+        sort="rating",
+        k=10,
+    )
+
+    # the sums are 1.64 and 1.48, 0.16 apart: more than 0.05 x 2 queries, so B is left out
+    assert [hit.product_id for hit in retriever.search(request)] == ["AAAAAAAAAA"]
