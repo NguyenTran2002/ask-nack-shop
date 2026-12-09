@@ -64,7 +64,7 @@ ask:  ## Ask NACK in the terminal: make ask Q="..." [PHOTO=path] [PARTNERS=1] [N
 api:  ## The API on :8000 for make web-dev (reads .env; reloads on code changes)
 	uv run uvicorn --factory nackshop.api.app:create_app --reload --port 8000
 
-web-dev:  ## Web UI dev server on :5173, /api proxied to :8000 (?api=scripted plays scripted turns)
+web-dev:  ## Web UI dev server on :5173, /api proxied to :8000 (?api=scripted plays scripted turns, here and in a production build)
 	cd web && npm install && npm run dev
 
 web-test:  ## Web unit tests (Vitest), the texture check, then the offline tests of web/scripts
