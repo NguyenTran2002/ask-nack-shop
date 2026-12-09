@@ -148,8 +148,9 @@ GET_PRODUCTS_DESCRIPTION = (
     "Read full product listings by ID, 1 to 10 at a time, from either catalog. Returns "
     "{products, not_found}: each product has id, catalog, title, category_path, price ({low, "
     "high, raw, listed_year, currency}, or null), age (the recommended age, in months), brand, "
-    "rating, rating_count, about, specs and description; a long text field is cut and ends with "
-    '"…". not_found lists the IDs the store doesn\'t have. Every price is a listing from its '
+    "rating, rating_count, about, specs and description, plus model_number when the listing has "
+    'one; a long text field is cut and ends with "…". not_found lists the IDs the store '
+    "doesn't have. Every price is a listing from its "
     "listed_year, never today's price."
 )
 PRICE_STATS_DESCRIPTION = (
@@ -435,6 +436,9 @@ def _hit(hit: Hit) -> dict[str, Any]:
 
 def _record(record: ProductRecord, text_chars: int) -> dict[str, Any]:
     data = record.model_dump(mode="json", exclude=_RECORD_EXCLUDE)
+    # `extras` stays hidden from the model except the model number, which shoppers ask for.
+    if isinstance(model_number := record.extras.get("model_number"), str) and model_number:
+        data["model_number"] = model_number
     for key in _TEXT_FIELDS:
         value = data.get(key)
         if isinstance(value, str) and len(value) > text_chars:

@@ -229,3 +229,22 @@ def test_an_unverified_outcome_adds_no_numbers():
     ev = TurnEvidence(shopper_texts=[], partner_reports=[])
     ev.add(outcome('{"op":"sum","values":[99.99],"result":99.99}', numbers="none"), 0)
     assert not supported(ev, "$99.99") and not approximately(ev, "$99.99")
+
+
+def test_a_model_numbers_digits_enter_the_pool_with_the_get_products_output():
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[])
+    ev.add(
+        outcome(
+            '{"products":[{"id":"B01MYTOKV8","model_number":"SC-130.5","title":"Helmet"},'
+            '{"id":"B00M553N6G","model_number":"PTC106"}],"not_found":[]}',
+            citable={"B01MYTOKV8": "project-2020"},
+        ),
+        0,
+    )
+    assert supported(ev, "130.5")  # the decimal inside "SC-130.5" is a figure the check reads
+    text = "The model number is SC-130.5 (also PTC106)."
+    draft = DraftAnswer(text=text, cited=[], suggest_reason=None)
+    result = check_answer(draft, ev.pool, ev.citable)
+    assert result.unverified == []
+    empty = TurnEvidence(shopper_texts=[], partner_reports=[])
+    assert [c.raw for c in check_answer(draft, empty.pool, empty.citable).unverified] == ["130.5"]

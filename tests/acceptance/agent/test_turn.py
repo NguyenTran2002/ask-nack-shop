@@ -1309,3 +1309,26 @@ def test_tool_arguments_sent_as_an_object_still_run():
     assert "B01MYTOKV8" in of(events, "tool_result")[0].product_ids
     assistant = kit.llm.requests[1]["messages"][-2]
     assert json.loads(assistant["tool_calls"][0]["function"]["arguments"]) == args
+
+
+@pytest.mark.parametrize("model_number", ["PTC106", "SC-130", "SC-130.5"])
+def test_a_model_number_read_this_turn_is_not_masked(monkeypatch, model_number):
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("get_products", {"ids": ["B01MYTOKV8"]})]),
+            ScriptedReply(
+                content=f"The listed model number is {model_number}.\n<sources>B01MYTOKV8</sources>"
+            ),
+        ]
+    )
+    real = kit.services.retriever.get_products
+    monkeypatch.setattr(
+        kit.services.retriever,
+        "get_products",
+        lambda ids: [
+            r.model_copy(update={"extras": {"model_number": model_number}}) for r in real(ids)
+        ],
+    )
+    events = run(kit, "What is the model number of the Triple Eight helmet?")
+    assert model_number in text_of(events) and UNVERIFIED_MARK not in text_of(events)
+    assert model_number in kit.llm.requests[1]["messages"][-1]["content"]  # the model read it

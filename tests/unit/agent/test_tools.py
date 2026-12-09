@@ -242,3 +242,46 @@ def test_no_answer_from_voyage_is_a_clear_tool_error():
         [_search(["project-2020"])], ctx(kit), TurnEvidence(shopper_texts=[], partner_reports=[]), 0
     )
     assert out.is_error and json.loads(out.content) == {"error": VOYAGE_UNAVAILABLE}
+
+
+# --- the model number in `get_products` --------------------------------------------------------
+
+
+def read_product(monkeypatch, extras: dict) -> dict:
+    """`get_products` on B01MYTOKV8, its record carrying `extras`; as the model sees it."""
+    kit = make_kit()
+    real = kit.services.retriever.get_products
+    monkeypatch.setattr(
+        kit.services.retriever,
+        "get_products",
+        lambda ids: [r.model_copy(update={"extras": extras}) for r in real(ids)],
+    )
+    [out] = run_tool_calls(
+        [call("get_products", ids=["B01MYTOKV8"])],
+        ctx(kit),
+        TurnEvidence(shopper_texts=[], partner_reports=[]),
+        0,
+    )
+    assert not out.is_error
+    [product] = json.loads(out.content)["products"]
+    return product
+
+
+def test_get_products_shows_the_model_number_and_no_other_extra(monkeypatch):
+    product = read_product(
+        monkeypatch, {"model_number": "PTC106", "age_raw": "3+ years", "subtitle": "x"}
+    )
+    assert product["model_number"] == "PTC106"
+    assert "extras" not in product and "age_raw" not in product and "subtitle" not in product
+
+
+@pytest.mark.parametrize("extras", [{}, {"age_raw": "3+ years"}, {"model_number": ""}])
+def test_get_products_omits_the_model_number_when_there_is_none(monkeypatch, extras):
+    product = read_product(monkeypatch, extras)
+    assert "model_number" not in product and "extras" not in product
+
+
+def test_get_products_description_names_the_model_number():
+    from nackshop.agent.tools import GET_PRODUCTS_DESCRIPTION
+
+    assert "model_number" in GET_PRODUCTS_DESCRIPTION
