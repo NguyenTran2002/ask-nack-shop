@@ -1,13 +1,16 @@
 import openai
+from pymongo import MongoClient
 
 from nackshop.agent import services as services_module
-from nackshop.agent.services import NoKeyChatClient, build_services
+from nackshop.agent.cards import ColorTable
+from nackshop.agent.services import MONGO_OPTIONS, NoKeyChatClient, build_services
 from nackshop.agent.state import ConversationState
 from nackshop.contracts.llm import ChatClient
 from nackshop.contracts.stub import is_stub
-from nackshop.ledger.store import InMemoryLedger
+from nackshop.ledger.store import InMemoryLedger, MongoLedger
 from nackshop.partners import subagent
 from nackshop.pricing import tool as pricing_tool
+from nackshop.testing.fixtures import fixture_colors
 from nackshop.testing.services import make_settings
 
 
@@ -62,6 +65,33 @@ def test_a_key_builds_the_openrouter_client():
     assert isinstance(chat, openai.OpenAI)
     assert str(chat.base_url).startswith(settings.openrouter_base_url)
     assert chat.timeout == 12.5
+    assert chat.max_retries == 0  # OpenRouter's provider fallbacks retry; the SDK never does
+
+
+def test_the_ledgers_mongo_client_fails_fast(monkeypatch):
+    opened: list[tuple] = []
+
+    class FakeClient:
+        def __init__(self, uri, **kwargs):
+            opened.append((uri, kwargs))
+
+        def __getitem__(self, name):
+            return {"ledger": f"{name}.ledger"}
+
+    monkeypatch.setattr(services_module, "MongoClient", FakeClient)
+    services = build_services(make_settings(mongo_uri_project="mongodb://ledger.invalid"))
+    assert opened == [("mongodb://ledger.invalid", MONGO_OPTIONS)]
+    assert isinstance(services.ledger, MongoLedger)
+
+
+def test_the_mongo_options_are_pymongos_own():
+    client = MongoClient("mongodb://ledger.invalid", connect=False, **MONGO_OPTIONS)
+    try:
+        assert client.options.codec_options.tz_aware
+        assert client.options.server_selection_timeout == 3.0
+        assert client.options.timeout == 5.0  # every operation, server selection included
+    finally:
+        client.close()
 
 
 def test_the_signer_uses_the_state_secret_or_a_random_key(caplog):
@@ -82,3 +112,15 @@ def test_the_fallbacks_are_warned_about(caplog):
         build_services(make_settings())
     for name in ("OPENROUTER_API_KEY", "MONGO_URI_PROJECT", "fixture"):
         assert name in caplog.text
+
+
+def test_build_services_wires_the_color_tables(tmp_path, caplog):
+    color = fixture_colors()[0]
+    path, missing = tmp_path / "colors.jsonl", tmp_path / "missing.jsonl"
+    path.write_text(color.model_dump_json() + "\n", encoding="utf-8")
+    services = build_services(make_settings(color_tables=[missing, path]))
+    assert isinstance(services.colors, ColorTable)
+    assert services.colors.get(color.product_id) == color
+    with caplog.at_level("WARNING"):
+        assert build_services(make_settings(color_tables=[missing])).colors is None
+    assert "missing.jsonl" in caplog.text

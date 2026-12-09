@@ -18,6 +18,6 @@ const COPY: Partial<Record<UiErrorCode, { text: string | null; action: ErrorActi
 const INTERNAL = { text: "Something went wrong while answering. Try again.", action: "retry" as ErrorAction };
 
 export function errorCopy(code: UiErrorCode, serverMessage: string): { text: string; action: ErrorAction } {
-  const row = COPY[code] ?? INTERNAL;
+  const row = Object.hasOwn(COPY, code) ? COPY[code]! : INTERNAL;
   return { text: row.text ?? serverMessage, action: row.action };
 }

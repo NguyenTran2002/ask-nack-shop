@@ -1,0 +1,227 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Step, Turn } from "../state/conversation";
+import { setReducedMotion } from "../test/setup";
+import { Thread, type ThreadProps } from "./Thread";
+import { TurnView, type TurnViewProps } from "./TurnView";
+
+const SEARCH: Step = {
+  label: 'Searching the store for "skateboard helmet"', callId: "c1", tool: "search",
+  args: { text: "skateboard helmet" }, summary: "6 products found", done: true,
+};
+const PRICES: Step = {
+  label: "Comparing prices…", callId: "c2", tool: "price_stats",
+  args: { product_id: "B01MYTOKV8" }, summary: "3 comparable listings", done: true,
+};
+
+function turn(over: Partial<Turn> = {}): Turn {
+  return {
+    id: "t1", kind: "text", text: "A skateboard helmet under $40?", steps: [], answer: "", citations: [], cards: [],
+    suggestPartners: null, status: "working", error: null,
+    before: { report: null, reportTurnId: null, cart: null, cartTurnId: null },
+    ...over,
+  };
+}
+
+const handlers = () => ({ partnersOn: false, onRetry: vi.fn(), onEdit: vi.fn(), onRestart: vi.fn(), onSearchPartners: vi.fn() });
+
+function view(t: Turn, over: Partial<TurnViewProps> = {}) {
+  return <TurnView turn={t} index={0} latest {...handlers()} {...over} />;
+}
+const thread = (turns: Turn[], over: Partial<ThreadProps> = {}) => <Thread turns={turns} {...handlers()} {...over} />;
+
+const status = () => screen.getByRole("status");
+/** The working line as it is drawn (the line itself is hidden from readers; the thread's status region speaks for it). */
+const line = () => document.querySelector(".ticker") as HTMLElement;
+const lineText = () => line().querySelector(".tick-text") as HTMLElement;
+
+beforeEach(() => setReducedMotion(false));
+afterEach(() => {
+  cleanup();
+  setReducedMotion(false);
+});
+
+describe("TurnView", () => {
+  test("a working turn shows the latest step label with an ellipsis in a status region", async () => {
+    render(thread([turn({ steps: [{ label: "Looking at your photo", done: true }, { ...SEARCH, summary: undefined, done: false }] })]));
+    await waitFor(() => expect(status().textContent).toBe('Searching the store for "skateboard helmet"…'));
+    expect(lineText().textContent).toBe('Searching the store for "skateboard helmet"…');
+    // One voice: the drawn line is hidden from readers, so the label is not read twice.
+    expect(line().getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    // While NACK works, the steps stay folded away.
+    expect(screen.queryByRole("button", { name: /steps?$/ })).toBeNull();
+  });
+
+  test("news of a sheet NACK opened is said in the status region, once per change", async () => {
+    const working = turn({ kind: "partners", text: "" });
+    const { rerender } = render(thread([working], { notice: { key: 2, text: "Your cart was updated" } }));
+    // News from before the thread appeared is not repeated.
+    await waitFor(() => expect(status().textContent).toBe("Searching partner merchants…"));
+    rerender(thread([working], { notice: { key: 3, text: "Partner offers are open" } }));
+    await waitFor(() => expect(status().textContent).toBe("Partner offers are open"));
+    // The same news under another name (the shopper switched tabs) says nothing new.
+    rerender(thread([working], { notice: { key: 3, text: "Your cart was updated" } }));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(status().textContent).toBe("Partner offers are open");
+    // The turn's own news still follows.
+    rerender(thread([{ ...working, status: "done", answer: "Two partners have it." }], { notice: { key: 3, text: "Your cart was updated" } }));
+    await waitFor(() => expect(status().textContent).toBe("NACK answered"));
+  });
+
+  test("before any step, the working line says what NACK is doing for the turn's kind", () => {
+    const cases: [Partial<Turn>, string][] = [
+      [{ kind: "text" }, "Reading your question…"],
+      [{ kind: "text", photo: { preview: "blob:cubby", data: "DATA" } }, "Looking at your photo…"],
+      [{ kind: "partners", text: "" }, "Searching partner merchants…"],
+      [{ kind: "checkout", text: "" }, "Looking over your conversation…"],
+    ];
+    for (const [over, words] of cases) {
+      render(view(turn(over)));
+      expect(lineText().textContent).toBe(words);
+      cleanup();
+    }
+  });
+
+  test("with reduced motion the working line swaps text without the swap class", () => {
+    const { rerender } = render(view(turn({ steps: [SEARCH] })));
+    // Motion on: each label inks in.
+    expect(lineText().classList.contains("swap")).toBe(true);
+
+    act(() => setReducedMotion(true));
+    rerender(view(turn({ steps: [SEARCH, { ...PRICES, done: false }] })));
+    expect(lineText().textContent).toBe("Comparing prices…");
+    expect(lineText().classList.contains("swap")).toBe(false);
+    expect(lineText().classList.contains("tick-text")).toBe(true);
+  });
+
+  test("a label that repeats the one shown does not ink in again", () => {
+    // The partner turn opens with "Searching partner merchants…", and the server's first step says the same.
+    const opening = turn({ kind: "partners", text: "" });
+    const { rerender } = render(view(opening));
+    const shown = lineText();
+    rerender(view({ ...opening, steps: [{ label: "Searching partner merchants", done: false }] }));
+    expect(lineText()).toBe(shown);
+
+    rerender(view({ ...opening, steps: [{ label: "Searching partner merchants", done: true }, { label: "Comparing prices", done: false }] }));
+    expect(lineText()).not.toBe(shown);
+    expect(lineText().textContent).toBe("Comparing prices…");
+  });
+
+  test("a finished turn folds its steps into 'N steps' and opens them on click", async () => {
+    render(view(turn({ status: "done", steps: [SEARCH, PRICES], answer: "Two helmets fit under $40." })));
+    expect(document.querySelector(".ticker")).toBeNull();
+
+    const toggle = screen.getByRole("button", { name: "2 steps" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.setup().click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    const list = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    const [first, second] = within(list).getAllByRole("listitem");
+    expect(within(first).getByText('Searching the store for "skateboard helmet"')).toBeTruthy();
+    expect(within(first).getByText('search(text: "skateboard helmet")')).toBeTruthy();
+    expect(within(first).getByText("→ 6 products found")).toBeTruthy();
+    // A finished step reads without its working ellipsis.
+    expect(within(second).getByText("Comparing prices")).toBeTruthy();
+    expect(within(second).getByText('price_stats(product_id: "B01MYTOKV8")')).toBeTruthy();
+    expect(within(second).getByText("→ 3 comparable listings")).toBeTruthy();
+  });
+
+  test("a finished turn without steps shows neither a working line nor a steps toggle", () => {
+    render(view(turn({ status: "done", answer: "Hello." })));
+    expect(document.querySelector(".ticker")).toBeNull();
+    expect(screen.queryByRole("button", { name: /steps?$/ })).toBeNull();
+  });
+
+  test("pressed turns show a stamp named for the button", () => {
+    const { rerender } = render(view(turn({ kind: "partners", text: "", status: "done" })));
+    const stamp = screen.getByRole("img", { name: "You pressed Partners" });
+    expect(stamp.textContent).toBe("Partners");
+    expect(screen.queryByText("Search partner merchants")).toBeNull();
+
+    rerender(view(turn({ kind: "checkout", text: "", status: "done" })));
+    expect(screen.getByRole("img", { name: "You pressed Checkout" }).textContent).toBe("Checkout");
+  });
+
+  test("stamps tilt a little differently from turn to turn, within a degree of -2°", () => {
+    const stamps = [1, 2, 3, 4].map((i) => turn({ id: `t${i}`, kind: i % 2 ? "partners" : "checkout", text: "", status: "done" }));
+    render(thread(stamps));
+    const tilts = screen.getAllByRole("img", { name: /^You pressed/ }).map((s) => parseFloat(s.style.getPropertyValue("--tilt")));
+    for (const tilt of tilts) {
+      expect(tilt).toBeGreaterThanOrEqual(-3);
+      expect(tilt).toBeLessThanOrEqual(-1);
+    }
+    expect(new Set(tilts).size).toBe(tilts.length);
+  });
+
+  test("the slip shows the shopper's text and photo", () => {
+    render(view(turn({ text: "Is this cubby a good price?", photo: { preview: "blob:cubby", data: "DATA" } })));
+    expect(screen.getByText("You")).toBeTruthy();
+    expect(screen.getByText("Is this cubby a good price?")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Your photo" }).getAttribute("src")).toBe("blob:cubby");
+  });
+
+  test("a photo sent without words shows the photo alone on the slip", () => {
+    render(view(turn({ text: "", photo: { preview: "blob:cubby", data: "DATA" } })));
+    const slip = screen.getByRole("img", { name: "Your photo" }).parentElement!;
+    expect(slip.querySelector("p")).toBeNull();
+    expect(lineText().textContent).toBe("Looking at your photo…");
+  });
+});
+
+describe("Thread", () => {
+  const scroll = vi.mocked(Element.prototype.scrollIntoView);
+
+  beforeEach(() => scroll.mockClear());
+
+  test("a new turn scrolls its slip to the top of the conversation, smoothly unless calm", () => {
+    const first = turn({ status: "done" });
+    const second = turn({ id: "t2", text: "And in blue?" });
+    const { rerender } = render(thread([first]));
+    expect(scroll).not.toHaveBeenCalled(); // the turns already there when the thread appears stay put
+
+    rerender(thread([first, second]));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
+    expect((scroll.mock.contexts[0] as HTMLElement).textContent).toContain("And in blue?");
+
+    rerender(thread([first, { ...second, status: "done", answer: "Yes." }])); // the same turn changing: no scroll
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    act(() => setReducedMotion(true));
+    rerender(thread([first, { ...second, status: "done" }, turn({ id: "t3", text: "Thanks" })]));
+    expect(scroll).toHaveBeenLastCalledWith({ block: "start", behavior: "auto" });
+  });
+
+  test("removing a turn scrolls nowhere; the next one added scrolls to its own slip", () => {
+    const first = turn({ status: "done", text: "A skateboard helmet under $40?" });
+    const failed = turn({ id: "t2", text: "!too_long", status: "error", error: { code: "too_long", message: "" } });
+    const { rerender } = render(thread([first, failed]));
+    rerender(thread([first])); // the shopper edits the failed question away
+    expect(scroll).not.toHaveBeenCalled();
+
+    rerender(thread([first, turn({ id: "t3", text: "A shorter question" })]));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect((scroll.mock.contexts[0] as HTMLElement).textContent).toContain("A shorter question");
+  });
+
+  test("one status region, there from the start, announces each step and when NACK has answered", async () => {
+    const working = turn({ steps: [{ ...SEARCH, done: false }] });
+    const { rerender } = render(thread([working]));
+    const region = status();
+    expect(region.getAttribute("aria-live")).toBe("polite");
+    // It is on the page empty first, so its first words are a change that readers announce.
+    expect(region.textContent).toBe("");
+    await waitFor(() => expect(region.textContent).toBe('Searching the store for "skateboard helmet"…'));
+
+    rerender(thread([{ ...working, steps: [SEARCH, { ...PRICES, done: false }] }]));
+    expect(status()).toBe(region);
+    await waitFor(() => expect(region.textContent).toBe("Comparing prices…"));
+
+    rerender(thread([{ ...working, steps: [SEARCH, PRICES], status: "done", answer: "Two fit." }]));
+    expect(status()).toBe(region);
+    await waitFor(() => expect(region.textContent).toBe("NACK answered"));
+  });
+});

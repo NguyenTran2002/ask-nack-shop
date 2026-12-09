@@ -6,6 +6,7 @@ from fastapi.sse import format_sse_event
 from nackshop.agent.loop import INTERNAL_ERROR, PARTNER_LIMIT_TEXT
 from nackshop.api.sse import BUDGET_TEXT, ERROR_TEXT, error_body, parse_sse, to_sse
 from nackshop.config import Settings
+from nackshop.contracts.cards import ProductCard
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.events import (
     CartEvent,
@@ -38,7 +39,16 @@ def _every_event() -> list:
         ToolCallEvent(call_id="c1", name="search", arguments={"query": "lamp\nline two"}),
         ToolResultEvent(call_id="c1", name="search", summary="3 found", product_ids=["1604189274"]),
         TextEvent(delta="Two lines:\nhere, — with unicode and a \r carriage return"),
-        CitationEvent(product_id="1604189274", catalog="project-2020"),
+        CitationEvent(
+            product_id="1604189274",
+            catalog="project-2020",
+            card=ProductCard(
+                product_id="1604189274",
+                source="project-2020",
+                title="Learning cubes — set of 100",
+                listed_year=2020,
+            ),
+        ),
         SuggestPartnersEvent(reason="Not in the store."),
         PartnerReportEvent(report=SignedPartnerReport(report=report, signature="sig")),
         CartEvent(cart=Cart()),

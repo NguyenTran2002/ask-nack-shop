@@ -25,7 +25,8 @@ export function playEvents(
     signal.addEventListener("abort", stop, { once: true });
     const tick = () => {
       const elapsed = performance.now() - start;
-      while (i < events.length && events[i].t / speed <= elapsed) onEvent(events[i++].event);
+      while (i < events.length && !signal.aborted && events[i].t / speed <= elapsed) onEvent(events[i++].event);
+      if (signal.aborted) return; // the abort listener has resolved "aborted" and cleared the timer
       if (i >= events.length) {
         signal.removeEventListener("abort", stop);
         resolve("ended");

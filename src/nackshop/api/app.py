@@ -32,7 +32,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pymongo import MongoClient
 
 from nackshop.agent.loop import run_partner_button, run_turn
-from nackshop.agent.services import Services, build_services
+from nackshop.agent.services import MONGO_OPTIONS, Services, build_services
 from nackshop.agent.state import ConversationState, StateError
 from nackshop.api.guards import BudgetFlag, RateLimiter, client_ip
 from nackshop.api.models import ChatRequest
@@ -43,6 +43,8 @@ from nackshop.api.store import MemoryTraceStore, MongoTraceStore, TraceStore
 from nackshop.config import DB_LIVE, Settings, get_settings
 from nackshop.contracts.chat import ChatMessage
 from nackshop.contracts.events import (
+    CartEvent,
+    CitationEvent,
     DoneEvent,
     ErrorCode,
     ErrorEvent,
@@ -108,10 +110,14 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
     """The admission dependency of `/api/chat` or `/api/partners`. Each check raises `ApiError`,
     in this order (a request refused by the first two isn't counted by the rate limit):
 
-    1. 413 `too_long`: the last user message, the number of messages or their total length.
-    2. 400 `bad_request`: `/api/chat` must end with the shopper's message; `/api/partners` needs
-       one (its history may end with NACK's answer: the button is pressed after one); either way
-       the last user message must have words or a photo.
+    1. 413 `too_long`: the last typed user message (a pressed button is blank, and must not hide
+       the question before it), the number of messages or their total length, citations
+       included (`_history_chars`: the prompt and the trace carry them too).
+    2. 400 `bad_request`: `/api/chat` must end with a user message that is typed or a Checkout
+       press: a typed one has words or a photo, a Checkout press comes without a photo, and a
+       Partners press is refused (it belongs to `/api/partners`). `/api/partners` must end with
+       the Partners press, and the last typed user message must have words, or a photo must come
+       with the request (the search is for that message, or for the photo).
     3. 429 `rate_limited`, per client IP.
     4. 503 `budget_exhausted`, naming the longest period whose budget is spent.
     5. 400 `bad_state`: the state token doesn't verify. No token is a fresh conversation.
@@ -124,18 +130,28 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
         nack: NackState = request.app.state.nack
         settings = nack.settings
         messages = body.messages
-        last_user = next((m for m in reversed(messages) if m.role == "user"), None)
+        last_typed = next(
+            (m for m in reversed(messages) if m.role == "user" and m.kind == "text"), None
+        )
         if (
-            (last_user is not None and len(last_user.content) > settings.max_message_chars)
+            (last_typed is not None and len(last_typed.content) > settings.max_message_chars)
             or len(messages) > settings.max_history
-            or sum(len(m.content) for m in messages) > settings.max_history_chars
+            or _history_chars(messages) > settings.max_history_chars
         ):
             raise ApiError(413, "too_long")
-        if (
-            last_user is None
-            or (kind == "chat" and messages[-1].role != "user")
-            or (not last_user.content.strip() and body.photo is None)
-        ):
+        if kind == "partners":
+            asks = last_typed is not None and bool(last_typed.content.strip())
+            bad = messages[-1].kind != "partners" or not (asks or body.photo is not None)
+        else:
+            last = messages[-1] if messages else None
+            bad = (
+                last is None
+                or last.role != "user"
+                or last.kind == "partners"
+                or (last.kind == "checkout" and body.photo is not None)
+                or (last.kind == "text" and not last.content.strip() and body.photo is None)
+            )
+        if bad:
             raise ApiError(400, "bad_request")
         if not nack.limiter.allow(client_ip(request), time.monotonic()):
             raise ApiError(429, "rate_limited")
@@ -144,7 +160,7 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
         state = _verified_state(body.state, nack)
         photo = _decoded_photo(body.photo, settings)
         if kind == "partners":
-            if nack.services.partner_search is None or nack.services.partner_catalog is None:
+            if not nack.services.partners_wired:
                 raise ApiError(503, "unavailable", PARTNERS_UNAVAILABLE_TEXT)
             if len(state.partner_reports) >= settings.max_partner_runs:
                 raise ApiError(429, "partner_limit")
@@ -265,6 +281,11 @@ def create_app(
 # --- helpers -----------------------------------------------------------------------------------
 
 
+def _history_chars(messages: list[ChatMessage]) -> int:
+    """The history's length for `max_history_chars`: every message's text and citations."""
+    return sum(len(m.content) + sum(len(c) for c in m.citations) for m in messages)
+
+
 def _error_response(status: int, code: ErrorCode, message: str) -> Response:
     return Response(error_body(code, message), status_code=status, media_type="text/event-stream")
 
@@ -325,6 +346,7 @@ def _stream(
             "_id": admitted.trace_id,
             "conversation_id": admitted.state.conversation_id,
             "kind": kind,
+            "turn": admitted.messages[-1].kind,
             "created_at": created_at,
             "latency_s": round(time.monotonic() - started, 3),
             "model": nack.settings.agent_model,
@@ -357,13 +379,25 @@ def _record(records: list[dict], event: Event, trace_id: str) -> None:
 
 
 def _event_record(event: Event) -> dict:
-    """An event as the trace keeps it: the state token by its size only, a partner report by its
-    partner IDs (the shopper saw the rest), anything else whole."""
+    """An event as the trace keeps it: the state token by its size only; a partner report by its
+    partner IDs, a citation by its product ID and catalog, and a cart by its product IDs,
+    quantities and subtotal (the shopper saw the cards; traces stay small); anything else
+    whole."""
     if isinstance(event, StateEvent):
         return {"type": "state", "bytes": len(event.state)}
     if isinstance(event, PartnerReportEvent):
         ids = [record.partner_id for record in event.report.report.records]
         return {"type": "partner_report", "partner_ids": ids, "count": len(ids)}
+    if isinstance(event, CitationEvent):
+        return {"type": "citation", "product_id": event.product_id, "catalog": event.catalog}
+    if isinstance(event, CartEvent):
+        lines = event.cart.lines
+        return {
+            "type": "cart",
+            "product_ids": [line.card.product_id for line in lines],
+            "quantities": [line.quantity for line in lines],
+            "subtotal": event.cart.subtotal,
+        }
     return event.model_dump(mode="json")
 
 
@@ -405,5 +439,5 @@ def _trace_store(settings: Settings, services: Services) -> TraceStore:
         # MongoLedger keeps its collection private; pymongo's collection knows its client.
         client = services.ledger._collection.database.client
     else:
-        client = MongoClient(settings.mongo_uri_project.get_secret_value(), tz_aware=True)
+        client = MongoClient(settings.mongo_uri_project.get_secret_value(), **MONGO_OPTIONS)
     return MongoTraceStore(client[DB_LIVE])

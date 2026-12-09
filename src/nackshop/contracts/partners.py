@@ -32,7 +32,8 @@ class PartnerProduct(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    partner_id: str = Field(min_length=1)
+    # At most 200 characters, like a ChatMessage citation, so it can always come back as one
+    partner_id: str = Field(min_length=1, max_length=200)
     title: str
     image_url: str | None
     offers: list[PartnerOffer]

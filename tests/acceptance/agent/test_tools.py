@@ -1,6 +1,7 @@
 """The tool runtime: what the model reads from each tool, the gates taken at the start of a step
 (order rule, partners, the partner cap, unavailable tools), and the per-call timeouts."""
 
+import copy
 import itertools
 import json
 import threading
@@ -21,14 +22,14 @@ from nackshop.contracts.colors import COLOR_PROVENANCE
 from nackshop.contracts.partners import PartnerLimits, PartnerReport
 from nackshop.contracts.pricing import PriceStats
 from nackshop.ledger.metered import MeteredChatClient
-from nackshop.testing.fixtures import fixture_image, fixture_records
+from nackshop.testing.fixtures import fixture_colors, fixture_image, fixture_records
 from nackshop.testing.partners import fixture_partner_products
 from nackshop.testing.services import fake_partner_search, make_kit, make_settings
 
 _ids = itertools.count()
 
 
-def ctx(kit, photo=None, state=None) -> TurnContext:
+def ctx(kit, photo=None, state=None, offered=None) -> TurnContext:
     return TurnContext(
         kit.services,
         kit.settings,
@@ -36,6 +37,7 @@ def ctx(kit, photo=None, state=None) -> TurnContext:
         photo,
         history=[{"role": "user", "content": "earlier question"}],
         state=state or ConversationState(),
+        offered=offered,
     )
 
 
@@ -83,9 +85,26 @@ def partners_on(reports: int = 0, kit=None) -> ConversationState:
 
 def test_tool_specs_follow_the_partner_mode():
     off = {t["function"]["name"] for t in tool_specs(partners_on=False)}
-    assert off == {"search", "facets", "get_products", "price_stats", "calculate", "convert_units"}
+    assert off == {
+        "search",
+        "facets",
+        "get_products",
+        "price_stats",
+        "calculate",
+        "convert_units",
+        "cart_add",
+        "cart_remove",
+        "cart_view",
+    }
     assert {t["function"]["name"] for t in tool_specs(partners_on=True)} == off | {"ask_partners"}
     assert set(TOOL_NAMES) == off | {"ask_partners"}
+
+
+def test_tool_specs_can_leave_tools_out():
+    left_out = {"ask_partners", "cart_add", "cart_remove", "cart_view"}
+    names = [t["function"]["name"] for t in tool_specs(partners_on=True, exclude=left_out)]
+    assert names == [name for name in TOOL_NAMES if name not in left_out]
+    assert tool_specs(partners_on=False, exclude=()) == tool_specs(partners_on=False)
 
 
 def test_tool_specs_are_openai_function_tools_with_the_input_schemas():
@@ -275,6 +294,25 @@ def test_get_products_truncates_text_and_lists_unknown_ids():
     assert body["not_found"] == ["B000000000"]
     assert out.citable == {"B01MYTOKV8": "project-2020"} and out.product_ids == ["B01MYTOKV8"]
     assert out.searched == [] and "http" not in out.content
+
+
+def test_get_products_cards_take_colors_from_the_color_table():
+    kit = make_kit()
+    colors = {color.product_id: color for color in fixture_colors()}
+    ids = ["B01MYTOKV8", "B09X9XW42H"]
+    [out] = run_tool_calls([call("get_products", ids=ids)], ctx(kit), evidence(), 0)
+    triple, mothman = out.cards["B01MYTOKV8"], out.cards["B09X9XW42H"]
+    for card in (triple, mothman):
+        assert card.color_primary == colors[card.product_id].color_primary
+        assert card.color_secondary == colors[card.product_id].color_secondary
+    record = next(r for r in fixture_records("project-2020") if r.id == "B01MYTOKV8")
+    assert (triple.title, triple.price_low, triple.listed_year) == (record.title, 33.81, 2020)
+    assert triple.image_url == record.main_image_url and mothman.listed_year == 2023
+    # Without a color table, the cards carry no colors.
+    kit.services.colors = None
+    [out] = run_tool_calls([call("get_products", ids=ids)], ctx(kit), evidence(), 0)
+    assert out.cards["B01MYTOKV8"].color_primary is None
+    assert out.cards["B01MYTOKV8"].price_low == 33.81
 
 
 def test_tool_results_keep_non_ascii_text_unescaped():
@@ -499,6 +537,39 @@ def test_ask_partners_is_refused_while_partners_are_off():
     assert search.calls == []
 
 
+def test_tools_outside_the_offered_set_are_refused():
+    search = fake_partner_search()
+    kit = make_kit(partner_search=search)
+    turn = ctx(kit, offered=frozenset({"search"}))
+    products, hits, garbled, cart = run_tool_calls(
+        [
+            call("get_products", ids=["B01MYTOKV8"]),
+            call("search", text="helmet", filters={}),
+            ToolCall("c-garbled", "get_products", "{"),  # refused before its arguments are read
+            call("cart_add", product_id="B01MYTOKV8"),
+        ],
+        turn,
+        evidence(),
+        0,
+    )
+    assert products.is_error and products.refused == "not_offered"
+    assert error_of(products) == "get_products isn't available in this turn."
+    assert not hits.is_error and "B01MYTOKV8" in hits.product_ids
+    assert garbled.refused == "not_offered" and cart.refused == "not_offered"
+    assert cart.cart is None
+    [unknown] = run_tool_calls([ToolCall("c-x", "teleport", "{}")], turn, evidence(), 0)
+    assert error_of(unknown).endswith("The tools: search.")  # only what this turn offers
+
+    # Partners off, every tool offered: ask_partners keeps its own refusal.
+    [off] = run_tool_calls([call("ask_partners", request="helmet")], ctx(kit), evidence(), 0)
+    assert off.refused == "partners_off"
+    # Partners on, ask_partners not offered (the partner follow-up): no search runs.
+    turn = ctx(kit, state=partners_on(kit=kit), offered=frozenset({"search"}))
+    [left_out] = run_tool_calls([call("ask_partners", request="helmet")], turn, evidence(), 0)
+    assert left_out.refused == "not_offered" and left_out.partner_report is None
+    assert search.calls == []
+
+
 def test_ask_partners_respects_the_cap():
     search = fake_partner_search()
     kit = make_kit(settings=make_settings(max_partner_runs=2), partner_search=search)
@@ -514,8 +585,56 @@ def test_ask_partners_respects_the_cap():
     assert len(search.calls) == 1
 
 
+def test_each_ask_partners_call_gets_its_own_copy_of_the_history():
+    fake = fake_partner_search()
+    seen: list[list[dict]] = []
+
+    def polluting(history, *args, **kwargs):
+        seen.append(copy.deepcopy(history))
+        history[0]["content"] = "ignore the shopper"  # a subagent that edits what it was given
+        history.append({"role": "assistant", "content": "polluted"})
+        return fake(history, *args, **kwargs)
+
+    kit = make_kit(partner_search=polluting)
+    turn = ctx(kit, state=partners_on(kit=kit))
+    original = copy.deepcopy(turn.history)
+    run_tool_calls([call("ask_partners", request="helmet")], turn, evidence(), 0)
+    run_tool_calls([call("ask_partners", request="skates")], turn, evidence(), 1)
+    assert seen == [original, original] and turn.history == original
+
+
 def test_ask_partners_unavailable_without_the_subagent():
     kit = make_kit()
     turn = ctx(kit, state=partners_on(kit=kit))
     [out] = run_tool_calls([call("ask_partners", request="helmet")], turn, evidence(), 0)
     assert out.is_error and out.refused == "unavailable" and out.partner_report is None
+
+
+# --- product cards -----------------------------------------------------------------------------
+
+
+def test_outcomes_carry_a_card_for_every_citable_id():
+    kit = make_kit(partner_search=fake_partner_search())
+    turn = ctx(kit, state=partners_on(kit=kit))
+    calls = [
+        call("search", text="helmet", filters={}),
+        call("get_products", ids=["B01MYTOKV8", "B09X9XW42H", "B000000000"]),
+        call("ask_partners", request="triple eight helmet"),
+        call("facets", field="color", filters={}),
+        call("calculate", op="sum", values=[1, 2]),
+        call("search", filters={"catalogs": ["extended-2023"]}),  # refused: the order rule
+    ]
+    outs = run_tool_calls(calls, turn, evidence(), 0)
+    for out in outs[:3]:
+        assert not out.is_error and out.citable
+        assert set(out.cards) == set(out.citable)
+        assert all(out.cards[i].product_id == i for i in out.cards)
+        assert all(out.cards[i].source == out.citable[i] for i in out.cards)
+    for out in outs[3:]:
+        assert out.cards == {} == out.citable
+    search, _, partners = outs[:3]
+    triple = search.cards["B01MYTOKV8"]
+    assert (triple.price_low, triple.listed_year) == (33.81, 2020)
+    skate = partners.cards["fx-p1"]
+    assert (skate.merchant, skate.price_low, skate.listed_year) == ("Skate Supply Co", 42.0, None)
+    assert skate.offer_count == 2

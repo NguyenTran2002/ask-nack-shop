@@ -26,6 +26,13 @@ def test_at_most_twenty_citations_and_no_unknown_fields():
         ChatMessage(role="system", content="q")
 
 
+def test_each_citation_is_a_bounded_id():
+    ChatMessage(role="assistant", content="a", citations=["x" * 200])
+    for bad in ["", "x" * 201]:
+        with pytest.raises(ValidationError):
+            ChatMessage(role="assistant", content="a", citations=[bad])
+
+
 def test_pressed_turns_are_empty_user_messages():
     assert ChatMessage(role="user", content="q").kind == "text"
     ChatMessage(role="user", content="", kind="checkout")

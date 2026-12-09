@@ -24,6 +24,7 @@ export interface Session {
   conv: Conversation; stage: Stage; order: Order | null; busy: boolean;
   draft: string; setDraft(text: string): void;
   photo: PreparedPhoto | null; photoError: string | null;
+  preparing: boolean;                                 // a photo the shopper attached is still being prepared
   attachPhoto(file: Blob): Promise<void>; removePhoto(): void;
   send(): void;                                       // the draft and attached photo as a typed turn
   sendExample(ex: Example): Promise<void>;            // fetches ex.photo (BASE_URL-relative) when set, then sends
@@ -62,6 +63,7 @@ export function useSession(opts: SessionOptions = {}): Session {
   const draftCell = useCell("");
   const photoCell = useCell<PreparedPhoto | null>(null);
   const errorCell = useCell<string | null>(null);
+  const preparingCell = useCell(false);
 
   const generation = useRef(0);              // bumped by every reset and by unmount
   const attachToken = useRef(0);             // the newest photo preparation; older ones are dropped
@@ -144,6 +146,7 @@ export function useSession(opts: SessionOptions = {}): Session {
     function resetConversation() {
       generation.current++;
       attachToken.current++;
+      preparingCell.set(false);
       controller.current?.abort();
       controller.current = null;
       clearTimers();
@@ -164,6 +167,7 @@ export function useSession(opts: SessionOptions = {}): Session {
         if (refusal) return errorCell.set(refusal);
         errorCell.set(null);
         const token = ++attachToken.current;
+        preparingCell.set(true);
         try {
           const photo = await (o().prepare ?? preparePhoto)(file);
           if (token !== attachToken.current) return URL.revokeObjectURL(photo.preview); // replaced or reset meanwhile
@@ -173,11 +177,14 @@ export function useSession(opts: SessionOptions = {}): Session {
           if (old && !inUse(old.preview)) revoke(old.preview);
         } catch (e) {
           if (token === attachToken.current) errorCell.set(e instanceof PhotoError ? e.message : UNREADABLE);
+        } finally {
+          if (token === attachToken.current) preparingCell.set(false); // a newer attach or a removal owns the flag now
         }
       },
 
       removePhoto() {
         attachToken.current++; // a photo still being prepared is dropped too
+        preparingCell.set(false);
         const old = photoCell.ref.current;
         photoCell.set(null);
         errorCell.set(null);
@@ -300,7 +307,7 @@ export function useSession(opts: SessionOptions = {}): Session {
   const { dispose: _dispose, ...api } = actions;
   return {
     conv: convCell.value, stage: stageCell.value, order: orderCell.value, busy: isBusy(convCell.value),
-    draft: draftCell.value, photo: photoCell.value, photoError: errorCell.value,
+    draft: draftCell.value, photo: photoCell.value, photoError: errorCell.value, preparing: preparingCell.value,
     ...api,
   };
 }

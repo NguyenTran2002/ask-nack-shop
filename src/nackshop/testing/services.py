@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from nackshop.agent.cards import ColorTable
 from nackshop.agent.services import PartnerSearchFn, PriceStatsFn, Services
 from nackshop.agent.state import StateSigner
 from nackshop.config import Settings
@@ -47,10 +48,10 @@ def make_kit(
     partner_search: PartnerSearchFn | None = None,
     partner_catalog: PartnerCatalog | None = None,
 ) -> Kit:
-    """A kit on `fixture_retriever()`, a `ScriptedLLM` playing `replies`, an in-memory ledger and
-    a signer on the settings' state secret (`make_settings()` when none are given). With a
-    `partner_search` and no `partner_catalog`, the catalog is a `FakePartnerCatalog` over the
-    fixture partner products, so partner search is wired up."""
+    """A kit on `fixture_retriever()`, a `ScriptedLLM` playing `replies`, an in-memory ledger, a
+    signer on the settings' state secret (`make_settings()` when none are given) and a color
+    table over the fixture colors. With a `partner_search` and no `partner_catalog`, the catalog
+    is a `FakePartnerCatalog` over the fixture partner products, so partner search is wired up."""
     settings = settings or make_settings()
     llm = ScriptedLLM(list(replies))
     ledger = InMemoryLedger()
@@ -65,6 +66,7 @@ def make_kit(
         partner_search=partner_search,
         partner_catalog=partner_catalog,
         retriever_kind="fixture",
+        colors=ColorTable.from_records(fixture_colors()),
     )
     return Kit(services=services, settings=settings, llm=llm, ledger=ledger)
 

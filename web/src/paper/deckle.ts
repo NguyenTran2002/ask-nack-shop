@@ -18,15 +18,27 @@ function rng(seed: number): () => number {
   };
 }
 
-/** `polygon(…)` with `n + 1` points per side, each pulled in from the edge by up to `amp` px. */
-export function deckle(seed: number, amp = DECKLE_SMALL, n = 64): string {
+/** The mockup's points per side, for every piece. */
+const POINTS = 64;
+/** The spacing of the large sheet's top edge in the mockup (440 px over 64 steps): no side of a large piece is torn coarser. */
+const DECKLE_STEP = 440 / POINTS;
+
+/** Points per side for a piece `width` × `height` px: the mockup's 64, or more on a side long enough to need them. */
+export function decklePoints(width: number, height: number): { x: number; y: number } {
+  const per = (length: number) => Math.max(POINTS, Math.round(length / DECKLE_STEP));
+  return { x: per(width), y: per(height) };
+}
+
+/** `polygon(…)` with `nx + 1` points along the top and bottom and `ny + 1` down each side, each pulled in from the edge
+ *  by up to `amp` px. With 64 a side it draws the mockup's edge for the seed. */
+export function deckle(seed: number, amp = DECKLE_SMALL, nx = POINTS, ny = nx): string {
   const r = rng(seed);
   const pts: string[] = [];
   const j = () => (r() * amp).toFixed(2);
-  const at = (i: number) => ((i / n) * 100).toFixed(2);
-  for (let i = 0; i <= n; i++) pts.push(`${at(i)}% ${j()}px`);
-  for (let i = 0; i <= n; i++) pts.push(`calc(100% - ${j()}px) ${at(i)}%`);
-  for (let i = n; i >= 0; i--) pts.push(`${at(i)}% calc(100% - ${j()}px)`);
-  for (let i = n; i >= 0; i--) pts.push(`${j()}px ${at(i)}%`);
+  const at = (i: number, n: number) => ((i / n) * 100).toFixed(2);
+  for (let i = 0; i <= nx; i++) pts.push(`${at(i, nx)}% ${j()}px`);
+  for (let i = 0; i <= ny; i++) pts.push(`calc(100% - ${j()}px) ${at(i, ny)}%`);
+  for (let i = nx; i >= 0; i--) pts.push(`${at(i, nx)}% calc(100% - ${j()}px)`);
+  for (let i = ny; i >= 0; i--) pts.push(`${j()}px ${at(i, ny)}%`);
   return `polygon(${pts.join(",")})`;
 }

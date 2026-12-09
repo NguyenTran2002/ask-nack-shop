@@ -48,7 +48,11 @@ export function errorFromStatus(status: number): ApiEvent {
 
 const isAbort = (e: unknown) => e instanceof DOMException ? e.name === "AbortError" : (e as { name?: string })?.name === "AbortError";
 
-/** POST the turn and call `onEvent` for every server-sent event, in order. Never throws. */
+/**
+ * POST the turn and call `onEvent` for every server-sent event, in order. Network failures and
+ * aborts are reported as a quiet outcome or one `network` error event, never thrown; an exception
+ * thrown by `onEvent` itself is the caller's bug and propagates (the stream is cancelled first).
+ */
 export async function streamTurn(
   req: TurnRequest,
   onEvent: (e: ApiEvent) => void,
@@ -57,32 +61,45 @@ export async function streamTurn(
 ): Promise<StreamOutcome> {
   const doFetch = opts.fetch ?? fetch;
   const apiUrl = opts.apiUrl ?? API_URL;
+  const failed = (e: unknown): StreamOutcome => {
+    if (signal.aborted || isAbort(e)) return "aborted";
+    onEvent({ type: "error", code: "network", message: e instanceof Error ? e.message : "network error" });
+    return "ended";
+  };
+  let r: Response;
   try {
-    const r = await doFetch(`${apiUrl}/api/${req.endpoint}`, {
+    r = await doFetch(`${apiUrl}/api/${req.endpoint}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(req.body),
       signal,
     });
-    if (!r.body || !(r.headers.get("content-type") ?? "").startsWith("text/event-stream")) {
-      onEvent(errorFromStatus(r.status));
-      return "ended";
-    }
-    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  } catch (e) {
+    return failed(e);
+  }
+  if (!r.body || !(r.headers.get("content-type") ?? "").startsWith("text/event-stream")) {
+    onEvent(errorFromStatus(r.status));
+    return "ended";
+  }
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  try {
     let buffer = "";
     for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      const parsed = parseSse(buffer + value);
+      let chunk: ReadableStreamReadResult<string>;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        return failed(e);
+      }
+      if (chunk.done) break;
+      const parsed = parseSse(buffer + chunk.value);
       buffer = parsed.rest;
       for (const e of parsed.events) onEvent(e);
     }
     for (const e of parseSse(buffer + "\n\n").events) onEvent(e);
     return "ended";
-  } catch (e) {
-    if (signal.aborted || isAbort(e)) return "aborted";
-    onEvent({ type: "error", code: "network", message: e instanceof Error ? e.message : "network error" });
-    return "ended";
+  } finally {
+    reader.cancel().catch(() => {}); // a no-op after a clean end; frees the connection when onEvent threw
   }
 }
 

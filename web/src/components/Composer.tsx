@@ -1,8 +1,12 @@
-// The message box with its photo, Partners and Checkout controls. Minimal body: the look comes later.
-import { useRef } from "react";
+// The message box: a strip of washi along the bottom of the page with the photo button, the photo chip, the
+// question, and the Partners and Checkout pills (styles/composer.css). Enter sends.
+import { useCallback, useId, useRef, type Ref } from "react";
 import type { MessageKind } from "../api/types";
+import { Paper } from "../paper/Paper";
 import type { PreparedPhoto } from "../photo";
 import type { SheetTab } from "../state/conversation";
+import "../styles/composer.css";
+import { CameraIcon, CloseIcon } from "./Icons";
 
 export interface ComposerProps {
   draft: string; onDraft: (text: string) => void; onSend: () => void;
@@ -13,25 +17,59 @@ export interface ComposerProps {
   inputRef: React.Ref<HTMLInputElement>;
   /** Added by Task 5 (ruling R1): a typed question has been answered, so Partners can search. */
   partnersReady: boolean;
+  /** Added by Task 7: a photo the shopper attached is still being prepared, so Enter waits for it. */
+  preparing: boolean;
+}
+
+const MAX_CHARS = 2000;
+const COUNT_FROM = 1800;
+const PARTNERS_TITLE = "Search partner merchants live. Your photo, if any, goes to Shopify’s catalog search.";
+const PARTNERS_FIRST = "Ask NACK something first";
+/** The mockup's deckle seed for the composer (its eleventh torn piece, `17 + 10 * 37`). */
+const COMPOSER_SEED = 387;
+
+const thousands = (n: number) => n.toLocaleString("en-US");
+
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
+  if (typeof ref === "function") ref(value);
+  else if (ref) ref.current = value;
 }
 
 export function Composer(p: ComposerProps) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const textRef = useRef<HTMLInputElement | null>(null);
+  const { inputRef } = p;
+  const setTextRef = useCallback((el: HTMLInputElement | null) => {
+    textRef.current = el;
+    assignRef(inputRef, el);
+  }, [inputRef]);
+  const noteId = useId();
+
+  const { replay } = p;
+  /** A control waits while a turn is working, and in a replay unless it is the step the recording plays next. */
+  const waits = (kind: MessageKind) => p.busy || (replay !== null && replay.next !== kind);
+  const typedWaits = waits("text") || p.preparing;
+  const partnersWaits = waits("partners");
+  const checkoutWaits = waits("checkout");
+  // The pill's state for assistive tech, as a description, so its name stays "Partners".
+  const partnersNote = !p.partnersReady ? PARTNERS_FIRST : p.partnersOn ? "Partners are on" : null;
+  const nudge = p.nudgePartners && p.partnersReady && !p.busy;
+  const chars = replay ? 0 : p.draft.length;
+
   return (
-    <form
+    <Paper
+      as="form"
+      seed={COMPOSER_SEED}
       className="composer"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!p.busy) p.onSend();
+        if (!typedWaits) p.onSend();
       }}
     >
-      {p.photoError && <p className="photo-error" role="alert">{p.photoError}</p>}
-      {p.photo && (
-        <span className="photo-chip">
-          <img src={p.photo.preview} alt="Your photo" width={40} height={40} />
-          <button type="button" onClick={p.onRemovePhoto}>Remove photo</button>
-        </span>
-      )}
+      {p.photoError && <p className="c-error" role="alert">{p.photoError}</p>}
+      <button type="button" className="c-photo" aria-label="Add a photo" onClick={() => fileRef.current?.click()}>
+        <CameraIcon />
+      </button>
       <input
         ref={fileRef}
         type="file"
@@ -44,35 +82,66 @@ export function Composer(p: ComposerProps) {
           if (file) p.onPhoto(file);
         }}
       />
-      <button type="button" className="attach" onClick={() => fileRef.current?.click()}>Attach photo</button>
+      {(p.photo || p.preparing) && (
+        <span className="c-chip" aria-busy={p.preparing || undefined}>
+          {/* The mount stays while the photo is prepared; each new photo soaks into it. */}
+          <span className="c-chip-mount">{p.photo && <img key={p.photo.preview} src={p.photo.preview} alt="Your photo" />}</span>
+          <button
+            type="button"
+            className="c-chip-remove"
+            aria-label="Remove photo"
+            onClick={() => {
+              p.onRemovePhoto();
+              textRef.current?.focus(); // the button is about to go; keep the shopper in the message
+            }}
+          >
+            <CloseIcon size={10} strokeWidth={2} />
+          </button>
+        </span>
+      )}
       <input
-        ref={p.inputRef}
+        ref={setTextRef}
         type="text"
         aria-label="Message NACK"
         placeholder="Ask about any product…"
-        maxLength={2000}
+        maxLength={MAX_CHARS}
         autoComplete="off"
-        value={p.draft}
+        enterKeyHint="send"
+        readOnly={replay !== null}
+        value={replay ? replay.hint : p.draft}
         onChange={(e) => p.onDraft(e.target.value)}
       />
-      <button
-        type="button"
-        className="pill-partners"
-        data-on={p.partnersOn || undefined}
-        data-open={p.sheetTab === "partners" || undefined}
-        disabled={!p.partnersReady}
-        aria-disabled={p.busy || undefined}
-        title={p.partnersReady ? "Search partner merchants live. Your photo, if any, goes to Shopify’s catalog search." : "Ask NACK something first"}
-        onClick={p.onPartners}
-      >
-        Partners
-      </button>
-      {p.showCheckout && (
-        <button type="button" className="pill-checkout" data-open={p.sheetTab === "cart" || undefined} aria-disabled={p.busy || undefined} onClick={p.onCheckout}>
-          Checkout
+      {chars >= COUNT_FROM && <span className="c-count">{`${thousands(chars)} / ${thousands(MAX_CHARS)}`}</span>}
+      <div className="pills">
+        <button
+          type="button"
+          className="pill pill-partners"
+          data-on={p.partnersOn || undefined}
+          data-open={p.sheetTab === "partners" || undefined}
+          data-cue={replay?.next === "partners" || undefined}
+          data-nudge={nudge || undefined}
+          disabled={!p.partnersReady}
+          aria-disabled={partnersWaits || undefined}
+          aria-describedby={partnersNote ? noteId : undefined}
+          title={p.partnersReady ? PARTNERS_TITLE : PARTNERS_FIRST}
+          onClick={() => !partnersWaits && p.onPartners()}
+        >
+          Partners
         </button>
-      )}
-      <button type="submit" className="send" aria-disabled={p.busy || undefined}>Send</button>
-    </form>
+        {p.showCheckout && (
+          <button
+            type="button"
+            className="pill pill-checkout"
+            data-open={p.sheetTab === "cart" || undefined}
+            data-cue={replay?.next === "checkout" || undefined}
+            aria-disabled={checkoutWaits || undefined}
+            onClick={() => !checkoutWaits && p.onCheckout()}
+          >
+            Checkout
+          </button>
+        )}
+      </div>
+      {partnersNote && <span id={noteId} className="visually-hidden">{partnersNote}</span>}
+    </Paper>
   );
 }

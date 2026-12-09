@@ -33,7 +33,12 @@ class Api:
     traces: TraceStore
 
     def post(self, path: str, *texts: str, **body):
-        return self.client.post(path, json={"messages": msgs(*texts), **body})
+        """`texts` as alternating messages; a `/api/partners` request ends with the Partners
+        press, as the web client sends it."""
+        messages = msgs(*texts)
+        if path == "/api/partners":
+            messages.append({"role": "user", "content": "", "kind": "partners"})
+        return self.client.post(path, json={"messages": messages, **body})
 
     def chat(self, *texts: str, **body):
         return self.post("/api/chat", *texts, **body)

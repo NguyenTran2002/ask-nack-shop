@@ -26,12 +26,23 @@
 @keyframes seal-press { 0% { opacity: 0; transform: rotate(-5deg) translateY(-8px) scale(1.4); } 70% { opacity: .95; transform: rotate(-5deg) scale(.95); } 100% { opacity: .9; transform: rotate(-5deg) scale(1); } }
 @keyframes seal-bloom { 0% { opacity: .55; transform: rotate(-5deg) scale(1); } 100% { opacity: 0; transform: rotate(-5deg) scale(1.32); } }
 @keyframes dip { 0% { transform: scale(1); } 35% { transform: scale(.993); } 100% { transform: scale(1); } }
+/* a pressed button's stamp in the thread: the seal's press, resting at the stamp's own tilt (--tilt, about -2°) */
+@keyframes stamp-press { 0% { opacity: 0; transform: rotate(var(--tilt, -2deg)) translateY(-8px) scale(1.4); } 70% { opacity: .95; transform: rotate(var(--tilt, -2deg)) scale(.95); } 100% { opacity: .9; transform: rotate(var(--tilt, -2deg)) scale(1); } }
 
 /* the return after Continue chatting: the sheet lifts away, a fresh page inks in */
 @keyframes lift-away { 0% { transform: none; opacity: 1; filter: none; }
   100% { transform: translate(-18px, -64px) rotate(-3.5deg) scale(1.04); opacity: 0; filter: blur(1.5px) drop-shadow(0 50px 40px rgba(var(--sh), .1)); } }
 @keyframes settle { from { opacity: 0; transform: translateY(16px) rotate(2.2deg); } to { opacity: 1; transform: none; } }
 @keyframes rise { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+
+/* a tag or a note laid under the answer: `settle`, but it comes to rest at the piece's own angle (no `to` keyframe,
+   so it ends on the element's own transform) */
+@keyframes settle-rest { from { opacity: 0; transform: translateY(16px) rotate(2.2deg); } }
+/* `soak` to the element's own opacity (no `to` keyframe): a control that appears disabled inks in to its dimmed state */
+@keyframes soak-rest { from { opacity: 0; filter: blur(5px); } }
+/* `soak` for a paper piece: the blur follows its two drop shadows, so the filter interpolates and the shadow stays */
+@keyframes paper-soak { from { opacity: 0;
+  filter: drop-shadow(0 1px .5px rgba(var(--sh), var(--sh-1))) drop-shadow(0 8px 18px rgba(var(--sh), var(--sh-2))) blur(5px); } }
 
 /* Motion off: the system's reduced motion or the page's `rm` class run everything in 1 ms (so end states and
    animationend still happen); `still` (screenshots) stops it outright. */

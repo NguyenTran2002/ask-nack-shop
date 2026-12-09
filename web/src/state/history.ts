@@ -21,14 +21,17 @@ export function toMessages(turns: Turn[]): ChatMessage[] {
   });
 }
 
+/** What the API counts toward its history limit (`_history_chars`): the text and every citation string. */
+const messageChars = (m: ChatMessage) => m.content.length + (m.citations ?? []).reduce((n, c) => n + c.length, 0);
+
 /** Drop the oldest messages (whole pairs: the front is always a user message) until both limits hold; the last message always stays. */
 export function trimHistory(messages: ChatMessage[], maxMessages = MAX_HISTORY, maxChars = MAX_HISTORY_CHARS): ChatMessage[] {
   const last = messages.length - 1;
   let start = 0;
-  let chars = messages.reduce((n, m) => n + m.content.length, 0);
+  let chars = messages.reduce((n, m) => n + messageChars(m), 0);
   while (start < last && (messages.length - start > maxMessages || chars > maxChars)) {
-    chars -= messages[start++].content.length;
-    while (start < last && messages[start].role !== "user") chars -= messages[start++].content.length;
+    chars -= messageChars(messages[start++]);
+    while (start < last && messages[start].role !== "user") chars -= messageChars(messages[start++]);
   }
   return messages.slice(start);
 }

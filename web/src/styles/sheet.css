@@ -1,0 +1,92 @@
+/* The side sheet (Sheet.tsx): one large washi sheet at the right, for partner offers or the cart. Closed, it waits off
+   the page to the right, tipped 5° about its top right corner, and is hidden once it has gone; opened, it drifts in and
+   settles flat (1.05 s soak) while the thread and the composer slide left by half its width plus 10 px (their 0.8 s
+   soak transitions are in thread.css and composer.css). Below 1,180 px the shift is 0 (tokens.css) and the sheet lies
+   over the thread. Ported from the mockup: CSS 156–166, 179–193 and 266–268, markup 441–465. */
+
+.sheet { position: absolute; top: 16px; right: 16px; bottom: 16px; width: var(--sheet-w); z-index: 8; display: flex; flex-direction: column;
+  visibility: hidden; opacity: 0; transform: translateX(calc(100% + 60px)) rotate(5deg); transform-origin: 100% 0;
+  transition: transform 1.05s var(--soak), opacity .35s var(--lift) .45s, visibility 0s linear 1.05s; }
+.sheet[data-open] { transform: none; visibility: visible; opacity: 1; transition: transform 1.05s var(--soak), opacity 0s, visibility 0s; }
+/* Tipped about its top right, the waiting sheet's bottom left corner still reaches 26 px onto the page. Leaving, the sheet
+   is almost all off by .45 s; that corner then fades (.35 s lift) instead of vanishing when the sheet is hidden. */
+
+/* The open sheet makes room: the thread and the composer, its pills with it, move left. */
+.stage[data-sheet] .thread, .stage[data-sheet] .composer { translate: var(--shift) 0; }
+
+/* Inside the sheet: a panel per kind of content. A panel's head row (title, chip, Close) and its foot stay put; only the
+   body between them scrolls, with no scrollbar. */
+.sheet-inner { position: relative; z-index: 1; display: flex; flex-direction: column; height: 100%; padding: 30px 32px 28px; }
+
+/* A panel fills the sheet, so its foot sits at the bottom. One that a tab brings in soaks in (0.5 s soak). */
+.sheet-panel { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.sheet-panel[hidden] { display: none; }
+.sheet-panel[data-enter] { animation: soak .5s var(--soak) backwards; }
+
+.sheet-head { flex: none; display: flex; align-items: center; gap: 10px; }
+.sheet-head h2 { flex: 1; font: 600 24px/1 var(--serif); }
+.sheet-panel h2:focus { outline: none; } /* focus lands here when the sheet opens: a place to start reading, not a control */
+.chip { font: 400 12px/1 var(--sans); color: var(--accent); }
+.sheet-close { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; color: var(--ink2); transition: background .3s; }
+.sheet-close:hover { background: var(--accent-2); }
+.sheet-close svg { display: block; }
+
+/* The body scrolls between the head and the foot. Its top padding is the mockup's 14 px from the head to the lede; it
+   reaches 10 px past the sheet's text on each side so a focus ring is never clipped. Content that scrolls past either
+   edge fades into that padding instead of stopping at a hard line; at rest the faded bands are empty, so nothing that
+   fits is touched. */
+.sheet-body { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-width: none; margin: 0 -10px; padding: 14px 10px 16px;
+  -webkit-mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 16px), transparent);
+  mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 16px), transparent); }
+.sheet-body::-webkit-scrollbar { display: none; }
+.sheet-lede { margin: 0 0 22px; font: 400 13.5px/1.6 var(--sans); color: var(--ink2); overflow-wrap: anywhere; }
+.lede-lead { color: var(--ink3); }
+.sheet-foot { flex: none; padding-top: 12px; font: 400 11.5px/1.5 var(--sans); color: var(--ink3); }
+
+/* With both a report and a cart, the tab row is the title: the two names set like the heading, the open one in ink and
+   the other in quiet ink, with a short stroke of verdigris under the open one (so the choice is not shown by color
+   alone). The names soak in when the second kind of content arrives; the stroke soaks in as a tab is chosen. */
+.sheet-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 18px; animation: soak .5s var(--soak) backwards; }
+.sheet-tab { position: relative; padding: 4px; margin: -4px; border-radius: 4px; font: 600 24px/1 var(--serif); color: var(--ink3);
+  white-space: nowrap; transition: color .3s; }
+.sheet-tab:hover { color: var(--ink2); }
+.sheet-tab[aria-selected="true"] { color: var(--ink); }
+.sheet-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 5px; bottom: -7px; width: 18px; height: 2px;
+  border-radius: 46% 54% 50% 50%; background: var(--accent); animation: soak .5s var(--soak) backwards; }
+
+/* Keyboard focus on a tab or a merchant link: a soft verdigris ring with a little room around the words. */
+.sheet-tab:focus-visible, .offer a.m:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-2), 0 0 0 1px var(--accent); }
+
+/* Partner offers (PartnerOffers.tsx): one group per product, ruled off from the one before. */
+.offer-group { padding: 18px 0; border-top: 1px solid var(--line); }
+.og-head { display: grid; grid-template-columns: 56px 1fr; gap: 14px; align-items: center; }
+.og-head h3 { font: 500 15px/1.35 var(--serif); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.og-head p { margin-top: 3px; font: 400 12px/1 var(--sans); color: var(--ink3); }
+/* The photo on its white mount; it soaks in once it has arrived. A missing one is a square of washi (photo.css). */
+.og-head .og-photo { width: 56px; height: 56px; }
+.og-head img.og-photo { object-fit: contain; background: var(--mount); padding: 4px; }
+.og-head img.og-photo:not([data-loaded]) { opacity: 0; }
+.og-head img.og-photo[data-loaded] { animation: soak .6s var(--soak) backwards; }
+
+/* The spread of the offers' prices: a hairline with a drop of verdigris at each price, the lowest and highest beneath. */
+.range { position: relative; height: 22px; margin: 16px 2px 6px; }
+.range::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line); }
+.range i { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--accent); }
+.range-ends { display: flex; justify-content: space-between; font: 400 11px/1 var(--sans); color: var(--ink3); }
+
+/* An offer: the merchant (a link out, with a small arrow) and the price today on one line, its condition beneath. */
+.offers { margin-top: 10px; }
+.offer { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline; padding: 9px 0; font-size: 13px; }
+.offer .m { justify-self: start; font-weight: 500; overflow-wrap: anywhere; }
+.offer a.m { margin: -2px -4px; padding: 2px 4px; border-radius: 4px; color: inherit; text-decoration-line: underline;
+  text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 3px; transition: text-decoration-color .3s; }
+.offer a.m:hover { text-decoration-color: var(--accent); }
+.m-out { display: inline-block; margin-left: 5px; color: var(--accent); vertical-align: 1px; transition: translate .4s var(--soak); }
+.offer a.m:hover .m-out { translate: 1.5px -1.5px; }
+.o-cost { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.offer .o-price { font: 600 15px/1 var(--serif); }
+.offer .year { color: var(--ink3); } /* "today": quieter in the sheet, where every price says it */
+.offer .o-meta { grid-column: 1 / -1; font-size: 11.5px; color: var(--ink3); }
+.o-cond + .inferred { margin-left: 6px; }
+.offers-none { padding: 18px 0; border-top: 1px solid var(--line); font: 400 13.5px/1.6 var(--sans); color: var(--ink3); }

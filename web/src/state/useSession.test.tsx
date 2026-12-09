@@ -274,6 +274,29 @@ describe("photos in the composer", () => {
     expect(s().photo).not.toBeNull();
   });
 
+  test("preparing is true while a photo is being prepared, until it is ready or removed", async () => {
+    const { s } = setup();
+    let finish!: (photo: PreparedPhoto) => void;
+    fakePrepare.mockImplementationOnce(() => new Promise<PreparedPhoto>((resolve) => (finish = resolve)));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = s().attachPhoto(pngFile());
+    });
+    expect(s().preparing).toBe(true);
+    await act(async () => {
+      finish({ preview: "blob:ready", data: "READY", width: 800, height: 600 });
+      await pending;
+    });
+    expect(s().preparing).toBe(false);
+    expect(s().photo?.preview).toBe("blob:ready");
+
+    fakePrepare.mockImplementationOnce(() => new Promise<PreparedPhoto>(() => {}));
+    act(() => void s().attachPhoto(pngFile()));
+    expect(s().preparing).toBe(true);
+    act(() => s().removePhoto());
+    expect(s().preparing).toBe(false);
+  });
+
   test("a replaced photo's preview is revoked; removing one revokes it too", async () => {
     const { s } = setup();
     await act(() => s().attachPhoto(pngFile()));

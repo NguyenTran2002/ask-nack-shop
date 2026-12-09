@@ -3,6 +3,8 @@
 import type { ApiEvent, Cart, ChatMessage, MessageKind, ProductCard, SignedPartnerReport, UiErrorCode } from "../api/types";
 
 export type SheetTab = "partners" | "cart";
+/** Who opened the sheet last: NACK (a report or cart arriving in a turn) or the shopper (a pill or a tab). */
+export type SheetOpener = "nack" | "shopper";
 export interface TurnPhoto { preview: string; data: string } // object URL for the slip; base64 JPEG (no prefix) for the request
 export interface Step { label: string; callId?: string; tool?: string; args?: Record<string, unknown>; summary?: string; done: boolean }
 /** The sheets' content as it was when a turn was sent: what a failed turn puts back (its state token never arrived). */
@@ -20,6 +22,10 @@ export interface Conversation {
   report: SignedPartnerReport | null; reportTurnId: string | null;
   cart: Cart | null; cartTurnId: string | null;
   sheet: { open: boolean; tab: SheetTab };
+  /** Who last opened or changed the sheet; NACK's changes never take the shopper's focus. */
+  sheetBy: SheetOpener;
+  /** How many times NACK has opened or changed the sheet in this conversation: each one is said aloud once. */
+  sheetNews: number;
 }
 export type Action =
   | { type: "send"; turn: { id: string; kind: MessageKind; text: string; photo?: TurnPhoto } }
@@ -33,7 +39,7 @@ export type Action =
 export const initialConversation: Conversation = {
   turns: [], state: null, partnersOn: false,
   report: null, reportTurnId: null, cart: null, cartTurnId: null,
-  sheet: { open: false, tab: "partners" },
+  sheet: { open: false, tab: "partners" }, sheetBy: "shopper", sheetNews: 0,
 };
 
 const snapshot = (c: Conversation): SheetContent => ({
@@ -56,6 +62,10 @@ function fail(conv: Conversation, turn: Turn, error: { code: UiErrorCode; messag
   const empty = next.sheet.tab === "partners" ? next.report === null : next.cart === null;
   return empty && next.sheet.open ? { ...next, sheet: { ...next.sheet, open: false } } : next;
 }
+
+/** NACK opens the sheet on `tab`: a change the shopper hears about, not one that moves their focus. */
+const byNack = (tab: SheetTab, conv: Conversation): Pick<Conversation, "sheet" | "sheetBy" | "sheetNews"> =>
+  ({ sheet: { open: true, tab }, sheetBy: "nack", sheetNews: conv.sheetNews + 1 });
 
 function applyEvent(conv: Conversation, turn: Turn, event: ApiEvent): Conversation {
   switch (event.type) {
@@ -85,9 +95,9 @@ function applyEvent(conv: Conversation, turn: Turn, event: ApiEvent): Conversati
     case "suggest_partners":
       return change(conv, turn.id, (t) => ({ ...t, suggestPartners: event.reason }));
     case "partner_report":
-      return { ...conv, report: event.report, reportTurnId: turn.id, sheet: { open: true, tab: "partners" } };
+      return { ...conv, report: event.report, reportTurnId: turn.id, ...byNack("partners", conv) };
     case "cart":
-      return { ...conv, cart: event.cart, cartTurnId: turn.id, sheet: { open: true, tab: "cart" } };
+      return { ...conv, cart: event.cart, cartTurnId: turn.id, ...byNack("cart", conv) };
     case "state":
       return { ...conv, state: event.state, partnersOn: conv.partnersOn || turn.kind === "partners" };
     case "done":
@@ -116,7 +126,7 @@ export function reduce(conv: Conversation, action: Action): Conversation {
     case "remove":
       return { ...conv, turns: conv.turns.filter((t) => t.id !== action.id) };
     case "sheet":
-      return { ...conv, sheet: { open: action.open, tab: action.tab ?? conv.sheet.tab } };
+      return { ...conv, sheet: { open: action.open, tab: action.tab ?? conv.sheet.tab }, sheetBy: "shopper" };
     case "reset":
       return initialConversation;
   }

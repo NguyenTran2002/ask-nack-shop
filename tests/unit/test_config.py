@@ -52,7 +52,7 @@ def test_routing_and_limit_defaults():
         4096,
         1024,
     )
-    assert (s.max_state_bytes, s.max_request_bytes) == (262_144, 8_000_000)
+    assert (s.max_state_bytes, s.max_request_bytes) == (1_048_576, 8_000_000)
     assert (s.rate_per_day, s.budget_refresh_s) == (600, 60)
     assert s.timezone == "America/Chicago"
 

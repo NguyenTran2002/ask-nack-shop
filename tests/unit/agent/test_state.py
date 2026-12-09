@@ -8,6 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from nackshop.agent.state import ConversationState, StateError, StateSigner
+from nackshop.contracts.cards import ProductCard
+from nackshop.contracts.cart import Cart, CartLine
 from nackshop.contracts.partners import (
     PartnerOffer,
     PartnerProduct,
@@ -40,6 +42,35 @@ def make_report(price: float = 99.95) -> PartnerReport:
         text="One lamp found.",
         created_at=datetime(2026, 12, 8, 12, 0, tzinfo=UTC),
         catalog_calls=1,
+    )
+
+
+def two_line_cart() -> Cart:
+    """2 x a 2020 helmet at 33.81 and 1 x a partner product at 42.00: 109.62."""
+    helmet = ProductCard(
+        product_id="B01MYTOKV8",
+        source="project-2020",
+        title="Triple Eight helmet",
+        price_low=33.81,
+        price_high=33.81,
+        price_raw="$33.81",
+        listed_year=2020,
+    )
+    lamp = ProductCard(
+        product_id="p1",
+        source="partner",
+        title="Desk lamp",
+        price_low=42.0,
+        price_high=42.0,
+        merchant="Acme",
+        offer_count=1,
+        condition="new",
+    )
+    return Cart.from_lines(
+        [
+            CartLine(card=helmet, quantity=2, unit_price=33.81, label="2020 listing"),
+            CartLine(card=lamp, quantity=1, unit_price=42.0, label="partner, today"),
+        ]
     )
 
 
@@ -247,3 +278,65 @@ def test_secret_never_appears_in_a_repr_or_str(signer):
     s = StateSigner(secret)
     for text in (repr(s), str(s), f"{s!r}"):
         assert secret.decode() not in text and repr(secret) not in text
+
+
+# --- the cart ----------------------------------------------------------------------------------
+
+
+def test_a_new_state_has_an_empty_cart():
+    assert ConversationState().cart == Cart() and Cart().subtotal == 0
+
+
+def test_a_token_signed_before_the_cart_still_verifies(signer):
+    body = ConversationState().model_dump(mode="json", exclude={"cart"})
+    assert "cart" not in body
+    assert signer.verify_state(sign_by_hand(SECRET, json.dumps(body)), max_bytes=MAX).cart == Cart()
+
+
+def test_cart_round_trips_in_the_token(signer):
+    state = ConversationState().with_partners_on(1).with_cart(two_line_cart())
+    token = signer.sign_state(state)
+    again = signer.verify_state(token, max_bytes=MAX)
+    assert again == state and again.cart == two_line_cart() and again.cart.subtotal == 109.62
+    assert signer.sign_state(again) == token
+
+
+def test_an_edited_cart_is_refused(signer):
+    token = signer.sign_state(ConversationState().with_cart(two_line_cart()))
+    payload, sig = token.split(".")
+    body = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    line = body["cart"]["lines"][0]
+    line["unit_price"] = line["card"]["price_low"] = line["card"]["price_high"] = 1.0
+    body["cart"]["subtotal"] = 44.0  # 2 x 1.00 + 42.00: a consistent, well-formed cart
+    edited = json.dumps(body)
+    with pytest.raises(StateError, match="signature"):
+        signer.verify_state(f"{b64(edited.encode())}.{sig}", max_bytes=MAX)
+    # Only the signature stops it: signed by the server, the same payload is a valid state.
+    assert signer.verify_state(sign_by_hand(SECRET, edited), max_bytes=MAX).cart.subtotal == 44.0
+
+
+def test_a_signed_cart_that_breaks_its_own_rules_is_refused(signer):
+    body = ConversationState().with_cart(two_line_cart()).model_dump(mode="json")
+    body["cart"]["subtotal"] = 1.0
+    with pytest.raises(StateError, match="payload"):
+        signer.verify_state(sign_by_hand(SECRET, json.dumps(body)), max_bytes=MAX)
+
+
+def test_with_cart_keeps_the_rest_of_the_state_and_validates(signer):
+    before = ConversationState().with_partners_on(1).with_report(signer.sign_report(make_report()))
+    after = before.with_cart(two_line_cart())
+    assert before.cart == Cart() and after.cart == two_line_cart()
+    assert after.partner_reports == before.partner_reports and after.partners_on_at == 1
+    assert after.conversation_id == before.conversation_id
+    assert after.with_cart(Cart()).cart == Cart()
+    with pytest.raises(ValidationError):
+        ConversationState().with_cart("nope")  # type: ignore[arg-type]
+
+
+def test_fits(signer):
+    state = ConversationState().with_cart(two_line_cart())
+    assert signer.fits(state, max_bytes=10**6)
+    assert not signer.fits(state, max_bytes=100)
+    size = signer.token_bytes(state)
+    assert size == len(signer.sign_state(state).encode("utf-8"))
+    assert signer.fits(state, max_bytes=size) and not signer.fits(state, max_bytes=size - 1)

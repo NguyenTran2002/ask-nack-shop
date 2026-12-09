@@ -8,7 +8,9 @@ import pytest
 from openai import OpenAI
 from pydantic import ValidationError
 
+from nackshop.contracts.cards import ProductCard
 from nackshop.contracts.cart import Cart
+from nackshop.contracts.chat import ChatMessage
 from nackshop.contracts.events import (
     CartEvent,
     CitationEvent,
@@ -258,6 +260,16 @@ def test_partner_report_holds_at_most_50_records():
         report(51)
 
 
+def test_a_partner_id_fits_in_a_citation():
+    # ChatMessage citations are 1 to 200 characters, so a partner ID can always come back as one.
+    product = partner_product()
+    longest = PartnerProduct(**(product.model_dump() | {"partner_id": "p" * 200}))
+    assert ChatMessage(role="assistant", content="a", citations=[longest.partner_id])
+    with pytest.raises(ValidationError):
+        PartnerProduct(**(product.model_dump() | {"partner_id": "p" * 201}))
+    assert set(longest.model_dump()) == set(product.model_dump())  # the shape is unchanged
+
+
 def test_partner_limits_defaults():
     limits = PartnerLimits()
     assert (limits.max_steps, limits.max_catalog_calls) == (6, 8)
@@ -308,13 +320,33 @@ def test_tool_schema_inlines_nested_models(model):
 
 # --- events --------------------------------------------------------------------------------
 
+CATALOG_CARD = ProductCard(
+    product_id="B07ABCDEF1",
+    source="project-2020",
+    title="Wooden train set",
+    price_low=24.99,
+    price_high=24.99,
+    price_raw="$24.99",
+    listed_year=2020,
+)
+PARTNER_CARD = ProductCard(
+    product_id="gid://shopify/p/1",
+    source="partner",
+    title="Wooden train set",
+    price_low=27.5,
+    price_high=27.5,
+    merchant="Toy Depot",
+    offer_count=1,
+    condition="new",
+)
+
 EVENTS = [
     StepEvent(label="Searching the catalog"),
     ToolCallEvent(call_id="c1", name="search", arguments={"text": "train", "k": 8}),
     ToolResultEvent(call_id="c1", name="search", summary="8 hits", product_ids=["B07ABCDEF1"]),
     TextEvent(delta="We carry "),
-    CitationEvent(product_id="B07ABCDEF1", catalog="project-2020"),
-    CitationEvent(product_id="gid://shopify/p/1", catalog="partner"),
+    CitationEvent(product_id="B07ABCDEF1", catalog="project-2020", card=CATALOG_CARD),
+    CitationEvent(product_id="gid://shopify/p/1", catalog="partner", card=PARTNER_CARD),
     SuggestPartnersEvent(reason="We don't carry that brand."),
     PartnerReportEvent(report=SignedPartnerReport(report=report(2), signature="sig")),
     CartEvent(cart=Cart()),
@@ -344,6 +376,22 @@ def test_every_event_type_is_covered():
         "done",
         "error",
     }
+
+
+def test_citation_card_must_match_the_citation():
+    for bad in [
+        dict(product_id="B07ABCDEF2", catalog="project-2020", card=CATALOG_CARD),
+        dict(product_id="B07ABCDEF1", catalog="extended-2023", card=CATALOG_CARD),
+        dict(product_id="B07ABCDEF1", catalog="partner", card=CATALOG_CARD),
+        dict(product_id="gid://shopify/p/1", catalog="project-2020", card=PARTNER_CARD),
+    ]:
+        with pytest.raises(ValidationError):
+            CitationEvent(**bad)
+    with pytest.raises(ValidationError):  # the card is required
+        CitationEvent(product_id="B07ABCDEF1", catalog="project-2020")
+    with pytest.raises(ValidationError):  # and checked when read back
+        good = CitationEvent(product_id="B07ABCDEF1", catalog="project-2020", card=CATALOG_CARD)
+        parse_event(good.model_dump() | {"product_id": "B07ABCDEF2"})
 
 
 def test_parse_event_rejects_an_unknown_type():

@@ -5,18 +5,31 @@ cleanly."""
 
 import base64
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import httpx
+import openai
 import pytest
 
+from nackshop.agent.cart import add_to_cart, resolve_card
 from nackshop.agent.checks import UNVERIFIED_MARK
-from nackshop.agent.loop import GAVE_UP_TEXT, INTERNAL_ERROR, PARTNER_LIMIT_TEXT, run_turn
+from nackshop.agent.loop import (
+    GAVE_UP_TEXT,
+    INTERNAL_ERROR,
+    MIN_MODEL_CALL_TIMEOUT_S,
+    PARTNER_LIMIT_TEXT,
+    run_turn,
+)
 from nackshop.agent.partners import render_report
 from nackshop.agent.prompts import PHOTO_ONLY_TEXT, static_prompt
 from nackshop.agent.state import ConversationState
+from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage
+from nackshop.contracts.partners import PartnerReport
 from nackshop.testing.fixtures import fixture_image
 from nackshop.testing.llm import ScriptedReply
+from nackshop.testing.partners import fixture_partner_products
 from nackshop.testing.services import fake_partner_search, make_kit, make_settings
 
 QUESTION = "Do you have a skateboard helmet?"
@@ -100,7 +113,10 @@ def test_search_then_cited_answer_with_a_listed_price():
     ]
     text = text_of(events)
     assert "<sources>" not in text and "$33.81" in text
-    assert of(events, "citation")[0].catalog == "project-2020"
+    citation = of(events, "citation")[0]
+    assert citation.catalog == "project-2020"
+    assert citation.card.title.startswith("Triple Eight") and citation.card.price_low == 33.81
+    assert citation.card.listed_year == 2020
     call = of(events, "tool_call")[0]
     assert call.call_id == "call_0_0" and call.name == "search"
     assert call.arguments == {"text": "skateboard helmet", "filters": {}}
@@ -352,12 +368,29 @@ def test_suggestion_while_partners_are_off():
                 content="We don't carry jetpacks.\n"
                 "<suggest_partners>Partner merchants may sell jetpacks.</suggest_partners>"
             )
-        ]
+        ],
+        partner_search=fake_partner_search(),
     )
     events = run(kit, "Do you sell jetpacks?")
     assert types(events) == ["text", "suggest_partners", "state", "done"]
     assert text_of(events) == "We don't carry jetpacks."
     assert of(events, "suggest_partners")[0].reason == "Partner merchants may sell jetpacks."
+
+
+def test_no_suggestion_while_partner_search_is_unwired():
+    # The button would only be refused (503), so the suggestion is dropped like a discarded one.
+    kit = make_kit(
+        [
+            ScriptedReply(
+                content="We don't carry jetpacks.\n"
+                "<suggest_partners>Partners may have one under $20.</suggest_partners>"
+            )
+        ]
+    )
+    events = run(kit, "Do you sell jetpacks?")
+    assert types(events) == ["text", "state", "done"]
+    assert text_of(events) == "We don't carry jetpacks."
+    assert len(kit.llm.requests) == 1  # the dropped reason's figure costs no repair round
 
 
 def test_no_suggestion_while_partners_are_on():
@@ -430,9 +463,35 @@ def test_ask_partners_adds_a_signed_report_to_the_state():
     assert [r.report for r in new.partner_reports] == [report.report]
     citation = of(events, "citation")[0]
     assert (citation.product_id, citation.catalog) == ("fx-p1", "partner")
+    assert (citation.card.merchant, citation.card.price_low) == ("Skate Supply Co", 42.0)
+    assert citation.card.listed_year is None
     assert len(kit.llm.requests) == 2  # $42.00 is in the report: no repair
     assert partner_search.calls[0]["question"] == "Triple Eight helmet"
     assert "$42.00" in text_of(events)
+
+
+def test_a_partner_product_from_an_earlier_report_is_cited_with_its_card():
+    kit = make_kit(
+        [
+            ScriptedReply(
+                content="Ramp Life, a partner merchant, had it new for $39.95.\n"
+                "<sources>fx-p2</sources>"
+            )
+        ],
+        partner_search=fake_partner_search(),
+    )
+    earlier = PartnerReport(
+        query_understood="a Triple Eight helmet",
+        records=fixture_partner_products()[:2],
+        text="Two partner helmets.",
+        created_at=datetime(2026, 12, 8, tzinfo=UTC),
+        catalog_calls=1,
+    )
+    state = partners_on().with_report(kit.services.signer.sign_report(earlier))
+    events = run(kit, "Which partner is cheapest new?", state=state)
+    assert types(events) == ["text", "citation", "state", "done"]
+    card = of(events, "citation")[0].card
+    assert (card.product_id, card.merchant, card.price_low) == ("fx-p2", "Ramp Life", 39.95)
 
 
 def test_ask_partners_gets_this_turns_photo_message():
@@ -491,6 +550,179 @@ def test_a_report_that_would_overflow_the_state_is_refused():
     assert [r["type"] for r in trace].count("state_full") == 1
 
 
+# --- the cart ----------------------------------------------------------------------------------
+
+
+def holding_helmet(kit) -> ConversationState:
+    """A state whose cart holds one Triple Eight helmet (B01MYTOKV8, 33.81)."""
+    helmet = resolve_card(
+        "B01MYTOKV8",
+        state=ConversationState(),
+        retriever=kit.services.retriever,
+        colors=kit.services.colors,
+    )
+    return ConversationState().with_cart(add_to_cart(Cart(), helmet, 1))
+
+
+def test_cart_add_emits_a_cart_event_and_signs_the_cart():
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("cart_add", {"product_id": "B01MYTOKV8"})]),
+            ScriptedReply(
+                content="Added the helmet. Your simulated total is $33.81."
+                "<sources>B01MYTOKV8</sources>"
+            ),
+        ]
+    )
+    events = run(kit, "Add the Triple Eight helmet to my cart", trace=trace)
+    assert types(events) == [
+        "step",
+        "tool_call",
+        "tool_result",
+        "cart",
+        "text",
+        "citation",
+        "state",
+        "done",
+    ]
+    assert UNVERIFIED_MARK not in text_of(events) and len(kit.llm.requests) == 2
+    assert of(events, "step")[0].label == "Adding to your cart"
+    cart = of(events, "cart")[0].cart
+    assert cart.subtotal == 33.81 and cart.lines[0].card.product_id == "B01MYTOKV8"
+    state = kit.services.signer.verify_state(events[-2].state, max_bytes=10**6)
+    assert state.cart.subtotal == 33.81 and state.cart == cart
+    citation = of(events, "citation")[0]
+    assert citation.product_id == "B01MYTOKV8" and citation.card.price_low == 33.81
+    record = next(r for r in trace if r["type"] == "cart")
+    assert record == {
+        "type": "cart",
+        "step": 0,
+        "call_id": "call_0_0",
+        "product_ids": ["B01MYTOKV8"],
+        "subtotal": 33.81,
+    }
+    json.dumps(trace)  # plain JSON values only
+
+
+def test_a_quoted_total_of_parallel_adds_needs_no_repair():
+    kit = make_kit(
+        [
+            ScriptedReply(
+                tool_calls=[
+                    ("cart_add", {"product_id": "B01MYTOKV8"}),
+                    ("cart_add", {"product_id": "B00M553N6G"}),
+                ]
+            ),
+            ScriptedReply(
+                content="Both helmets are in your cart: a simulated total of $71.94."
+                "<sources>B01MYTOKV8, B00M553N6G</sources>"
+            ),
+        ]
+    )
+    events = run(kit, "Add both helmets")
+    assert len(kit.llm.requests) == 2 and UNVERIFIED_MARK not in text_of(events)
+    assert types(events)[:8] == [
+        "step",
+        "tool_call",
+        "step",
+        "tool_call",
+        "tool_result",
+        "cart",
+        "tool_result",
+        "cart",
+    ]
+    assert [e.cart.subtotal for e in of(events, "cart")] == [33.81, 71.94]
+    assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8", "B00M553N6G"]
+    state = kit.services.signer.verify_state(of(events, "state")[0].state, max_bytes=10**6)
+    assert state.cart.subtotal == 71.94 and len(state.cart.lines) == 2
+
+
+def test_the_cart_carries_across_turns():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("cart_remove", {"product_id": "B01MYTOKV8"})]),
+            ScriptedReply(content="I took the helmet out. Your cart is empty now."),
+        ]
+    )
+    before = holding_helmet(kit)
+    events = run(kit, "Take the helmet out", state=before)
+    assert of(events, "step")[0].label == "Removing from your cart"
+    assert of(events, "cart")[0].cart == Cart()
+    after = kit.services.signer.verify_state(of(events, "state")[0].state, max_bytes=10**6)
+    assert after.cart == Cart() and after.conversation_id == before.conversation_id
+
+
+def test_a_cart_view_turn_emits_no_cart_event():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("cart_view", {})]),
+            ScriptedReply(
+                content="You have the helmet, a simulated total of $33.81."
+                "<sources>B01MYTOKV8</sources>"
+            ),
+        ]
+    )
+    events = run(kit, "What's in my cart?", state=holding_helmet(kit))
+    assert types(events) == [  # a view changes nothing: no cart event
+        "step",
+        "tool_call",
+        "tool_result",
+        "text",
+        "citation",
+        "state",
+        "done",
+    ]
+    assert of(events, "step")[0].label == "Checking your cart"
+    assert UNVERIFIED_MARK not in text_of(events) and len(kit.llm.requests) == 2
+
+
+def test_an_answer_can_quote_the_cart_in_the_state_without_a_cart_tool():
+    kit = make_kit(
+        [
+            ScriptedReply(
+                content="Your cart holds the helmet at $33.81, a simulated total of $33.81."
+                "<sources>B01MYTOKV8</sources>"
+            )
+        ]
+    )
+    events = run(kit, "What's in my cart?", state=holding_helmet(kit))
+    assert types(events) == ["text", "citation", "state", "done"]
+    assert UNVERIFIED_MARK not in text_of(events) and len(kit.llm.requests) == 1
+    card = of(events, "citation")[0].card
+    assert (card.product_id, card.price_low) == ("B01MYTOKV8", 33.81)
+
+
+def test_without_a_cart_the_same_answer_is_repaired_then_masked():
+    answer = (
+        "Your cart holds the helmet at $33.81, a simulated total of $33.81."
+        "<sources>B01MYTOKV8</sources>"
+    )
+    kit = make_kit([ScriptedReply(content=answer), ScriptedReply(content=answer)])
+    events = run(kit, "What's in my cart?")
+    assert len(kit.llm.requests) == 2 and UNVERIFIED_MARK in text_of(events)
+    assert of(events, "citation") == []
+
+
+def test_a_partner_product_found_earlier_in_the_turn_goes_in_the_cart():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("ask_partners", {"request": "Triple Eight helmet"})]),
+            ScriptedReply(tool_calls=[("cart_add", {"product_id": "fx-p1"})]),
+            ScriptedReply(
+                content="Added it from Skate Supply Co at $42.00 today.<sources>fx-p1</sources>"
+            ),
+        ],
+        partner_search=fake_partner_search(),
+    )
+    events = run(kit, "Find it at a partner and add it", state=partners_on())
+    assert types(events).count("cart") == 1 and UNVERIFIED_MARK not in text_of(events)
+    [line] = of(events, "cart")[0].cart.lines
+    assert (line.unit_price, line.card.merchant) == (42.0, "Skate Supply Co")
+    state = kit.services.signer.verify_state(of(events, "state")[0].state, max_bytes=10**6)
+    assert len(state.partner_reports) == 1 and state.cart.subtotal == 42.0
+
+
 # --- photos ------------------------------------------------------------------------------------
 
 
@@ -543,6 +775,76 @@ def test_turn_deadline_forces_the_final_step():
     assert types(events)[-4:] == ["text", "citation", "state", "done"]
 
 
+def test_each_model_call_waits_at_most_the_time_left_in_the_turn():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(tool_calls=[search("helmet")]),
+            ScriptedReply(tool_calls=[search("kids helmet")]),
+            ScriptedReply(content=TRIPLE_EIGHT),
+        ],
+        settings=make_settings(turn_timeout_s=100.0, model_timeout_s=60.0),
+    )
+    times = iter([0.0, 0.0, 50.0, 97.0, 120.0])  # setup, then the start of each step
+
+    events = run(kit, clock=lambda: next(times))
+    assert [r["tool_choice"] for r in kit.llm.requests] == ["auto", "auto", "auto", "none"]
+    # model_timeout_s, then what is left of the turn, never under the floor (the forced final
+    # step past the deadline included, so it can still answer)
+    assert MIN_MODEL_CALL_TIMEOUT_S == 30.0
+    assert [r["timeout"] for r in kit.llm.requests] == [60.0, 50.0, 30.0, 30.0]
+    assert "$33.81" in text_of(events)
+
+
+def timing_out(kit, *, at: set[int]) -> list[dict]:
+    """Makes the kit's model time out on the calls numbered in `at` (0-based), as the OpenAI SDK
+    does with no retries; the other calls play the script. Returns every call's arguments."""
+    scripted, calls = kit.llm, []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        if len(calls) - 1 in at:
+            request = httpx.Request("POST", "https://openrouter.test/v1/chat/completions")
+            raise openai.APITimeoutError(request=request)
+        return scripted.chat.completions.create(**kwargs)
+
+    kit.services.chat = client(create)
+    return calls
+
+
+def test_a_step_that_times_out_is_retried_once_as_the_final_step():
+    kit = make_kit(
+        [ScriptedReply(tool_calls=[search()]), ScriptedReply(content=TRIPLE_EIGHT)],
+        settings=make_settings(turn_timeout_s=100.0, model_timeout_s=60.0),
+    )
+    calls = timing_out(kit, at={1})
+    times = iter([0.0, 0.0, 10.0, 75.0])  # setup, step 0, step 1, the retry
+    trace: list[dict] = []
+
+    events = run(kit, clock=lambda: next(times), trace=trace)
+    assert [c["tool_choice"] for c in calls] == ["auto", "auto", "none"]
+    assert [c["timeout"] for c in calls] == [60.0, 60.0, 30.0]  # the retry gets what is left
+    assert types(events)[-4:] == ["text", "citation", "state", "done"]  # step 0's search counts
+    assert "$33.81" in text_of(events)
+    assert {"type": "model_timeout", "step": 1, "timeout_s": 60.0} in trace
+
+
+def test_a_timeout_on_the_forced_final_step_is_not_retried():
+    kit = make_kit([ScriptedReply(content="never sent")], settings=make_settings(max_steps=1))
+    calls = timing_out(kit, at={0})
+    events = run(kit)
+    assert len(calls) == 1 and calls[0]["tool_choice"] == "none"
+    assert types(events) == ["error"] and events[0].message == INTERNAL_ERROR
+
+
+def test_a_retried_step_that_times_out_again_ends_with_one_error():
+    kit = make_kit([ScriptedReply(tool_calls=[search()])])
+    calls = timing_out(kit, at={0, 1})
+    events = run(kit)
+    assert [c["tool_choice"] for c in calls] == ["auto", "none"]  # retried once, no more
+    assert types(events) == ["error"] and events[0].message == INTERNAL_ERROR
+
+
 @pytest.mark.parametrize("narration", [None, "Let me check our extended range too."])
 def test_forced_final_step_with_tool_calls_gives_the_fallback(narration):
     kit = make_kit(
@@ -590,8 +892,8 @@ def test_length_cut_tool_call_is_an_internal_error():
     events = run(kit, trace=trace)
     assert types(events) == ["error"]
     assert events[0].code == "internal" and events[0].message == INTERNAL_ERROR
-    assert [r["type"] for r in trace] == ["model_call", "error"]
-    assert trace[0]["finish_reason"] == "length"
+    assert [r["type"] for r in trace] == ["turn", "model_call", "error"]
+    assert trace[1]["finish_reason"] == "length"
 
 
 def test_model_failure_is_one_error_event():
@@ -600,7 +902,8 @@ def test_model_failure_is_one_error_event():
     events = run(kit, trace=trace)
     assert types(events) == ["error"] and events[0].code == "internal"
     assert events[0].message == INTERNAL_ERROR
-    assert [r["type"] for r in trace] == ["error"]
+    assert [r["type"] for r in trace] == ["turn", "error"]
+    assert trace[0] == {"type": "turn", "kind": "text"}
 
 
 def test_a_closed_stream_ends_silently():

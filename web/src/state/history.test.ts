@@ -78,6 +78,32 @@ describe("trimHistory", () => {
     expect(out).toHaveLength(1);
   });
 
+  test("trimHistory counts citation strings like the API does (_history_chars), at the boundary", () => {
+    const cited = (ids: string[]): ChatMessage[] => [
+      { role: "user", content: "x".repeat(10) },
+      { role: "assistant", content: "y".repeat(10), citations: ids },
+      { role: "user", content: "last" },
+    ];
+    // total = 10 + 10 + 4 + citation characters
+    const ids = ["B000000001", "B000000002"]; // 20 characters
+    expect(trimHistory(cited(ids), 20, 44)).toHaveLength(3); // exactly at the limit: kept
+    expect(trimHistory(cited(ids), 20, 43)).toEqual([{ role: "user", content: "last" }]); // one over: the oldest pair goes
+    expect(trimHistory(cited([]), 20, 43)).toHaveLength(3); // without citations the same limit holds
+  });
+
+  test("trimHistory with a long conversation of cited answers stays under the API's limit", () => {
+    const all: ChatMessage[] = [];
+    for (let i = 0; i < 9; i++) {
+      all.push({ role: "user", content: "q".repeat(1_000) });
+      all.push({ role: "assistant", content: "a".repeat(1_000), citations: Array.from({ length: 20 }, () => "B".repeat(200)) });
+    }
+    all.push({ role: "user", content: "last" });
+    const out = trimHistory(all);
+    const apiChars = out.reduce((n, m) => n + m.content.length + (m.citations ?? []).reduce((k, c) => k + c.length, 0), 0);
+    expect(apiChars).toBeLessThanOrEqual(40_000);
+    expect(out.at(-1)?.content).toBe("last");
+  });
+
   test("trimHistory leaves a short history alone", () => {
     const all = pairs(3);
     expect(trimHistory(all)).toEqual(all);

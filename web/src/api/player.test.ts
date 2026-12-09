@@ -40,6 +40,32 @@ test("playEvents with speed 2 halves the waits", async () => {
   expect(await p).toBe("ended");
 });
 
+test("playEvents with an already-aborted signal delivers nothing and resolves 'aborted'", async () => {
+  const got: ApiEvent[] = [];
+  const ac = new AbortController();
+  ac.abort();
+  expect(await playEvents(events, (e) => got.push(e), ac.signal)).toBe("aborted");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(got).toHaveLength(0);
+});
+
+test("playEvents stops delivering due events when the signal aborts inside a callback", async () => {
+  const due: TimedEvent[] = [
+    { t: 0, event: { type: "step", label: "a" } },
+    { t: 0, event: { type: "text", delta: "b" } },
+    { t: 0, event: { type: "text", delta: "c" } },
+  ];
+  const got: ApiEvent[] = [];
+  const ac = new AbortController();
+  const p = playEvents(due, (e) => {
+    got.push(e);
+    ac.abort();
+  }, ac.signal);
+  expect(await p).toBe("aborted");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(got).toHaveLength(1);
+});
+
 test("playEvents stops early when aborted and resolves 'aborted'", async () => {
   const got: ApiEvent[] = [];
   const ac = new AbortController();

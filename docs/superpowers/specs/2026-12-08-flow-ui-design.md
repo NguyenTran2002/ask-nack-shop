@@ -107,6 +107,12 @@ keyboard shortcut) lists the recorded replays.
 - If the agent emits `suggest_partners`, a one-line paper note under the answer offers the
   Partners pill (pointing at it); the pill itself gets a gentle nudge.
 
+- **Update (Nguyen, December 8, 8:45 PM):** while NACK works, each tool call also gets its own small
+  visual in the paper vocabulary (the query as a slip, found products landing as tiny tags, prices
+  gathering on a quiet scale, figures inking in, merchants visited, a line sliding into the cart),
+  to keep the shopper engaged while waiting, as Ask NACK's timeline did. It folds into "N steps"
+  when the answer lands, without moving the answer. Web plan Task 17.
+
 ### 5.3 Partners
 - The **Partners** pill is always present (7.4). The first click turns partners on for the
   conversation (consent is structural) and runs the partner subagent on the conversation; the

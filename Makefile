@@ -67,8 +67,10 @@ api:  ## The API on :8000 for make web-dev (reads .env; reloads on code changes)
 web-dev:  ## Web UI dev server on :5173, /api proxied to :8000 (?api=scripted plays scripted turns)
 	cd web && npm install && npm run dev
 
-web-test:  ## Web unit tests (Vitest)
+web-test:  ## Web unit tests (Vitest), the texture check, then the offline tests of web/scripts
 	cd web && npm ci && npm test
+	node web/scripts/make-textures.mjs --check
+	uv run pytest web/scripts -q
 
 web-build:  ## Type-check and build the web UI into web/dist
 	cd web && npm ci && npm run build

@@ -20,6 +20,11 @@ describe("errorCopy", () => {
   test.each(TABLE)("errorCopy(%s)", (code, text, action) => {
     expect(errorCopy(code, "Server text")).toEqual({ text, action });
   });
+  test("inherited object keys read as internal, not as copy rows", () => {
+    for (const key of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(errorCopy(key as UiErrorCode, "x")).toEqual({ text: "Something went wrong while answering. Try again.", action: "retry" });
+    }
+  });
   test("an unknown code reads as internal", () => {
     expect(errorCopy("nope" as UiErrorCode, "x")).toEqual({ text: "Something went wrong while answering. Try again.", action: "retry" });
   });
