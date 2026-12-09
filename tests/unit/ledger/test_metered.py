@@ -1,6 +1,9 @@
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from email.utils import format_datetime
 
+import httpx
+import openai
 import pytest
 from openai.types import CompletionUsage
 from openai.types.chat import ChatCompletion
@@ -289,3 +292,190 @@ def test_a_passed_deadline_makes_no_call_and_records_nothing(monkeypatch):
         client.chat.completions.create(model="m", messages=[])
     assert isinstance(caught.value, TimeoutError)
     assert not llm.requests and not ledger.entries and not client.meter.entries
+
+
+# --- retries (a provider's 429 or 5xx inside the call's own time) --------------------------------
+
+
+def _status_error(status: int, headers: dict | None = None) -> openai.APIStatusError:
+    request = httpx.Request("POST", "https://openrouter.test/api/v1/chat/completions")
+    response = httpx.Response(status, headers=headers or {}, request=request)
+    cls = {
+        400: openai.BadRequestError,
+        429: openai.RateLimitError,
+        503: openai.InternalServerError,
+    }[status]
+    return cls("provider said no", response=response, body=None)
+
+
+class _Flaky:
+    """An inner client that plays back errors and completions in order."""
+
+    def __init__(self, outcomes: list):
+        self.outcomes = list(outcomes)
+        self.requests: list[dict] = []
+        self.chat = self
+        self.completions = self
+
+    def create(self, **kwargs):
+        self.requests.append(kwargs)
+        outcome = self.outcomes[len(self.requests) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _completion(cost: float | None = 0.00042) -> ChatCompletion:
+    usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    if cost is not None:
+        usage["cost"] = cost
+    return ChatCompletion(
+        id="gen-ok",
+        object="chat.completion",
+        created=0,
+        model="m",
+        choices=[],
+        usage=CompletionUsage.model_validate(usage),
+    )
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A frozen clock that the fake sleep advances; returns (now, sleeps)."""
+    from nackshop.ledger import metered
+
+    now, sleeps = [100.0], []
+    monkeypatch.setattr(metered, "_monotonic", lambda: now[0])
+    monkeypatch.setattr(metered, "_jitter", lambda low, high: 1.0)
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(metered, "_sleep", sleep)
+    return now, sleeps
+
+
+def test_a_429_then_success_returns_the_answer_and_records_it_once(clock):
+    _, sleeps = clock
+    inner = _Flaky([_status_error(429), _completion()])
+    ledger = InMemoryLedger()
+    client = _client(inner, ledger)
+    completion = client.chat.completions.create(model="m", messages=[])
+    assert completion.id == "gen-ok"
+    assert len(inner.requests) == 2
+    assert sleeps == [1.0]
+    (entry,) = ledger.entries
+    assert client.meter.entries == [entry]
+    assert (entry.cost_usd, entry.cost_source, entry.request_id) == (0.00042, "provider", "gen-ok")
+    assert client.meter.cost_usd == 0.00042
+
+
+def test_the_waits_double_and_a_third_refusal_is_raised_unrecorded(clock):
+    _, sleeps = clock
+    inner = _Flaky([_status_error(429)] * 3)
+    ledger = InMemoryLedger()
+    client = _client(inner, ledger)
+    with pytest.raises(openai.RateLimitError):
+        client.chat.completions.create(model="m", messages=[])
+    assert len(inner.requests) == 3  # one call and two retries
+    assert sleeps == [1.0, 2.0]
+    assert ledger.entries == [] and client.meter.entries == []
+
+
+def test_a_5xx_is_retried_like_a_429(clock):
+    inner = _Flaky([_status_error(503), _completion()])
+    ledger = InMemoryLedger()
+    _client(inner, ledger).chat.completions.create(model="m", messages=[])
+    assert len(inner.requests) == 2 and len(ledger.entries) == 1
+
+
+def test_a_400_is_not_retried(clock):
+    _, sleeps = clock
+    inner = _Flaky([_status_error(400), _completion()])
+    ledger = InMemoryLedger()
+    with pytest.raises(openai.BadRequestError):
+        _client(inner, ledger).chat.completions.create(model="m", messages=[])
+    assert len(inner.requests) == 1 and sleeps == [] and ledger.entries == []
+
+
+def test_retry_after_is_honoured(clock):
+    _, sleeps = clock
+    inner = _Flaky([_status_error(429, {"Retry-After": "4"}), _completion()])
+    _client(inner, InMemoryLedger()).chat.completions.create(model="m", messages=[])
+    assert sleeps == [4.0]
+
+
+def test_an_http_date_retry_after_is_honoured(clock):
+    _, sleeps = clock
+    soon = format_datetime(datetime.now(UTC) + timedelta(seconds=5), usegmt=True)
+    inner = _Flaky([_status_error(429, {"Retry-After": soon}), _completion()])
+    _client(inner, InMemoryLedger()).chat.completions.create(model="m", messages=[])
+    assert 3.0 <= sleeps[0] <= 5.0
+
+
+def test_an_unusable_retry_after_falls_back_to_the_backoff(clock):
+    _, sleeps = clock
+    inner = _Flaky([_status_error(429, {"Retry-After": "soon"}), _completion()])
+    _client(inner, InMemoryLedger()).chat.completions.create(model="m", messages=[])
+    assert sleeps == [1.0]
+
+
+def test_the_backoff_is_jittered(clock, monkeypatch):
+    from nackshop.ledger import metered
+
+    _, sleeps = clock
+    seen = []
+
+    def jitter(low, high):
+        seen.append((low, high))
+        return 1.2
+
+    monkeypatch.setattr(metered, "_jitter", jitter)
+    inner = _Flaky([_status_error(429), _status_error(429), _completion()])
+    _client(inner, InMemoryLedger()).chat.completions.create(model="m", messages=[])
+    assert seen == [(0.75, 1.25)] * 2
+    assert sleeps == pytest.approx([1.2, 2.4])
+
+
+def test_a_retry_never_waits_past_the_calls_time(clock):
+    now, sleeps = clock
+    inner = _Flaky([_status_error(429, {"Retry-After": "5"}), _completion()])
+    ledger = InMemoryLedger()
+    # 6 s left, a 5 s wait would leave 1 s: under MIN_RETRY_CALL_S, so the 429 is raised
+    with pytest.raises(openai.RateLimitError):
+        _client(inner, ledger).chat.completions.create(model="m", messages=[], timeout=6)
+    assert len(inner.requests) == 1 and sleeps == [] and now[0] == 100.0
+    assert ledger.entries == []
+
+
+def test_a_scoped_deadline_also_stops_the_retries(clock):
+    _, sleeps = clock
+    inner = _Flaky([_status_error(429), _completion()])
+    client = _client(inner, InMemoryLedger()).scoped(
+        who="pricing", purpose="price_stats", deadline=102.0
+    )
+    with pytest.raises(openai.RateLimitError):
+        client.chat.completions.create(model="m", messages=[])
+    assert len(inner.requests) == 1 and sleeps == []
+
+
+def test_a_retry_carries_only_the_time_that_is_left(clock):
+    inner = _Flaky([_status_error(429, {"Retry-After": "2"}), _completion()])
+    _client(inner, InMemoryLedger()).chat.completions.create(model="m", messages=[], timeout=20)
+    assert [r["timeout"] for r in inner.requests] == [20, 18.0]
+
+
+def test_a_huge_retry_after_is_not_waited_for(clock):
+    _, sleeps = clock
+    inner = _Flaky([_status_error(429, {"Retry-After": "600"}), _completion()])
+    with pytest.raises(openai.RateLimitError):
+        _client(inner, InMemoryLedger()).chat.completions.create(model="m", messages=[])
+    assert sleeps == [] and len(inner.requests) == 1
+
+
+def test_a_retried_call_sends_the_same_routing_each_time(clock):
+    inner = _Flaky([_status_error(429), _completion()])
+    _client(inner, InMemoryLedger()).chat.completions.create(model="m", messages=[])
+    first, second = (r["extra_body"]["provider"] for r in inner.requests)
+    assert first == second and second["zdr"] is True
