@@ -1,0 +1,9 @@
+/* The scripted demo's stamp (DemoStamp.tsx): the stamp of a pressed button (thread.css, `.stamp`), smaller and quieter,
+   printed patchy through the seal's ink mask, at the right end of the header band on every stage. It sits above the
+   thread's top edge (78 px) and right of the header's words, and an open sheet would lie over it, so it moves left of
+   the sheet with the thread (the same 0.8 s soak); it never covers anything. It inks in once, as the page loads. */
+.demo-stamp { position: absolute; top: 27px; right: 34px; z-index: 5; padding: 5px 10px; border: 1px solid var(--accent);
+  border-radius: 5px; color: var(--accent); font: 500 11.5px/1 var(--sans); letter-spacing: .02em; white-space: nowrap;
+  rotate: -2deg; -webkit-mask: var(--ink-mask); mask: var(--ink-mask); pointer-events: none;
+  transition: translate .8s var(--soak); animation: soak .6s var(--soak) .4s backwards; }
+.stage[data-sheet] .demo-stamp { translate: calc(-1 * var(--sheet-w) - 16px) 0; }

@@ -141,6 +141,33 @@ describe("the reducer", () => {
     expect(failed.state).toBe("scripted-helmet");
   });
 
+  test("a turn that fails after its state event puts back the token, the partners flag, the cart and the report", () => {
+    // A helmet turn, done: its token, partners off, no cart, no report.
+    const helmet = play(sent, "t1", evs(helmetTurn()));
+    // Partners, cut after its state event: the report and the token arrived, then the stream died.
+    const partners = evs(partnersTurn());
+    const cutPartners = partners.slice(0, partners.findIndex((e) => e.type === "state") + 1);
+    const p = play(send(helmet, "p1", "partners"), "p1", cutPartners);
+    expect([p.state, p.partnersOn, p.report]).toEqual(["scripted-partners", true, expect.anything()]);
+    const pFailed = reduce(p, { type: "end", id: "p1" });
+    expect([pFailed.state, pFailed.partnersOn, pFailed.report, pFailed.reportTurnId]).toEqual(["scripted-helmet", false, null, null]);
+
+    // Checkout, cut the same way, then an error event: the token goes back with the cart it was signed with.
+    const checkout = evs(checkoutTurn());
+    const cutCheckout = checkout.slice(0, checkout.findIndex((e) => e.type === "state") + 1);
+    const k = play(send(helmet, "k1", "checkout"), "k1", cutCheckout);
+    expect([k.state, k.cart?.lines.length]).toEqual(["scripted-checkout", 2]);
+    const kFailed = play(k, "k1", [{ type: "error", code: "internal", message: "boom" }]);
+    expect([kFailed.state, kFailed.partnersOn, kFailed.cart, kFailed.cartTurnId]).toEqual(["scripted-helmet", false, null, null]);
+  });
+
+  test("a failed turn keeps a token and partners flag an earlier turn set", () => {
+    const report = evs(partnersTurn()).find((e) => e.type === "partner_report")!;
+    const on = play(send(initialConversation, "p1", "partners"), "p1", [report, { type: "state", state: "s1" }, { type: "done", cost_usd: 0 }]);
+    const failed = play(send(on, "t2", "text", "again"), "t2", [{ type: "error", code: "rate_limited", message: "x" }]);
+    expect([failed.state, failed.partnersOn]).toEqual(["s1", true]);
+  });
+
   test("a turn that fails after a cart event puts the cart back as it was", () => {
     const upToFirstCart = evs(checkoutTurn());
     const cut = upToFirstCart.slice(0, upToFirstCart.findIndex((e) => e.type === "cart") + 1);
@@ -249,20 +276,6 @@ describe("the reducer", () => {
     const mid = play(send(initialConversation, "k1", "checkout"), "k1", evs(checkoutTurn()).slice(0, 6));
     expect(mid.turns[0].steps[0].line).toBeDefined();
     expect(mid.turns[0].steps[1].line).toBeUndefined();
-  });
-
-  test("a removal that leaves the line keeps the line as it is now, not taken out", () => {
-    const checkout = play(send(initialConversation, "k1", "checkout"), "k1", evs(checkoutTurn()));
-    const two = play(send(checkout, "t2", "text", "Make it two"), "t2", evs(cartChangeTurn()));
-    const one = { ...two.cart!, lines: two.cart!.lines.map((l) => (l.card.product_id === "B01MYTOKV8" ? { ...l, quantity: 1 } : l)) };
-    const c = play(send(two, "t3", "text", "Just one"), "t3", [
-      { type: "step", label: "Removing from your cart" },
-      { type: "tool_call", call_id: "r1", name: "cart_remove", arguments: { product_id: "B01MYTOKV8", quantity: 1 } },
-      { type: "tool_result", call_id: "r1", name: "cart_remove", summary: "Removed one", product_ids: ["B01MYTOKV8", "fx-p2"] },
-      { type: "cart", cart: one },
-    ]);
-    expect(c.turns[2].steps[0].line).toMatchObject({ quantity: 1, card: { product_id: "B01MYTOKV8" } });
-    expect(c.turns[2].steps[0].lineGone ?? false).toBe(false);
   });
 
   test("a removal that leaves the line keeps the line as it is now, not taken out", () => {

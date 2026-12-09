@@ -39,17 +39,17 @@ export const FOLD_MS = 600;
 export const FOLD_ANSWER_MS = 300;
 
 /**
- * The bench folds away when it stops being shown: the answer has landed, so its rows lift off in place for `FOLD_MS`
- * (`leaving`) while the answer takes their place. `folded` stays on for the answer that follows (until the turn works
- * again: a retry), since it sets that answer's late start. A turn that fails, or calm motion, drops the bench at once.
- * Derived while rendering, so the frame the answer appears in already has the bench out of the flow.
+ * The bench folds away when it stops being shown: the answer has landed, or the turn failed, so its rows lift off in
+ * place for `FOLD_MS` (`leaving`) while the answer or the failure's note takes their place. `folded` stays on for what
+ * follows (until the turn works again: a retry), since it sets that answer's or note's late start. Calm motion drops the
+ * bench at once. Derived while rendering, so the frame the answer appears in already has the bench out of the flow.
  */
-function useFold(shown: boolean, hasRows: boolean, failed: boolean): { leaving: boolean; folded: boolean } {
+function useFold(shown: boolean, hasRows: boolean): { leaving: boolean; folded: boolean } {
   const calm = useCalm();
   const [fold, setFold] = useState({ shown, leaving: false, folded: false });
   let current = fold;
   if (fold.shown !== shown) {
-    const leaving = !shown && hasRows && !failed && !calm;
+    const leaving = !shown && hasRows && !calm;
     current = { shown, leaving, folded: shown ? false : fold.folded || leaving };
     setFold(current);
   }
@@ -97,7 +97,7 @@ function Reply({ turn, suggestion, onSearchPartners, reveal, delay }: ReplyProps
         </div>
       )}
       {more > 0 && (
-        <button type="button" className="more-tags" aria-label={`Show ${more} more products`}
+        <button type="button" className="more-tags" aria-label={`+${more} more: show ${more} more products`}
           style={{ "--land-delay": `${claim("more")}ms` } as CSSProperties} onClick={() => setEverything(true)}>
           <span className="more-plus">+</span>{more} more
         </button>
@@ -116,7 +116,7 @@ export function TurnView({ turn, index, latest, partnersOn, stepsOpen, onRetry, 
   const folding = turn.status === "done" && turn.steps.length > 0;
   // The bench shows while NACK works, until the answer's first words land.
   const benchShown = working && !turn.answer && turn.cards.length === 0;
-  const fold = useFold(benchShown, benchSteps(turn.steps).length > 0, turn.status === "error");
+  const fold = useFold(benchShown, benchSteps(turn.steps).length > 0);
   const bench = benchShown || fold.leaving;
   return (
     <article className="turn" data-turn-id={turn.id} data-status={turn.status} data-index={index} data-folded={fold.folded || undefined}>

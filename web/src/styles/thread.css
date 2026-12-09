@@ -5,6 +5,13 @@
 .scroller { position: absolute; top: 78px; bottom: 120px; left: 0; right: 0; z-index: 3; overflow-y: auto; scrollbar-width: none;
   container-type: size; } /* a size container, so the last turn can measure itself against the view (cqh) */
 .scroller::-webkit-scrollbar { display: none; }
+/* Soft paper edges: what scrolls past the top or the bottom fades into the page over 12 px and 24 px (the sheet body's
+   technique, sheet.css) instead of ending in a ruler-straight cut. At rest the bands hold only the thread's padding (14 px
+   above, 40 px below), and a slip scrolled to the top lands 14 px down, clear of the top band; anything else scrolled into
+   view (a suggestion, the tags "+N more" reveals, a focused tag) stops 24 px up, clear of the bottom one. */
+.scroller { scroll-padding-bottom: 24px;
+  -webkit-mask: linear-gradient(transparent, #000 12px, #000 calc(100% - 24px), transparent);
+  mask: linear-gradient(transparent, #000 12px, #000 calc(100% - 24px), transparent); }
 .thread { width: var(--col); margin: 0 auto; padding: 14px 0 40px; transition: translate .8s var(--soak); }
 .turn + .turn { margin-top: 56px; }
 /* A later turn is at least as tall as the view (less the thread's padding), so its slip can always be scrolled to the
@@ -40,6 +47,10 @@
 /* The working block (TurnView): the working line or the folded steps, and the bench of tool visuals under it. It is the
    bench's anchor when the answer lands, so the bench leaves the flow exactly where it lay (tools.css). */
 .work { position: relative; }
+/* A turn that failed while its bench was out: the working line is gone, but the bench lifts off from where it lay. The
+   block keeps the line's outer box (20 + 31 px) for the bench to hang from, and gives it back below, so the note lands
+   20 px under the question, where it stays once the bench has gone. */
+.turn[data-status="error"] > .work { padding-top: 51px; margin-bottom: -51px; }
 
 /* The working line: one quiet line under the question while NACK works. A drop of verdigris ink bleeds two rings into
    the paper, over and over; each new step's label inks in from a soft halo. (Calm: one still drop, and the label

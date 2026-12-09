@@ -3,18 +3,20 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Transport } from "./api/client";
 import { Composer } from "./components/Composer";
 import { Confirmation } from "./components/Confirmation";
+import { DemoStamp } from "./components/DemoStamp";
 import { Header } from "./components/Header";
 import { Sheet } from "./components/Sheet";
 import { Start } from "./components/Start";
 import { Thread } from "./components/Thread";
 import { canCheckout, nudgePartners } from "./state/rules";
-import { EXAMPLES } from "./state/examples";
+import { EXAMPLES, type Example } from "./state/examples";
 import type { Stage } from "./state/stage";
 import { useSession, type Scene } from "./state/useSession";
 import "./styles/takeover.css"; // the stage's take-over after Place order (the conversation lifts off the page)
 
-/** `transport` and `initial` are for tests and for dev (main.tsx passes them from `dev/boot.ts`): a fake or scripted API, a fixed screen. */
-export default function App({ transport, initial }: { transport?: Transport; initial?: Scene }) {
+/** For tests and main.tsx: `transport`, a fake or the scripted API (`?api=scripted`, any build); `initial`, a fixed screen
+ *  (dev's `?scene=`); `scripted`, the transport plays scripted turns, so the page wears the "Scripted demo" stamp. */
+export default function App({ transport, initial, scripted = false }: { transport?: Transport; initial?: Scene; scripted?: boolean }) {
   const session = useSession({ transport, initial });
   const { conv, stage, order } = session;
   const stepsOpen = initial?.stepsOpen ?? false;
@@ -42,7 +44,8 @@ export default function App({ transport, initial }: { transport?: Transport; ini
     ? { key: conv.sheetNews, text: conv.sheet.tab === "partners" ? "Partner offers are open" : "Your cart was updated" }
     : null;
 
-  const previous = useRef(shown);
+  // The message box has focus on the Start page: on first load and whenever the page returns to it.
+  const previous = useRef<Stage | null>(null);
   useEffect(() => {
     if (shown === "start" && previous.current !== "start") inputRef.current?.focus();
     previous.current = shown;
@@ -53,12 +56,15 @@ export default function App({ transport, initial }: { transport?: Transport; ini
   // Retry and Edit message take their button away with the note, so focus goes back to the message box.
   const retry = (id: string) => { session.retry(id); inputRef.current?.focus(); };
   const edit = (id: string) => { session.edit(id); inputRef.current?.focus(); };
+  // So does an example: its slip goes with the Start page, and the shopper can type a follow-up at once.
+  const example = (ex: Example) => { void session.sendExample(ex); inputRef.current?.focus(); };
 
   return (
     <main className="stage light" data-stage={shown} data-sheet={sheetOpen ? conv.sheet.tab : undefined}>
       <div className="desk" aria-hidden="true" />
       <Header visible={chatting} />
-      {shown === "start" && <Start examples={EXAMPLES} onExample={(ex) => void session.sendExample(ex)} />}
+      {scripted && <DemoStamp />}
+      {shown === "start" && <Start examples={EXAMPLES} onExample={example} />}
       {chatting && (
         <Thread
           turns={conv.turns}
@@ -104,11 +110,11 @@ export default function App({ transport, initial }: { transport?: Transport; ini
         onPlaceOrder={session.placeOrder}
         fallbackFocus={inputRef}
         openedBy={conv.sheetBy}
+        returnFocus={stage === "chat"}
       />
       {(shown === "receipt" || shown === "returning") && order && (
         <Confirmation order={order} leaving={shown === "returning"} onContinue={session.continueChatting} />
       )}
-      <div className="visually-hidden" aria-live="polite" />
     </main>
   );
 }

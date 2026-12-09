@@ -151,20 +151,20 @@
 .line-ph { flex: none; width: 40px; height: 40px; margin-left: 3px; background: rgba(var(--sh), .06); }
 .line-hair { flex: 1; height: 6px; background: linear-gradient(rgba(var(--sh), .22), rgba(var(--sh), .22)) 0 0 / 100% 1px no-repeat,
   linear-gradient(rgba(var(--sh), .22), rgba(var(--sh), .22)) 0 5px / 55% 1px no-repeat; }
-.line-photo { flex: none; display: grid; place-items: center; width: 46px; height: 46px; padding: 3px; background: var(--mount);
+.ls-photo { flex: none; display: grid; place-items: center; width: 46px; height: 46px; padding: 3px; background: var(--mount);
   box-shadow: 0 1px 2px rgba(var(--sh), .2); transform: rotate(-2deg); animation: appear .7s var(--soak) backwards; }
-.line-photo img { max-width: 100%; max-height: 100%; }
-.line-photo img:not([data-loaded]) { opacity: 0; }
-.line-photo img[data-loaded] { animation: appear .6s var(--soak) backwards; }
-.line-photo .photo-missing { width: 100%; height: 100%; }
-.line-photo .photo-missing svg { width: 18px; height: 18px; }
-.line-text { min-width: 0; display: flex; flex-direction: column; gap: 5px; animation: soak .7s var(--soak) .1s backwards; }
-.line-title { overflow: hidden; text-overflow: ellipsis; font: 500 14px/1.25 var(--serif); color: var(--ink); }
-.line-meta { white-space: nowrap; line-height: 1; }
-.line-qty { margin-right: 3px; font: 400 12px/1 var(--sans); color: var(--ink3); }
-.line-price { font: 600 15px/1 var(--serif); color: var(--ink); }
-.line-year { font: 400 11.5px/1 var(--sans); color: var(--ink2); }
-.line-slip.gone .line-title { text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: rgba(var(--sh), .5); }
+.ls-photo img { max-width: 100%; max-height: 100%; }
+.ls-photo img:not([data-loaded]) { opacity: 0; }
+.ls-photo img[data-loaded] { animation: appear .6s var(--soak) backwards; }
+.ls-photo .photo-missing { width: 100%; height: 100%; }
+.ls-photo .photo-missing svg { width: 18px; height: 18px; }
+.ls-text { min-width: 0; display: flex; flex-direction: column; gap: 5px; animation: soak .7s var(--soak) .1s backwards; }
+.ls-title { overflow: hidden; text-overflow: ellipsis; font: 500 14px/1.25 var(--serif); color: var(--ink); }
+.ls-meta { white-space: nowrap; line-height: 1; }
+.ls-qty { margin-right: 3px; font: 400 12px/1 var(--sans); color: var(--ink3); }
+.ls-price { font: 600 15px/1 var(--serif); color: var(--ink); }
+.ls-year { font: 400 11.5px/1 var(--sans); color: var(--ink2); }
+.line-slip.gone .ls-title { text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: rgba(var(--sh), .5); }
 
 /* A tool the page doesn't know: a blank written page, and its summary. */
 .mini.page i { display: none; }

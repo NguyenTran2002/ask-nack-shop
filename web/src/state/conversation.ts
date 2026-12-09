@@ -18,15 +18,20 @@ export interface Step {
    *  the change when the change took it out (`lineGone`). */
   line?: CartLine | null; lineGone?: boolean;
 }
-/** The sheets' content as it was when a turn was sent: what a failed turn puts back (its state token never arrived). */
-export interface SheetContent { report: SignedPartnerReport | null; reportTurnId: string | null; cart: Cart | null; cartTurnId: string | null }
+/** The conversation as it was when a turn was sent: what a failed turn puts back. The token and the partners flag go back
+ *  with the report and cart, since the API may send `state` before failing, and the next request's token must be the one
+ *  signed with the cart the sheet shows (the API's cart_add adds to an existing line, so a stale token doubles it). */
+export interface TurnBefore {
+  state: string | null; partnersOn: boolean;
+  report: SignedPartnerReport | null; reportTurnId: string | null; cart: Cart | null; cartTurnId: string | null;
+}
 export interface Turn {
   id: string; kind: MessageKind; text: string; photo?: TurnPhoto;
   steps: Step[]; answer: string; citations: string[]; cards: ProductCard[];
   suggestPartners: string | null; status: "working" | "done" | "error";
   error: { code: UiErrorCode; message: string } | null;
-  /** Internal: the report and cart as they were when this turn was sent (or retried). */
-  before: SheetContent;
+  /** Internal: the token, partners flag, report and cart as they were when this turn was sent (or retried). */
+  before: TurnBefore;
 }
 export interface Conversation {
   turns: Turn[]; state: string | null; partnersOn: boolean;
@@ -53,8 +58,8 @@ export const initialConversation: Conversation = {
   sheet: { open: false, tab: "partners" }, sheetBy: "shopper", sheetNews: 0,
 };
 
-const snapshot = (c: Conversation): SheetContent => ({
-  report: c.report, reportTurnId: c.reportTurnId, cart: c.cart, cartTurnId: c.cartTurnId,
+const snapshot = (c: Conversation): TurnBefore => ({
+  state: c.state, partnersOn: c.partnersOn, report: c.report, reportTurnId: c.reportTurnId, cart: c.cart, cartTurnId: c.cartTurnId,
 });
 
 const blank = (): Pick<Turn, "steps" | "answer" | "citations" | "cards" | "suggestPartners" | "status" | "error"> =>
@@ -64,10 +69,12 @@ function change(conv: Conversation, id: string, fn: (turn: Turn) => Turn): Conve
   return { ...conv, turns: conv.turns.map((t) => (t.id === id ? fn(t) : t)) };
 }
 
-/** End a turn in error; if it changed the report or cart, put them back and close a sheet tab that is now empty. */
+/** End a turn in error: put back the token and partners flag it may have set (it is the latest turn: one works at a
+ *  time), and the report or cart if it changed them, and close a sheet tab that is now empty. */
 function fail(conv: Conversation, turn: Turn, error: { code: UiErrorCode; message: string }): Conversation {
   let next = change(conv, turn.id, (t) => ({ ...t, status: "error", error }));
   const b = turn.before;
+  if (conv.turns.at(-1)?.id === turn.id) next = { ...next, state: b.state, partnersOn: b.partnersOn };
   if (next.reportTurnId === turn.id) next = { ...next, report: b.report, reportTurnId: b.reportTurnId };
   if (next.cartTurnId === turn.id) next = { ...next, cart: b.cart, cartTurnId: b.cartTurnId };
   const empty = next.sheet.tab === "partners" ? next.report === null : next.cart === null;

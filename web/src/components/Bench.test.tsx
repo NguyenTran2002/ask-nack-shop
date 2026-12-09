@@ -1,4 +1,7 @@
 import { cleanup, render } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import type { TimedEvent } from "../api/player";
 import type { MessageKind } from "../api/types";
@@ -9,6 +12,9 @@ import { initialConversation, reduce, type Conversation, type Step } from "../st
 import { Bench } from "./Bench";
 
 afterEach(cleanup);
+
+/** A stylesheet's text (Vitest blanks CSS imports, even `?raw`). */
+const sheet = (name: string) => readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../styles", name), "utf8");
 
 /** Play a scripted stream's first `upTo` events (all by default) into a fresh turn after `conv`; returns the conversation. */
 function play(events: TimedEvent[], upTo = events.length, kind: MessageKind = "text", conv: Conversation = initialConversation): Conversation {
@@ -192,6 +198,27 @@ describe("the bench", () => {
     expect(note(row(0))).toMatch(/^Partner search is off/);
   });
 
+  test("a partner report with no merchants says so, instead of leaving a bare row", () => {
+    const empty: Step = { label: "Searching partner merchants", done: false, merchants: [] };
+    render(<Bench steps={[empty]} />);
+    expect(row(0).dataset.state).toBe("done");
+    expect(all(row(0), ".shop")).toHaveLength(0);
+    expect(row(0).querySelector(".t-more")).toBeNull();
+    expect(note(row(0))).toBe("No partner offers found");
+    cleanup();
+    // ask_partners says it in its own summary: no second note.
+    const typed: Step = { label: "Searching partner merchants", callId: "a", tool: "ask_partners", args: { request: "a helmet" },
+      summary: "No partner products found", done: true, merchants: [] };
+    render(<Bench steps={[typed]} />);
+    expect(all(row(0), ".t-note").map((n) => n.textContent)).toEqual(["No partner products found"]);
+  });
+
+  test("reading listings with no ids named lays one card, not a made-up hand", () => {
+    const read: Step = { label: "Reading listings", callId: "r", tool: "get_products", args: {}, done: false };
+    render(<Bench steps={[read]} />);
+    expect(all(row(0), ".fan .card")).toHaveLength(1);
+  });
+
   test("past their caps, the tally and the scale say how many more", () => {
     const facets: Step = { label: "f", callId: "f", tool: "facets", args: { field: "brand" }, summary: "31 values found", done: true };
     const prices: Step = { label: "p", callId: "p", tool: "price_stats", args: { product_id: "A" }, summary: "15 comparable listings",
@@ -225,13 +252,25 @@ describe("the bench", () => {
     rerender(<Bench steps={stepsOf(play(ev, after(ev, "cart", 2), "checkout"))} />);
     const line = first.querySelector(".line-slip")!;
     expect(line.classList.contains("blank")).toBe(false);
-    expect(line.querySelector(".line-title")!.textContent).toBe("Triple Eight Sweatsaver Liner Skateboarding Helmet, Zest Rubber, Small");
+    expect(line.querySelector(".ls-title")!.textContent).toBe("Triple Eight Sweatsaver Liner Skateboarding Helmet, Zest Rubber, Small");
     // The tag's price and year pair: "× 1", the price, its listing year.
-    expect(line.querySelector(".line-meta")!.textContent).toBe("× 1 $33.81 2020 listing");
-    expect(line.querySelector(".line-price")!.textContent).toBe("$33.81");
+    expect(line.querySelector(".ls-meta")!.textContent).toBe("× 1 $33.81 2020 listing");
+    expect(line.querySelector(".ls-price")!.textContent).toBe("$33.81");
     expect(line.classList.contains("out")).toBe(false);
     expect(line.querySelector("img")!.getAttribute("src")).toBe("https://images-na.ssl-images-amazon.com/images/I/41NMWCDiVtL.jpg");
-    expect(second.querySelector(".line-meta")!.textContent).toBe("× 1 $39.95 today");
+    expect(second.querySelector(".ls-meta")!.textContent).toBe("× 1 $39.95 today");
+  });
+
+  test("the bench's cart line and the cart sheet's lines share no class, so neither sheet restyles the other", () => {
+    // tools.css loads after cart.css, so a shared class name at equal specificity would restyle the cart's lines.
+    const classes = (css: string) => new Set(css.replace(/\/\*[\s\S]*?\*\//g, "").match(/\.[a-z][\w-]*/gi) ?? []);
+    const bench = classes(sheet("tools.css"));
+    expect([...classes(sheet("cart.css"))].filter((c) => bench.has(c))).toEqual([]);
+    const checkout = play(checkoutTurn(), undefined, "checkout");
+    render(<Bench steps={stepsOf(checkout)} />);
+    const slip = row(0).querySelector(".line-slip")!;
+    expect(all(slip, "[class]").map((el) => el.className).filter((c) => /^line-(photo|title|price)$/.test(c))).toEqual([]);
+    expect(slip.querySelector(".ls-photo img")).not.toBeNull();
   });
 
   test("removing a line slides it out; checking the cart shows its summary", () => {
@@ -240,7 +279,7 @@ describe("the bench", () => {
     const [view, remove] = rows();
     expect(view.querySelector(".line-slip")).toBeNull();
     expect(note(view)).toBe("2 products in the cart; cart total $73.76");
-    expect(remove.querySelector(".line-slip.gone .line-title")!.textContent).toBe("Triple Eight Sweatsaver Helmet - Black Rubber (Small)");
+    expect(remove.querySelector(".line-slip.gone .ls-title")!.textContent).toBe("Triple Eight Sweatsaver Helmet - Black Rubber (Small)");
   });
 
   test("a removal that leaves the line slides it out of the cart with what is left, never in like an add", () => {
@@ -257,7 +296,7 @@ describe("the bench", () => {
     const line = row(0).querySelector(".line-slip")!;
     expect(line.classList.contains("out")).toBe(true);
     expect(line.classList.contains("gone")).toBe(false); // still in the cart: not struck through
-    expect(line.querySelector(".line-meta")!.textContent).toBe("× 1 $33.81 2020 listing");
+    expect(line.querySelector(".ls-meta")!.textContent).toBe("× 1 $33.81 2020 listing");
   });
 
   test("a cart call refused without a line keeps its blank slip and shows the reason", () => {

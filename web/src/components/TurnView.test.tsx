@@ -19,7 +19,7 @@ function turn(over: Partial<Turn> = {}): Turn {
   return {
     id: "t1", kind: "text", text: "A skateboard helmet under $40?", steps: [], answer: "", citations: [], cards: [],
     suggestPartners: null, status: "working", error: null,
-    before: { report: null, reportTurnId: null, cart: null, cartTurnId: null },
+    before: { state: null, partnersOn: false, report: null, reportTurnId: null, cart: null, cartTurnId: null },
     ...over,
   };
 }
@@ -240,11 +240,28 @@ describe("the working visuals (Task 17)", () => {
     expect(article().dataset.folded).toBeUndefined();
   });
 
-  test("a turn that fails drops its bench at once, for its note", () => {
+  test("a turn that fails lifts its bench away in place, as a fold does, and its note waits for the rows to go", () => {
+    vi.useFakeTimers();
+    const failed = { ...working(), status: "error" as const, error: { code: "rate_limited" as const, message: "" } };
     const { rerender } = render(view(working()));
-    rerender(view({ ...working(), status: "error", error: { code: "rate_limited", message: "" } }));
+    rerender(view(failed));
+    // The working line goes; the bench leaves the flow where it lay, and the note lands under the question, late.
+    expect(document.querySelector(".ticker")).toBeNull();
+    expect(bench()!.classList.contains("leaving")).toBe(true);
+    expect(document.querySelector(".work")!.children).toHaveLength(1);
+    expect(article().dataset.folded).toBe("true");
+    expect(screen.getByRole("alert")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(FOLD_MS));
     expect(bench()).toBeNull();
     expect(document.querySelector(".work")).toBeNull();
+    cleanup();
+
+    // Calm: the bench goes at once, and the note doesn't wait.
+    setReducedMotion(true);
+    const calm = render(view(working()));
+    calm.rerender(view(failed));
+    expect(bench()).toBeNull();
+    expect(article().dataset.folded).toBeUndefined();
   });
 
   test("the working line keeps to one line; its opening words are marked, so a later turn's can wait for the scroll", () => {

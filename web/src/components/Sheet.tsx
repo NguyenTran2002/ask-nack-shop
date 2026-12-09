@@ -7,7 +7,8 @@
 // or its content is replaced. When the shopper opens it (a pill), focus moves to the visible panel's heading, unless
 // they are typing a message; when NACK opens it (a report or cart arriving in a turn), focus stays where it is (the
 // thread's status region says so instead) and the sheet is the next stop for Tab after the composer. Closing from
-// inside puts focus back where it was, or in the message box.
+// inside puts focus back where it was, or in the message box; closing because the page is going away (Place order)
+// puts it nowhere, for the confirmation's heading to take.
 import { useLayoutEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { Cart, SignedPartnerReport } from "../api/types";
 import { Paper } from "../paper/Paper";
@@ -24,6 +25,9 @@ export interface SheetProps {
   fallbackFocus?: RefObject<HTMLElement | null>;
   /** Added by Task 11: who opened it. Only a sheet the shopper opened takes focus (default "shopper"). */
   openedBy?: SheetOpener;
+  /** Added by the final fix wave: closing gives focus back (default). False while the stage takes the conversation away
+   *  (Place order's take-over): focus then leaves the sheet for nowhere, and the confirmation's heading takes it. */
+  returnFocus?: boolean;
 }
 
 /** The mockup's deckle seed for the partner sheet (its thirteenth torn piece, `17 + 12 * 37`). */
@@ -42,7 +46,9 @@ function typingDraft(el: Element | null): boolean {
 /** A cart tab with nothing in it yet (an error put back the cart from before) shows an empty cart. */
 const NO_CART: Cart = { lines: [], subtotal: 0 };
 
-export function Sheet({ open, tab, report, cart, busy, onTab, onClose, onPlaceOrder, fallbackFocus, openedBy = "shopper" }: SheetProps) {
+export function Sheet({
+  open, tab, report, cart, busy, onTab, onClose, onPlaceOrder, fallbackFocus, openedBy = "shopper", returnFocus = true,
+}: SheetProps) {
   const id = useId();
   const sheetRef = useRef<HTMLElement>(null);
   const bodies = useRef<Partial<Record<SheetTab, HTMLDivElement | null>>>({});
@@ -81,11 +87,16 @@ export function Sheet({ open, tab, report, cart, busy, onTab, onClose, onPlaceOr
     // Only focus that would be lost moves (it was in the sheet, now inert); a shopper already elsewhere stays there.
     const lost = !active || active === document.body || (sheet?.contains(active) ?? false);
     if (!lost) return;
+    // The page is going away: no control on it takes focus on the way (the browser drops it from the inert sheet too).
+    if (!returnFocus) {
+      if (active instanceof HTMLElement && active !== document.body) active.blur();
+      return;
+    }
     // Nothing had focus (the page itself), or that control is gone: the message box.
     const returnable = back instanceof HTMLElement && back !== document.body && back.isConnected && !sheet?.contains(back);
     const target = returnable ? back : fallbackFocus?.current;
     target?.focus({ preventScroll: true });
-  }, [open, tab, fallbackFocus, openedBy]);
+  }, [open, tab, fallbackFocus, openedBy, returnFocus]);
 
   // The panel shown starts at its top when the sheet opens, when its tab is chosen, and when its content is replaced
   // (a new report, a changed cart), so its lede is never left scrolled out of sight.

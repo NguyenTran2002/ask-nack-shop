@@ -45,6 +45,14 @@ describe("App", () => {
     expect(screen.getByText(/Mongoose Kids Mountain Bike Helmet Zone Collection/)).toBeTruthy();
   });
 
+  test("the page has no live region of its own: the thread's status region is the one that speaks", async () => {
+    mount();
+    expect(document.querySelectorAll("[aria-live]")).toHaveLength(0);
+    await askHelmet();
+    const regions = [...document.querySelectorAll("[aria-live]")];
+    expect(regions).toEqual([screen.getByRole("status")]);
+  });
+
   test("the Checkout pill appears only after a product is cited", async () => {
     mount();
     expect(screen.queryByRole("button", { name: "Checkout" })).toBeNull();
@@ -180,11 +188,56 @@ describe("App", () => {
     expect(screen.getByRole("main").getAttribute("data-stage")).toBe("start");
   });
 
-  test("an example on the Start page asks its question", async () => {
+  test("scripted turns wear a quiet 'Scripted demo' stamp on every stage; live ones never do", async () => {
+    const { unmount } = mount();
+    expect(screen.queryByText("Scripted demo")).toBeNull();
+    unmount();
+    render(<App transport={makeScriptedTransport({ speed: 1000 })} scripted />);
+    expect(screen.getByText("Scripted demo").className).toBe("demo-stamp");
+    await askHelmet();
+    expect(screen.getByText("Scripted demo")).toBeTruthy();
+  });
+
+  test("an example on the Start page asks its question, and the shopper can type on at once", async () => {
     mount();
     expect(screen.getByRole("heading", { name: "Flow" })).toBeTruthy();
-    await user().click(screen.getByRole("button", { name: /A wooden train set under \$40/ }));
+    const u = user();
+    await u.click(screen.getByRole("button", { name: /A wooden train set under \$40/ }));
     expect(await screen.findByText("A wooden train set under $40")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Flow" })).toBeNull();
+    // The example's slip is gone with the Start page: focus is in the message box, not lost.
+    const box = screen.getByRole("textbox", { name: "Message NACK" });
+    expect(document.activeElement).toBe(box);
+    await u.keyboard("more");
+    expect((box as HTMLInputElement).value).toBe("more");
+  });
+
+  test("on first load the message box has focus", () => {
+    mount();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message NACK" }));
+  });
+
+  test("Place order takes focus to the confirmation's heading, through no other control on the way", async () => {
+    mount();
+    const u = await askHelmet();
+    // The shopper opens the partner offers with the pill, then the cart: focus was on the Partners pill before the sheet.
+    const partners = screen.getByRole("button", { name: "Partners" });
+    await u.click(partners);
+    await screen.findByRole("complementary", { name: "Partner offers" }, { timeout: 4000 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Checkout" }).getAttribute("aria-disabled")).toBeNull(), { timeout: 4000 });
+    await u.click(screen.getByRole("button", { name: "Checkout" }));
+    const sheet = await screen.findByRole("complementary", { name: "Your cart" }, { timeout: 4000 });
+    const place = within(sheet).getByRole("button", { name: "Place order" }) as HTMLButtonElement;
+    await waitFor(() => expect(place.disabled).toBe(false), { timeout: 4000 });
+    const seen: Element[] = [];
+    const log = (e: FocusEvent) => seen.push(e.target as Element);
+    document.addEventListener("focusin", log);
+    await u.click(place);
+    expect(screen.getByRole("main").getAttribute("data-stage")).toBe("clearing");
+    expect(document.activeElement).not.toBe(partners);
+    const heading = await screen.findByRole("heading", { name: "Order placed" }, { timeout: 2000 });
+    expect(document.activeElement).toBe(heading);
+    document.removeEventListener("focusin", log);
+    expect(seen.filter((el) => el !== place && el !== heading)).toEqual([]);
   });
 });

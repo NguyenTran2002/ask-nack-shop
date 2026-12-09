@@ -116,7 +116,8 @@ describe("ProductTag", () => {
     render(<Thread turns={buildScene("many").conv.turns} partnersOn={false} onRetry={vi.fn()} onEdit={vi.fn()} onRestart={vi.fn()} onSearchPartners={vi.fn()} />);
     const cards = document.querySelector(".cards") as HTMLElement;
     expect(within(cards).getAllByRole("article")).toHaveLength(6);
-    const more = screen.getByRole("button", { name: "Show 2 more products" });
+    // Its name starts with the words it shows (label in name), then says what it does.
+    const more = screen.getByRole("button", { name: "+2 more: show 2 more products" });
     expect(more.textContent).toBe("+2 more");
     await userEvent.setup().click(more);
     const all = within(cards).getAllByRole("article");

@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import type { TimedEvent } from "../api/player";
 import type { ApiEvent, Cart, ChatRequest, ProductCard } from "../api/types";
 import { initialConversation, reduce } from "../state/conversation";
+import { PARTNER_SEARCH } from "../tools";
 import {
   askPartnersTurn, cartChangeTurn, cartCheckTurn, checkoutTurn, colorsTurn, compareTurn, errorTurn, extendedTurn, figuresTurn,
   helmetTurn, makeScriptedTransport, manyCardsTurn, partnersTurn, photoTurn, pickScriptedStream, SCRIPTED_TOUR,
@@ -18,6 +19,7 @@ const records = new Map<string, { title: string; catalog: string; main_image_url
 );
 const colors = new Map<string, { color_primary: string | null; color_secondary: string | null }>(jsonl("colors.jsonl").map((c) => [c.product_id, c]));
 const partnersPy = readFileSync(resolve(repo, "src/nackshop/testing/partners.py"), "utf8");
+const agentToolsPy = readFileSync(resolve(repo, "src/nackshop/agent/tools.py"), "utf8");
 
 const STREAMS: [string, () => TimedEvent[], "text" | "partners" | "checkout", string][] = [
   ["helmetTurn", helmetTurn, "text", "A skateboard helmet under $40?"],
@@ -153,6 +155,13 @@ describe("scripted streams", () => {
     const names = new Set(every.flatMap((make) => calls(make()).map((c) => c.name)));
     expect([...names].sort()).toEqual(["ask_partners", "calculate", "cart_add", "cart_remove", "cart_view", "convert_units", "facets", "get_products", "price_stats", "search"]);
     expect(partnersTurn()[0].event).toEqual({ type: "step", label: "Searching partner merchants" });
+  });
+
+  test("the bench knows the Partners button's step by the agent's own label", () => {
+    // tools.ts finds the Partners button's partner search by this label (it has no tool call); the agent sends it.
+    const label = /^PARTNER_SEARCH_LABEL = "([^"]*)"$/m.exec(agentToolsPy)?.[1];
+    expect(label).toBe(PARTNER_SEARCH);
+    expect(partnersTurn()[0].event).toEqual({ type: "step", label: PARTNER_SEARCH });
   });
 
   test("the partner turn's step comes at 200 ms and its report at 500 ms", () => {

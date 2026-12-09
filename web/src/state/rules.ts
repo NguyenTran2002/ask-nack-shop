@@ -9,7 +9,9 @@ const lastWhere = (turns: Turn[], test: (t: Turn) => boolean) => [...turns].reve
 
 export const isBusy = (conv: Conversation): boolean => conv.turns.at(-1)?.status === "working";
 
-export const canCheckout = (conv: Conversation): boolean => conv.turns.some((t) => t.cards.length > 0) || conv.cart !== null;
+/** Checkout shows once a finished turn has cited a product (a failed turn's never joined the conversation), or a cart exists. */
+export const canCheckout = (conv: Conversation): boolean =>
+  conv.turns.some((t) => t.status === "done" && t.cards.length > 0) || conv.cart !== null;
 
 /** A report that no new typed question has outdated is opened, not searched again. */
 export const partnersAction = (conv: Conversation): "run" | "open" =>
@@ -23,5 +25,5 @@ export function nudgePartners(conv: Conversation): boolean {
   return !conv.partnersOn && latest?.suggestPartners != null;
 }
 
-export const lastTypedPhoto = (conv: Conversation): TurnPhoto | undefined =>
-  lastWhere(conv.turns, (t) => t.kind === "text")?.photo;
+/** The photo of the latest typed question NACK answered, which a Partners press sends along. */
+export const lastTypedPhoto = (conv: Conversation): TurnPhoto | undefined => lastWhere(conv.turns, doneTyped)?.photo;

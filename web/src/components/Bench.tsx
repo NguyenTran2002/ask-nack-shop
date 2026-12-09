@@ -32,6 +32,8 @@ const MAX_TALLY = 25;
 const MAX_SHOPS = 4;
 /** Each tag lands this long after the one before; the caption follows the last. */
 const TAG_APART_MS = 60;
+/** What a partner report with no merchants says, where ask_partners would show its summary (the Partners button has none). */
+const NO_OFFERS = "No partner offers found";
 const NBSP = " ";
 
 const css = (vars: Record<string, string | number>) => vars as CSSProperties;
@@ -125,7 +127,7 @@ const fanTilt = (k: number, n: number) => `${n === 1 ? 0 : Math.round((-6 + (12 
 
 function ReadVisual({ step }: VisualProps) {
   const ids = Array.isArray(step.args?.ids) ? (step.args.ids as unknown[]) : [];
-  const n = Math.min(ids.length || 3, MAX_CARDS);
+  const n = Math.min(ids.length || 1, MAX_CARDS); // a call that named no ids reads at least one listing: one card
   const read = new Set(step.productIds ?? []);
   return (
     <>
@@ -208,6 +210,8 @@ function PartnersVisual({ step, seed }: VisualProps) {
   const room = request ? MAX_SHOPS - 1 : MAX_SHOPS;
   // A search that came back without a report (refused, failed) stops visiting: its storefronts rest.
   const resting = merchants === undefined && step.done;
+  // ask_partners's own summary says what it found; a report that found no merchant says so for the Partners button too.
+  const said = step.tool === "ask_partners" && step.done ? step.summary : merchants?.length === 0 ? NO_OFFERS : undefined;
   return (
     <>
       {request && <Paper className="t-slip" seed={seed}><span className="t-text">{request}</span></Paper>}
@@ -229,7 +233,7 @@ function PartnersVisual({ step, seed }: VisualProps) {
           )}
         {merchants !== undefined && <More n={merchants.length - room} />}
       </span>
-      {step.tool === "ask_partners" && step.done && <Note text={step.summary} delay={500} />}
+      <Note text={said} delay={500} />
     </>
   );
 }
@@ -247,13 +251,13 @@ function CartVisual({ step, seed }: VisualProps) {
         <Paper className={classes.filter(Boolean).join(" ")} seed={seed + 5}>
           {line ? (
             <>
-              <span className="line-photo"><ProductPhoto url={line.card.image_url} alt="" /></span>
-              <span className="line-text">
-                <span className="line-title">{line.card.title}</span>
-                <span className="line-meta">
-                  <span className="line-qty">× {line.quantity}</span>{" "}
-                  <span className="line-price">{formatMoney(line.unit_price)}</span>{NBSP}
-                  <span className="line-year">{priceYear(line.card)}</span>
+              <span className="ls-photo"><ProductPhoto url={line.card.image_url} alt="" /></span>
+              <span className="ls-text">
+                <span className="ls-title">{line.card.title}</span>
+                <span className="ls-meta">
+                  <span className="ls-qty">× {line.quantity}</span>{" "}
+                  <span className="ls-price">{formatMoney(line.unit_price)}</span>{NBSP}
+                  <span className="ls-year">{priceYear(line.card)}</span>
                 </span>
               </span>
             </>
