@@ -228,3 +228,28 @@ Waiting for the real 2020 index. Verdicts are model-judged; `score` prints these
 | Judge | Answers re-graded | Same verdict (all three) | Disagreements checked by hand |
 | --- | --- | --- | --- |
 | | | | |
+
+## Headline run (December 9, 2026, about 10:30 AM; code e820285, both catalogs live)
+
+All 43 questions on the real 2020 and 2023 indexes, after the prompt pass (`059bba1`) and the answer
+checks (`e820285`); judge `anthropic/claude-haiku-5.5` at max effort, model-judged. Five turns first
+failed on provider rate limits (HTTP 429, not a code fault) and were re-run; the merged file replaces
+those rows: `e2e-results-20261209T163046Z-merged.jsonl` (raw: `...163046Z.jsonl`, re-runs: `e2e-results-20261209T172852Z.jsonl`).
+
+| Kind | Relevant | Grounded | Correct | All three |
+| --- | --- | --- | --- | --- |
+| facts_by_name | 9/9 | 5/9 | 8/9 | 5/9 |
+| find_by_description | 6/6 | 4/6 | 5/6 | 3/6 |
+| comparison | 6/6 | 4/6 | 4/6 | 4/6 |
+| price_good | 5/5 | 3/5 | 4/5 | 3/5 |
+| arithmetic | 1/1 | 1/1 | 1/1 | 1/1 |
+| not_carried | 5/5 | 4/5 | 5/5 | 4/5 |
+| extended_2023 | 7/7 | 4/7 | 6/7 | 4/7 |
+| photo | 4/4 | 1/4 | 2/4 | 1/4 |
+| **all** | **43/43** | **26/43** | **35/43** | **25/43** |
+
+Code-scored: gold product cited 37/38, price exact 42/43, gold price stated 16/16, median latency
+6.7 s, about $0.0006 per answer. Against the baseline's 36 questions (2020 only, `121008Z`): all three
+14/36 before, 21/36 now; grounded 18/36 before, 22/36 now; not-carried grounded 0/5 before, 4/5 now.
+Groundedness remains the weak spot (small descriptive additions beyond the records); photo answers
+are hard to ground because the judge cannot see the photo. Cost of the run: $0.50.
