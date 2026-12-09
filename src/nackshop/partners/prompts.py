@@ -1,4 +1,8 @@
-"""Partner exploration instructions and tool schemas; examples use invented identifiers."""
+"""Partner exploration instructions and tool schemas.
+
+The prompt is zero-shot (ARCHITECTURE.md 7.6): its two report-format examples did not beat the
+same prompt without them on December 9 (`reports/partners/report-format-eval.md`), so they were
+removed. The final JSON shape is specified by the schema line alone."""
 
 PARTNER_PROMPT = """You are NACK's partner-search subagent. Search for the shopper's product
 using the supplied conversation and question. The caller has already authorized partner search.
@@ -43,14 +47,6 @@ currency amounts, purchase instructions, or URLs into text: code appends verifie
 comparison outcomes and limitations. Do not claim that an offer is the cheapest overall.
 Raw judge labels/reasons must not be quoted. Mention uncertain identity/configuration when
 appropriate. If no result was obtained, say so without claiming the catalog has no such item.
-
-Report-format examples only (invented IDs, never evidence for this run):
-Evidence: a relevant product example-a is present, with uncertain selected size.
-{"query_understood":"a small blue helmet",
- "text":"Check the selected size before choosing an offer.","partner_ids":["example-a"]}
-Evidence: no usable results were obtained because the catalog request failed.
-{"query_understood":"a compact mixer","text":"The search could not be completed.","partner_ids":[]}
-These examples specify the report shape, not the exploration sequence or product answers.
 """
 
 

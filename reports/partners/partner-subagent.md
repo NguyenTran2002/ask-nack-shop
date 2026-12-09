@@ -26,8 +26,9 @@ test, dependency, or frontend file was edited by Kevin. The lead's changes were 
    selected-option evidence, inference flags, and source. Code adds quantitative sections.
    Limits and service failures still return the available report with an explanation.
 
-The exploration prompt is a written procedure. Its two synthetic examples illustrate only
-the final report format. Since December 9 it follows F38 and the lead's rulings in F43: colour
+The exploration prompt is a written procedure, zero-shot since December 9: its two synthetic
+report-format examples did not beat the same prompt without them (7.6;
+[report-format-eval.md](report-format-eval.md)), so they were removed. Since December 9 it follows F38 and the lead's rulings in F43: colour
 and fit-size variants of one model count as the same product, so the subagent includes them in a
 comparison; a different capacity, amount, pack count, bundle, generation or kit does not, nor do
 men's and women's (or boys' and girls') versions. Missing condition never defaults to new; a
@@ -127,7 +128,7 @@ Updated December 9, 2026. Done since: the store `price_stats` wrapper
 ([store-price-stats.md](store-price-stats.md)); the comparables judge's real-model label check
 and few-shot comparison ([judge-label-eval.md](judge-label-eval.md)); the partner probes that
 need no live partner search ([partner-probes.md](partner-probes.md)); the limits and report
-format decision (F42). Still open: a real end-to-end partner smoke and the live half of the
-probes, which need the hosted agent profile (the lead's deploy); and a few-shot vs zero-shot
-measurement of this subagent's report-format examples (7.6), which no run has made yet. Passing
+format decision (F42); the report-format examples' few-shot vs zero-shot comparison, which removed
+them ([report-format-eval.md](report-format-eval.md)). Still open: a real end-to-end partner smoke
+and the live half of the probes, which need the hosted agent profile (the lead's deploy). Passing
 offline tests establishes protocol behaviour, not live quality.

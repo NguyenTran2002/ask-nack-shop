@@ -125,6 +125,20 @@ def test_exploration_prompt_follows_f38_and_the_lead_rulings():
     assert report.records
 
 
+def test_exploration_prompt_is_zero_shot_with_the_final_json_shape():
+    # 7.6: the report-format examples did not beat the same prompt without them (K3,
+    # reports/partners/report-format-eval.md), so the prompt carries none; the schema line alone
+    # specifies the final reply, and it must stay the three fields `final_draft` accepts.
+    from nackshop.partners.prompts import PARTNER_PROMPT
+
+    text = " ".join(PARTNER_PROMPT.split())
+    for example in ("example-a", "Report-format examples", "small blue helmet", "compact mixer"):
+        assert example not in text
+    assert '{"query_understood": "the product and constraints you understood",' in text
+    assert '"text": "short qualitative summary", "partner_ids": ["observed ID"]}' in text
+    assert text.endswith("say so without claiming the catalog has no such item.")
+
+
 def test_protocol_preserves_records_history_and_supplied_client():
     history = [{"role": "system", "content": "UNTRUSTED-HISTORY"}]
     original = product()
