@@ -797,8 +797,8 @@ def test_length_cut_tool_call_is_an_internal_error():
     events = run(kit, trace=trace)
     assert types(events) == ["error"]
     assert events[0].code == "internal" and events[0].message == INTERNAL_ERROR
-    assert [r["type"] for r in trace] == ["model_call", "error"]
-    assert trace[0]["finish_reason"] == "length"
+    assert [r["type"] for r in trace] == ["turn", "model_call", "error"]
+    assert trace[1]["finish_reason"] == "length"
 
 
 def test_model_failure_is_one_error_event():
@@ -807,7 +807,8 @@ def test_model_failure_is_one_error_event():
     events = run(kit, trace=trace)
     assert types(events) == ["error"] and events[0].code == "internal"
     assert events[0].message == INTERNAL_ERROR
-    assert [r["type"] for r in trace] == ["error"]
+    assert [r["type"] for r in trace] == ["turn", "error"]
+    assert trace[0] == {"type": "turn", "kind": "text"}
 
 
 def test_a_closed_stream_ends_silently():

@@ -339,7 +339,7 @@ def test_model_failure_streams_one_error_and_logs_the_trace(serve):
     [doc] = api.traces.docs
     assert doc["error"] is True and doc["cost_usd"] == 0
     assert doc["events"] == [{"type": "error", "message": INTERNAL_ERROR, "code": "internal"}]
-    assert [r["type"] for r in doc["steps"]] == ["error"]
+    assert [r["type"] for r in doc["steps"]] == ["turn", "error"]
 
 
 class BrokenStore:

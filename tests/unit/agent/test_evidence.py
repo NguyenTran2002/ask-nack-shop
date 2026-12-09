@@ -2,8 +2,9 @@ from datetime import UTC, datetime
 
 from nackshop.agent.cards import card_from_hit, card_from_partner, card_from_record
 from nackshop.agent.cart import add_to_cart
-from nackshop.agent.checks import number_claims
+from nackshop.agent.checks import DraftAnswer, check_answer, number_claims
 from nackshop.agent.evidence import ORDER_RULE_MESSAGE, TurnEvidence
+from nackshop.agent.prompts import render_cart_tail
 from nackshop.agent.tools import ToolOutcome
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.partners import PartnerOffer, PartnerReport
@@ -147,11 +148,29 @@ def test_the_cart_in_the_state_seeds_the_evidence():
     ev = TurnEvidence(shopper_texts=[], partner_reports=[], cart=cart)
     assert ev.citable == {"B01MYTOKV8": "project-2020", "fx-p1": "partner"}
     assert ev.cards == {line.card.product_id: line.card for line in cart.lines}
-    # Unit prices, line totals and the subtotal; never the titles' numbers.
-    for figure in ("$33.81", "$67.62", "$42.00", "$109.62"):
+    # Exactly the text the model reads of the cart: unit prices, line totals, the subtotal, and
+    # the numbers in its titles (they come from records and signed reports).
+    for figure in ("$33.81", "$67.62", "$42.00", "$109.62", "4.5", "5.5"):
         assert supported(ev, figure), figure
-    assert not supported(ev, "4.5")
     assert not supported(ev, "$24.50")  # fx-p1's used offer is not in the cart
+    assert not supported(ev, "$99.99")
+
+
+def test_the_cart_evidence_is_the_cart_text_the_model_reads():
+    cart = a_cart()
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[], cart=cart)
+    claims = number_claims(render_cart_tail(cart))
+    assert claims and all(ev.pool.supports(claim) for claim in claims)
+
+
+def test_a_number_from_a_cart_lines_title_passes_the_check():
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[], cart=a_cart())
+    draft = DraftAnswer(
+        text="The helmet in your cart fits 4.5 to 5.5 inch heads, at $33.81 (2020 listing).",
+        cited=["B01MYTOKV8"],
+        suggest_reason=None,
+    )
+    assert check_answer(draft, ev.pool, ev.citable).ok
 
 
 def test_an_empty_cart_adds_nothing():

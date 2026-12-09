@@ -10,8 +10,17 @@ The last step `max_steps` allows, or the first one past `turn_timeout_s`, offers
 (`tool_choice="none"`), so every turn ends with an answer; tool calls on that step are no answer
 (`GAVE_UP_TEXT`).
 
-`run_partner_button` is the partner button's turn (7.4): it turns partners on, runs one partner
-search for the shopper's last question, and returns the report inside the signed state.
+A turn's kind is its last message's: a typed turn, or a pressed Checkout (its turn note comes
+from `build_messages`; the turn is otherwise the same). A turn ending with the Partners press is
+the partner follow-up: no `ask_partners` and no cart tools (`FOLLOWUP_EXCLUDED_TOOLS`), at most
+`followup_max_steps` steps.
+
+`run_partner_button` is the partner button's turn (7.4, spec 5.3): it turns partners on, runs one
+partner search for the shopper's last typed question, sends the report, then runs the follow-up
+on the same meter and within the same deadline, so NACK compares the offers with the store's in
+a few checked sentences. A follow-up that fails or gives up becomes a fixed sentence
+(`FOLLOWUP_FALLBACK_TEXT`, or `FOLLOWUP_NOTHING_FOUND_TEXT` after a report with no offers): the
+report and the new state still arrive, so a paid search is never lost.
 
 All event emission lives here. A stream never raises: a failure is one `ErrorEvent`, with no
 `done`. A client disconnect closes the generator (`GeneratorExit`), which ends it silently.
@@ -77,6 +86,18 @@ PARTNER_LIMIT_TEXT = (
 REPAIR_LABEL = "Double-checking the numbers and sources"
 REPAIR_PREFIX = "Store check, not from the shopper: "
 PHOTO_ONLY_QUESTION = "Find products like the one in the shopper's photo."
+# The partner follow-up compares and explains: it never searches partners again or changes the
+# cart, so it cannot change the state the partner button signs.
+FOLLOWUP_EXCLUDED_TOOLS = frozenset({"ask_partners", "cart_add", "cart_remove", "cart_view"})
+# What the shopper reads after the report when the follow-up fails or gives up: the first after a
+# report with offers, the second after one with none (neither names a screen position, since the
+# offers open beside the chat or full-screen).
+FOLLOWUP_FALLBACK_TEXT = (
+    "I found these offers at partner merchants today. Ask me to compare them with what we carry."
+)
+FOLLOWUP_NOTHING_FOUND_TEXT = "Partner merchants had nothing matching this right now."
+# The follow-up gets what is left of `turn_timeout_s` after the partner search, but never less.
+FOLLOWUP_MIN_TIMEOUT_S = 30.0
 
 _RAW_ARGUMENTS_CHARS = 500
 
@@ -91,17 +112,30 @@ def run_turn(
     trace_id: str | None = None,
     trace: list[dict] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    llm: MeteredChatClient | None = None,
+    gave_up_text: str = GAVE_UP_TEXT,
+    timeout_s: float | None = None,
 ) -> Iterator[Event]:
     """One chat turn's events: for each tool call a `step` and a `tool_call`, then its
     `tool_result` (and a `partner_report` after an `ask_partners` result, a `cart` after a cart
     call that changed the cart); a `step` before a repair round; then the checked answer as one
     `text`, its `citation`s and any `suggest_partners`; then `state` and `done`. Any failure ends
-    the stream with one `error`."""
+    the stream with one `error`.
+
+    `llm` is the metered client to answer on (default: a fresh `services.turn_client`, with its
+    own meter); `gave_up_text` is the answer when the model brings none (module docstring);
+    `timeout_s` replaces `turn_timeout_s` as the turn's deadline, counted from its start. A turn
+    ending with the Partners press is the partner follow-up: the tools less
+    `FOLLOWUP_EXCLUDED_TOOLS`, capped at `followup_max_steps`."""
     trace_id = trace_id or uuid4().hex
     records: list[dict] = trace if trace is not None else []
     step: int | None = None
     try:
-        llm = services.turn_client(settings, trace_id)
+        kind = messages[-1].kind if messages else "text"
+        records.append({"type": "turn", "kind": kind})
+        followup = kind == "partners"
+        if llm is None:
+            llm = services.turn_client(settings, trace_id)
         convo = build_messages(messages, state, photo)
         evidence = TurnEvidence(
             shopper_texts=[m.content for m in messages if m.role == "user"],
@@ -109,14 +143,20 @@ def run_turn(
             cart=state.cart,
         )
         history = history_for_partners(messages, last_is_this_turn=True)
-        ctx = TurnContext(services, settings, llm, photo, history=history, state=state)
-        tools = tool_specs(partners_on=state.partners_on)
+        excluded = FOLLOWUP_EXCLUDED_TOOLS if followup else frozenset()
+        tools = tool_specs(partners_on=state.partners_on, exclude=excluded)
+        offered = frozenset(spec["function"]["name"] for spec in tools) if followup else None
+        ctx = TurnContext(
+            services, settings, llm, photo, history=history, state=state, offered=offered
+        )
+        max_steps = settings.followup_max_steps if followup else settings.max_steps
+        deadline_s = settings.turn_timeout_s if timeout_s is None else timeout_s
         repairs_left = settings.answer_repairs
         sent_back: DraftAnswer | None = None  # the draft the last repair round sent back
         seen_ids: set[str] = set()
         started = clock()
-        for step in range(settings.max_steps):
-            last = step == settings.max_steps - 1 or clock() - started >= settings.turn_timeout_s
+        for step in range(max_steps):
+            last = step == max_steps - 1 or clock() - started >= deadline_s
             completion = llm.chat.completions.create(**_request(settings, convo, tools, last))
             choice = completion.choices[0]
             message = choice.message
@@ -141,7 +181,7 @@ def run_turn(
                 records.append({"type": "repair_fallback", "step": step})
                 draft = sent_back
             if draft is None:
-                draft = DraftAnswer(text=GAVE_UP_TEXT, cited=[], suggest_reason=None)
+                draft = DraftAnswer(text=gave_up_text, cited=[], suggest_reason=None)
             result = check_answer(draft, evidence.pool, evidence.citable)
             if not result.ok and repairs_left > 0 and not last and not fallback:
                 repairs_left -= 1
@@ -194,20 +234,32 @@ def run_partner_button(
     settings: Settings,
     trace_id: str | None = None,
     trace: list[dict] | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> Iterator[Event]:
-    """The partner button's events: a `step`, then the `partner_report`, the `state` (partners on,
-    with the report) and `done`. The search is for the last user message (the history may end
-    with NACK's answer); a blank one with a photo searches for the photo. A state that the report
-    would push past `max_state_bytes` ends the stream with one `partner_limit` error; any other
-    failure, with one internal error."""
+    """The partner button's events: a `step`, the `partner_report`, then the follow-up's events
+    (its tool steps, one `text` and its `citation`s), then the `state` (partners on, with the
+    report) and `done`, whose cost covers the search and the follow-up (one meter).
+
+    The messages end with the Partners press. The search is for the last typed user message; a
+    blank one, or none, searches for the photo (`PHOTO_ONLY_QUESTION`; the API admits that only
+    with a photo). A state that the report would push past `max_state_bytes` ends the stream with
+    one `partner_limit` error; any other failure before the report, with one internal error.
+
+    The follow-up shares the request's deadline: it gets what is left of `turn_timeout_s`, counted
+    from this turn's start, but at least `FOLLOWUP_MIN_TIMEOUT_S`. One that fails or gives up
+    sends a fixed sentence instead (`FOLLOWUP_FALLBACK_TEXT`, or `FOLLOWUP_NOTHING_FOUND_TEXT`
+    when the report has no offers), then the state."""
+    started = clock()
     trace_id = trace_id or uuid4().hex
     records: list[dict] = trace if trace is not None else []
     try:
-        at = next((i for i in reversed(range(len(messages))) if messages[i].role == "user"), None)
-        if at is None:
-            raise ValueError("the partner button needs a user message")
+        if not messages or messages[-1].kind != "partners":
+            raise ValueError("the partner button's messages end with the Partners press")
+        typed = [i for i, m in enumerate(messages) if m.role == "user" and m.kind == "text"]
+        at = typed[-1] if typed else len(messages) - 1  # with no typed message: the (empty) press
         question = messages[at].content.strip() or PHOTO_ONLY_QUESTION
         history = history_for_partners(messages[:at])
+        # Every user message counts, the press included (partners_on_at).
         user_messages = sum(1 for message in messages if message.role == "user")
         llm = services.turn_client(settings, trace_id)
         yield StepEvent(label=PARTNER_SEARCH_LABEL)
@@ -228,6 +280,21 @@ def run_partner_button(
             yield ErrorEvent(code="partner_limit", message=PARTNER_LIMIT_TEXT)
             return
         yield PartnerReportEvent(report=signed)
+        found = bool(signed.report.records)
+        left_s = settings.turn_timeout_s - (clock() - started)
+        yield from _follow_up(
+            messages,
+            new_state,
+            services,
+            settings,
+            llm,
+            trace_id,
+            records,
+            fallback=FOLLOWUP_FALLBACK_TEXT if found else FOLLOWUP_NOTHING_FOUND_TEXT,
+            timeout_s=max(FOLLOWUP_MIN_TIMEOUT_S, left_s),
+            clock=clock,
+        )
+        # The follow-up offers no tool that changes the state: the turn's state is `new_state`.
         yield StateEvent(state=token)
         yield DoneEvent(cost_usd=llm.meter.cost_usd, trace_id=trace_id)
     except Exception as error:
@@ -237,6 +304,47 @@ def run_partner_button(
 
 
 # --- helpers -----------------------------------------------------------------------------------
+
+
+def _follow_up(
+    messages: Sequence[ChatMessage],
+    state: ConversationState,
+    services: Services,
+    settings: Settings,
+    llm: MeteredChatClient,
+    trace_id: str,
+    records: list[dict],
+    *,
+    fallback: str,
+    timeout_s: float,
+    clock: Callable[[], float],
+) -> Iterator[Event]:
+    """The partner follow-up's events for the shopper: a `run_turn` on `state` (which holds the
+    new report) with no photo and a deadline of `timeout_s`, metered as `partner_followup` on
+    `llm`'s meter, its trace in `records`. Its `state` and `done` are dropped (the button sends
+    its own). When it gives up, its answer is `fallback`; its `error` becomes a `followup_error`
+    record and `fallback`, unless its answer already went out."""
+    answered = False
+    for event in run_turn(
+        messages,
+        state=state,
+        photo=None,
+        services=services,
+        settings=settings,
+        trace_id=trace_id,
+        trace=records,
+        clock=clock,
+        llm=llm.scoped(who="agent", purpose="partner_followup"),
+        gave_up_text=fallback,
+        timeout_s=timeout_s,
+    ):
+        if isinstance(event, ErrorEvent):
+            records.append({"type": "followup_error"})
+            if not answered:
+                yield TextEvent(delta=fallback)
+        elif not isinstance(event, StateEvent | DoneEvent):
+            answered = answered or isinstance(event, TextEvent)
+            yield event
 
 
 def _tool_step(

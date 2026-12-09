@@ -110,10 +110,12 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
     """The admission dependency of `/api/chat` or `/api/partners`. Each check raises `ApiError`,
     in this order (a request refused by the first two isn't counted by the rate limit):
 
-    1. 413 `too_long`: the last user message, the number of messages or their total length.
-    2. 400 `bad_request`: `/api/chat` must end with the shopper's message; `/api/partners` needs
-       one (its history may end with NACK's answer: the button is pressed after one); either way
-       the last user message must have words or a photo.
+    1. 413 `too_long`: the last typed user message (a pressed button is blank, and must not hide
+       the question before it), the number of messages or their total length.
+    2. 400 `bad_request`: `/api/chat` must end with the shopper's message, and the last user
+       message must have words or a photo. `/api/partners` must end with the Partners press, and
+       the last typed user message must have words, or a photo must come with the request (the
+       search is for that message, or for the photo).
     3. 429 `rate_limited`, per client IP.
     4. 503 `budget_exhausted`, naming the longest period whose budget is spent.
     5. 400 `bad_state`: the state token doesn't verify. No token is a fresh conversation.
@@ -127,17 +129,25 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
         settings = nack.settings
         messages = body.messages
         last_user = next((m for m in reversed(messages) if m.role == "user"), None)
+        last_typed = next(
+            (m for m in reversed(messages) if m.role == "user" and m.kind == "text"), None
+        )
         if (
-            (last_user is not None and len(last_user.content) > settings.max_message_chars)
+            (last_typed is not None and len(last_typed.content) > settings.max_message_chars)
             or len(messages) > settings.max_history
             or sum(len(m.content) for m in messages) > settings.max_history_chars
         ):
             raise ApiError(413, "too_long")
-        if (
-            last_user is None
-            or (kind == "chat" and messages[-1].role != "user")
-            or (not last_user.content.strip() and body.photo is None)
-        ):
+        if kind == "partners":
+            asks = last_typed is not None and bool(last_typed.content.strip())
+            bad = messages[-1].kind != "partners" or not (asks or body.photo is not None)
+        else:
+            bad = (
+                last_user is None
+                or messages[-1].role != "user"
+                or (not last_user.content.strip() and body.photo is None)
+            )
+        if bad:
             raise ApiError(400, "bad_request")
         if not nack.limiter.allow(client_ip(request), time.monotonic()):
             raise ApiError(429, "rate_limited")

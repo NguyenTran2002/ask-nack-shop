@@ -14,6 +14,9 @@ The gates, all decided at the start of a step, before anything runs (`ToolOutcom
 - `partner_cap`: `ask_partners` past `max_partner_runs` for the conversation, counting this
   step's earlier `ask_partners` calls.
 - `unavailable`: `price_stats` or `ask_partners` while its seat's code isn't wired up.
+- `not_offered`: a tool this turn doesn't offer (`TurnContext.offered`; the partner follow-up
+  offers no `ask_partners` and no cart tools), checked after `partners_off` and `unavailable`,
+  before the arguments are read.
 - `cart_after_partners`: a cart call in a step where an `ask_partners` call runs (a report added
   in the same step could push a cart change past the state's size limit unchecked).
 
@@ -33,7 +36,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -161,14 +164,15 @@ ASK_PARTNERS_DESCRIPTION = (
 )
 CART_ADD_DESCRIPTION = (
     "Put a product in the shopper's simulated cart, or add more of one already there. Give "
-    "product_id (a product ID from this turn's results or an earlier answer's sources, or a "
-    "partner_id from a verified partner report) and quantity: how many to add, 1 to 10, default "
-    "1. Quantities add up: to go from 1 to 2, add 1; a cart holds at most 10 of one product. You "
-    "never set a price: the store prices each line from its listing, or a partner product at its "
-    "lowest new offer in US dollars today. A listing with a price range or no price, and a "
-    "partner product with no new US-dollar offer, are refused with a reason to pass on. Returns "
-    "{added, cart}: cart has lines ({product_id, title, quantity, unit_price, line_total, label, "
-    "merchant}), subtotal and note. Quote prices and the total only from it."
+    "product_id (a product ID from this turn's results or an earlier answer's sources, a "
+    "partner_id from a verified partner report, or an ID already in the cart) and quantity: "
+    "how many to add, 1 to 10, default 1. Quantities add up: to go from 1 to 2, add 1; a cart "
+    "holds at most 10 of one product. You never set a price: the store prices each line from its "
+    "listing, or a partner product at its lowest new offer in US dollars today. A listing with a "
+    "price range or no price, and a partner product with no new US-dollar offer, are refused "
+    "with a reason to pass on. Returns {added, cart}: cart has lines ({product_id, title, "
+    "quantity, unit_price, line_total, label, merchant}), subtotal and note. Quote prices and "
+    "the total only from it."
 )
 CART_REMOVE_DESCRIPTION = (
     "Take a product out of the shopper's simulated cart. Give product_id, and quantity to take "
@@ -220,10 +224,10 @@ _STATIC_LABELS = {
 }
 
 
-def tool_specs(*, partners_on: bool) -> list[dict]:
+def tool_specs(*, partners_on: bool, exclude: Collection[str] = ()) -> list[dict]:
     """The OpenAI function tools for one turn: the six store tools and the three cart tools, plus
-    `ask_partners` while partners are on. Each `parameters` is `tool_schema` of the tool's input
-    model."""
+    `ask_partners` while partners are on, less any tool named in `exclude`. Each `parameters` is
+    `tool_schema` of the tool's input model."""
     return [
         {
             "type": "function",
@@ -234,7 +238,7 @@ def tool_specs(*, partners_on: bool) -> list[dict]:
             },
         }
         for name in TOOL_NAMES
-        if partners_on or name != "ask_partners"
+        if (partners_on or name != "ask_partners") and name not in exclude
     ]
 
 
@@ -270,12 +274,16 @@ class ToolOutcome:
 
 @dataclass
 class TurnContext:
+    """What one turn's tools run on. `offered` names the tools the turn offers the model; None
+    means every tool its partner mode offers (`tool_specs`)."""
+
     services: Services
     settings: Settings
     llm: MeteredChatClient
     photo: bytes | None
     history: list[dict]
     state: ConversationState
+    offered: frozenset[str] | None = None
 
 
 # --- reading the model's calls -----------------------------------------------------------------
@@ -678,7 +686,10 @@ def _prepare(
     name = call.name
     services, settings = ctx.services, ctx.settings
     if name not in TOOL_NAMES:
-        offered = [n for n in TOOL_NAMES if ctx.state.partners_on or n != "ask_partners"]
+        if ctx.offered is None:
+            offered = [n for n in TOOL_NAMES if ctx.state.partners_on or n != "ask_partners"]
+        else:
+            offered = [n for n in TOOL_NAMES if n in ctx.offered]
         return error_outcome(
             f"There is no tool named {_clip(name, 60)!r}. The tools: {', '.join(offered)}."
         )
@@ -689,6 +700,8 @@ def _prepare(
             return error_outcome(PARTNERS_UNAVAILABLE, refused="unavailable")
     if name == "price_stats" and services.price_stats is None:
         return error_outcome(PRICE_STATS_UNAVAILABLE, refused="unavailable")
+    if ctx.offered is not None and name not in ctx.offered:
+        return error_outcome(f"{name} isn't available in this turn.", refused="not_offered")
 
     args = parse_arguments(call)
     if args is None:

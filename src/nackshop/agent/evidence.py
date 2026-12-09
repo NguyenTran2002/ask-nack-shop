@@ -6,15 +6,15 @@ The loop builds it from the shopper's messages and, from the verified signed sta
 the partner reports, then adds each tool outcome after its step. The tool runtime only reads it.
 """
 
-import json
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from nackshop.agent.cards import card_from_partner
+from nackshop.agent.cart import render_cart_tail
 from nackshop.agent.checks import CitationCatalog, NumberPool
 from nackshop.agent.partners import render_report
 from nackshop.contracts.cards import ProductCard
-from nackshop.contracts.cart import Cart, cart_subtotal
+from nackshop.contracts.cart import Cart
 from nackshop.contracts.partners import PartnerReport
 from nackshop.contracts.products import Catalog
 
@@ -54,21 +54,11 @@ class TurnEvidence:
                 self.cards[record.partner_id] = card_from_partner(record)
 
     def _add_cart(self, cart: Cart) -> None:
-        """The cart already in the state: its products citable with their cards, and its figures
-        (each line's quantity, unit price and total, and the subtotal) as evidence. Only the
-        figures: a number in a title the model didn't read this turn is no evidence."""
-        figures = {
-            "lines": [
-                {
-                    "quantity": line.quantity,
-                    "unit_price": line.unit_price,
-                    "line_total": cart_subtotal([line]),
-                }
-                for line in cart.lines
-            ],
-            "subtotal": cart.subtotal,
-        }
-        self.pool.add_text(json.dumps(figures))
+        """The cart already in the state: its products citable with their cards, and as evidence
+        the very text the model reads of it near the end of its prompt (`render_cart_tail`): each
+        line's quantity, unit price and total, the subtotal, and the numbers in its titles,
+        which come from records and signed reports."""
+        self.pool.add_text(render_cart_tail(cart))
         for line in cart.lines:
             self.citable[line.card.product_id] = line.card.source
             self.cards[line.card.product_id] = line.card

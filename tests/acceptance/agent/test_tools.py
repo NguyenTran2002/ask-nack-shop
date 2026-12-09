@@ -28,7 +28,7 @@ from nackshop.testing.services import fake_partner_search, make_kit, make_settin
 _ids = itertools.count()
 
 
-def ctx(kit, photo=None, state=None) -> TurnContext:
+def ctx(kit, photo=None, state=None, offered=None) -> TurnContext:
     return TurnContext(
         kit.services,
         kit.settings,
@@ -36,6 +36,7 @@ def ctx(kit, photo=None, state=None) -> TurnContext:
         photo,
         history=[{"role": "user", "content": "earlier question"}],
         state=state or ConversationState(),
+        offered=offered,
     )
 
 
@@ -96,6 +97,13 @@ def test_tool_specs_follow_the_partner_mode():
     }
     assert {t["function"]["name"] for t in tool_specs(partners_on=True)} == off | {"ask_partners"}
     assert set(TOOL_NAMES) == off | {"ask_partners"}
+
+
+def test_tool_specs_can_leave_tools_out():
+    left_out = {"ask_partners", "cart_add", "cart_remove", "cart_view"}
+    names = [t["function"]["name"] for t in tool_specs(partners_on=True, exclude=left_out)]
+    assert names == [name for name in TOOL_NAMES if name not in left_out]
+    assert tool_specs(partners_on=False, exclude=()) == tool_specs(partners_on=False)
 
 
 def test_tool_specs_are_openai_function_tools_with_the_input_schemas():
@@ -525,6 +533,39 @@ def test_ask_partners_is_refused_while_partners_are_off():
     [out] = run_tool_calls([call("ask_partners", request="helmet")], ctx(kit), evidence(), 0)
     assert out.is_error and out.refused == "partners_off" and out.partner_report is None
     assert "the Partners button" in error_of(out)
+    assert search.calls == []
+
+
+def test_tools_outside_the_offered_set_are_refused():
+    search = fake_partner_search()
+    kit = make_kit(partner_search=search)
+    turn = ctx(kit, offered=frozenset({"search"}))
+    products, hits, garbled, cart = run_tool_calls(
+        [
+            call("get_products", ids=["B01MYTOKV8"]),
+            call("search", text="helmet", filters={}),
+            ToolCall("c-garbled", "get_products", "{"),  # refused before its arguments are read
+            call("cart_add", product_id="B01MYTOKV8"),
+        ],
+        turn,
+        evidence(),
+        0,
+    )
+    assert products.is_error and products.refused == "not_offered"
+    assert error_of(products) == "get_products isn't available in this turn."
+    assert not hits.is_error and "B01MYTOKV8" in hits.product_ids
+    assert garbled.refused == "not_offered" and cart.refused == "not_offered"
+    assert cart.cart is None
+    [unknown] = run_tool_calls([ToolCall("c-x", "teleport", "{}")], turn, evidence(), 0)
+    assert error_of(unknown).endswith("The tools: search.")  # only what this turn offers
+
+    # Partners off, every tool offered: ask_partners keeps its own refusal.
+    [off] = run_tool_calls([call("ask_partners", request="helmet")], ctx(kit), evidence(), 0)
+    assert off.refused == "partners_off"
+    # Partners on, ask_partners not offered (the partner follow-up): no search runs.
+    turn = ctx(kit, state=partners_on(kit=kit), offered=frozenset({"search"}))
+    [left_out] = run_tool_calls([call("ask_partners", request="helmet")], turn, evidence(), 0)
+    assert left_out.refused == "not_offered" and left_out.partner_report is None
     assert search.calls == []
 
 
