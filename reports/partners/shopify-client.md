@@ -2,8 +2,9 @@
 
 The existing `ShopifyCatalogClient` now implements `PartnerCatalog.search` and `get` using
 Shopify's catalog MCP endpoint. Public names, signatures, and shared contracts are unchanged.
-The client and its adapters are implemented and tested offline. A shared test still assumes
-this class is a stub; the complete suite is not green (see the note for the lead below).
+The client and its adapters are implemented and tested offline. The initial shared-test
+blocker was fixed by the lead in `1511509` and merged into this branch in `e7bfc17`.
+The post-sync baseline passes: 1452 passed, 73 skipped, 0 failed (see below).
 
 ## Request behavior
 
@@ -72,7 +73,7 @@ existing report serializer; real-model classification quality is a separate pend
 
 ## Validation
 
-Validated against local `origin/main` **eb81459**, December 8, 2026 (Chicago). An attempted
+Initial validation against local `origin/main` **eb81459**, December 8, 2026 (Chicago). An attempted
 `git fetch origin` could not authenticate in the agent environment, so no newer remote state
 or merge is claimed.
 
@@ -95,28 +96,30 @@ or merge is claimed.
   No live catalog, FX, or paid model request was made. Official documentation and the public
   ISO currency table were retrieved for implementation verification.
 
-## Note for the lead: one shared test needs a fixture update
+## Resolved note for the lead: the shared stub test
 
 `tests/unit/agent/test_services.py::test_a_stub_catalog_class_is_never_built` calls
-`build_services` with a profile URL and asserts `partner_catalog is None`, but it does not
-replace the production class with a stub. Once Kevin implements the class and removes
+`build_services` with a profile URL and previously asserted `partner_catalog is None` without
+replacing the production class with a stub. Once Kevin implemented the class and removed
 `@stub`, `build_services` correctly creates it, as the neighboring integration test and the
 handoff require. This makes the old unconditional assertion fail.
 
-Please make this test explicitly monkeypatch `services_module.ShopifyCatalogClient` to a local
-class decorated with the existing `stub` helper. It can then continue verifying that actual
-stubs are never constructed after the production client is implemented. Kevin's new tests
-already exercise both behaviors without changing the shared test or service builder.
+The lead's commit **1511509** now explicitly monkeypatches
+`services_module.ShopifyCatalogClient` to a local class decorated with the existing `stub`
+helper. It preserves the test's purpose after the production client is implemented.
 
-The shared file is untouched. No test is skipped or bypassed, and the production stub marker
-has not been restored merely to hide this failure. The branch is not ready to claim a passing
-full CI run until the lead updates the test. No PR or message to the lead was sent in this step.
+Kevin fetched the update in his Terminal; merge **e7bfc17** brought it into `kevin/pricing`
+without conflicts. Before restoring the in-progress subagent, `uv sync --offline --locked`
+and `make lint test` passed: **1452 passed, 73 skipped, 0 failed**, 158 formatted Python files.
+The historical failing result above is retained for provenance. No shared file was edited
+locally, no assertion was skipped, and no production stub marker was restored to hide it.
+Current subagent validation is in [partner-subagent.md](partner-subagent.md).
 
 ## Remaining integration
 
-Implement `run_partner_search`: bounded search/detail calls, original-currency records,
-Frankfurter preparation and disclosure, comparables judgments, and the final report. Then
-implement the store `price_stats` wrapper and finish the separate model evaluations. A real
+`run_partner_search` is now implemented and covered separately in
+[partner-subagent.md](partner-subagent.md). Implement the store `price_stats` wrapper and
+finish the separate model evaluations. A real
 catalog smoke test requires the hosted agent profile; none was run against an exploration
 profile as a substitute. Source/configuration evidence and errors are tested offline, not
 claimed as live end-to-end validation.
