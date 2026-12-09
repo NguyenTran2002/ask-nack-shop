@@ -18,10 +18,12 @@ from nackshop.agent.prompts import (
     FACTS_SECTION,
     FORMAT_SECTION,
     GUIDE_SECTION,
+    NOT_CARRIED_SECTION,
     PARTNER_FOLLOWUP_NOTE,
     PARTNERS_OFF_SECTION,
     PARTNERS_ON_SECTION,
     PHOTO_ONLY_TEXT,
+    PHOTOS_SECTION,
     PRESSED_TEXT,
     PROCEDURE_SECTION,
     REPORTS_HEADING,
@@ -36,7 +38,7 @@ from nackshop.agent.prompts import (
     system_prompt,
 )
 from nackshop.agent.state import ConversationState, StateSigner
-from nackshop.agent.tools import CART_ADD_DESCRIPTION
+from nackshop.agent.tools import ASK_PARTNERS_DESCRIPTION, CART_ADD_DESCRIPTION
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage, MessageKind
 from nackshop.contracts.colors import COLOR_PROVENANCE
@@ -232,6 +234,115 @@ def test_checkout_counts_the_one_product_the_conversation_settled_on():
 def test_the_checkout_note_never_mentions_partner_reports():
     # It also reaches the partners-off prompt, which never mentions reports or ask_partners.
     assert "report" not in CHECKOUT_NOTE.lower() and "ask_partners" not in CHECKOUT_NOTE
+
+
+def one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_every_product_offered_is_read_or_described_by_its_hit_alone():
+    text = one_line(PROCEDURE_SECTION)
+    assert "That holds for each product you offer, in a list of options too" in text
+    assert "When the shopper gives an age, read every product you will offer" in text
+    assert "take out any detail about a product that no result of this turn states" in text
+
+
+def test_empty_hits_and_errors_mean_different_things():
+    # Empty hits: nothing fits. An error: the search didn't run, so it never proves an absence.
+    text = one_line(PROCEDURE_SECTION)
+    assert "Empty hits mean that catalog has nothing that fits those words and filters" in text
+    assert "an error never shows that we don't carry something" in text
+
+
+def test_products_are_described_in_their_own_listings_terms():
+    text = one_line(FACTS_SECTION)
+    assert "Describe a product in its listing's own terms" in text
+    assert "nothing from another listing" in text and "no unit it doesn't give" in text
+    assert "recommended age is its listing's age field: give it in the listing's own words" in text
+    assert "When the shopper gives an age, judge whether a product suits it by that field" in text
+
+
+def test_the_variants_we_have_are_the_listings_returned():
+    # Variants come only from the listings returned: never from what such a product usually
+    # comes in, nor from a size chart in a listing's text, and never as stock.
+    text = one_line(FACTS_SECTION)
+    assert "The sizes, colors and other variants we have are the listings in this turn's" in text
+    assert "never add the ones such a product usually comes in" in text
+    assert "A size chart or variant list in a listing's text is not what we have" in text
+    assert '("the listing\'s size chart lists ..."), never as the sizes we have' in text
+    assert "Never call our listings current inventory or say they are in stock" in text
+
+
+def test_price_stats_figures_speak_only_for_the_listings_it_kept():
+    text = one_line(TOOLS_SECTION)
+    assert "Its figures speak only for the listings it kept" in text
+    assert "never as a verdict on the wider market" in text
+    assert "give no verdict either way" in text  # when it refuses
+
+
+def test_a_price_question_follows_the_partner_section_in_both_modes():
+    # Partners off: the suggestion. Partners on: price_stats alone unless the shopper asks about
+    # other stores (7.1 stands: ask_partners only when the message asks for partners).
+    assert "and follow your partner-search section below" in PROCEDURE_SECTION
+    on = one_line(PARTNERS_ON_SECTION)
+    assert (
+        "A question whether a price is good is answered with price_stats alone, unless the "
+        "shopper also asks about other stores or today's prices elsewhere." in on
+    )
+    assert "whether a price is good" not in ASK_PARTNERS_DESCRIPTION
+    assert "Call it only when the shopper's message asks for partners." in ASK_PARTNERS_DESCRIPTION
+
+
+def test_partners_off_never_suggests_for_what_we_carry_or_how_flow_works():
+    text = one_line(PARTNERS_OFF_SECTION)
+    assert "Never for anything else: not when we carry what they asked for, even if" in text
+    assert "not for a question about how Flow works" in text
+    # The tag is the suggestion; a prose mention never reaches the button.
+    assert "The tag is the whole suggestion" in text
+    assert "keep the button and partner merchants out of your prose" in text
+    # No ready-made sentence about the button to copy into answers (in this section).
+    assert "searches partner merchants live" not in text
+    # A product not found while part of the store couldn't be searched still earns the tag.
+    assert "we don't carry the item, or it isn't among what you could search" in text
+
+
+def test_not_carried_answers_speak_only_for_what_the_searches_returned():
+    text = one_line(NOT_CARRIED_SECTION)
+    # F44: "we don't carry that" only after searches that ran; never after an error.
+    assert '"We don\'t carry that" is only for searches that ran and came back without it' in text
+    assert (
+        "When a search returned an error instead, that part of the store wasn't searched, so "
+        'never say "we don\'t carry that"' in text
+    )
+    assert "say plainly that part of the store couldn't be searched just now" in text
+    assert "if our extended range couldn't be searched" not in text  # the old contradiction
+    assert "never describe what the store or a catalog holds in general" in text
+    assert "never describe the product we lack beyond the shopper's own words" in text
+    assert "and cite each one" in text
+
+
+def test_a_question_about_cost_never_changes_the_cart():
+    text = one_line(CART_SECTION)
+    assert "A question about what something costs, for any quantity, is not a request" in text
+
+
+def test_the_sources_block_item_names_only_the_tag():
+    # Measured on 2026-12-09: naming a heading ("Sources:") in this item primed the model to
+    # write one in place of the tag, which the parser doesn't read, and a longer item with a
+    # parenthetical doubled the misses; the item stays as it was, and the closest items are
+    # cited from the not-carried section.
+    text = one_line(FORMAT_SECTION)
+    assert (
+        "the sources block: <sources>ID, ID</sources>, holding the ID of every product your "
+        "answer mentions, in the order you mention them, with nothing after it." in text
+    )
+    assert "Sources:" not in text
+
+
+def test_the_top_photo_hits_are_read_first():
+    text = one_line(PHOTOS_SECTION)
+    assert "name a brand or model only when you can read it in the photo" in text
+    assert "read the top few hits with get_products and compare them with the photo" in text
 
 
 def test_model_facing_text_names_no_screen_position():

@@ -27,6 +27,7 @@ from nackshop.agent.state import ConversationState
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage
 from nackshop.contracts.partners import PartnerReport
+from nackshop.contracts.pricing import PriceStats
 from nackshop.testing.fixtures import fixture_image
 from nackshop.testing.llm import ScriptedReply
 from nackshop.testing.partners import fixture_partner_products
@@ -232,6 +233,30 @@ def test_extended_range_only_after_the_project_catalog():
     assert [e.catalog for e in of(events, "citation")] == ["extended-2023"]
     gate = {"type": "gate_refusal", "call_id": "call_0_0", "name": "search", "reason": "order_rule"}
     assert gate in trace
+
+
+def test_an_empty_search_is_a_result_that_opens_the_extended_range():
+    # The prompt's step 4: empty hits mean nothing fits those words and filters, not a failed
+    # search. The model reads an empty list (no error), and it counts as the project-catalog
+    # search the extended range needs.
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search("skateboard helmet", price_max=0.01)]),
+            ScriptedReply(tool_calls=[search("skateboard helmet", catalogs=["extended-2023"])]),
+            ScriptedReply(content="Nothing fits that budget."),
+        ]
+    )
+    events = run(kit, "A skateboard helmet for a cent?", trace=trace)
+    empty, extended = of(events, "tool_result")
+    read = kit.llm.requests[1]["messages"][-1]
+    assert read["role"] == "tool" and json.loads(read["content"]) == {
+        "catalogs": ["project-2020"],
+        "hits": [],
+    }
+    assert empty.product_ids == [] and not empty.summary.startswith("The extended range")
+    assert not [entry for entry in trace if entry["type"] == "gate_refusal"]
+    assert "error" not in json.loads(kit.llm.requests[2]["messages"][-1]["content"])
 
 
 # --- the checks and the repair round -----------------------------------------------------------
@@ -468,6 +493,56 @@ def test_ask_partners_adds_a_signed_report_to_the_state():
     assert len(kit.llm.requests) == 2  # $42.00 is in the report: no repair
     assert partner_search.calls[0]["question"] == "Triple Eight helmet"
     assert "$42.00" in text_of(events)
+
+
+def test_a_price_question_that_asks_about_other_stores_runs_both_tools_in_one_step():
+    # Partners on, a price question that also asks about other stores (7.1's trigger): price_stats
+    # and today's partner offers run in the same step, and both count as the turn's evidence.
+    def price_stats(req, retriever, llm, *, model):
+        return PriceStats(
+            basis="new",
+            listed_year=2020,
+            count=3,
+            lowest=33.81,
+            median=38.13,
+            highest=41.92,
+            kept_ids=[req.product_id, "B00M553N6G", "B0039TJYSS"],
+            refused=None,
+        )
+
+    trace: list[dict] = []
+    partner_search = fake_partner_search()
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search("Triple Eight Sweatsaver helmet Zest")]),
+            ScriptedReply(
+                tool_calls=[
+                    ("price_stats", {"product_id": "B01MYTOKV8"}),
+                    ("ask_partners", {"request": "Triple Eight Sweatsaver helmet, Zest, Small"}),
+                ]
+            ),
+            ScriptedReply(
+                content="$33.81 (2020 listing) is the lowest of the comparable 2020 listings, "
+                "against a median of $38.13. Skate Supply Co, a partner merchant (live), has it "
+                "new for $42.00 today.\n<sources>B01MYTOKV8, fx-p1</sources>"
+            ),
+        ],
+        price_stats=price_stats,
+        partner_search=partner_search,
+    )
+    question = "Is $33.81 a good price for the Zest helmet, and what do other stores charge?"
+    events = run(kit, question, state=partners_on(), trace=trace)
+    assert [e.name for e in of(events, "tool_call")] == ["search", "price_stats", "ask_partners"]
+    assistant = kit.llm.requests[2]["messages"][-3]
+    assert [c["function"]["name"] for c in assistant["tool_calls"]] == [
+        "price_stats",
+        "ask_partners",
+    ]
+    assert not [entry for entry in trace if entry["type"] == "gate_refusal"]
+    assert len(of(events, "partner_report")) == 1 and len(partner_search.calls) == 1
+    assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8", "fx-p1"]
+    assert len(kit.llm.requests) == 3  # every figure was in the evidence: no repair
+    assert UNVERIFIED_MARK not in text_of(events)
 
 
 def test_a_partner_product_from_an_earlier_report_is_cited_with_its_card():
