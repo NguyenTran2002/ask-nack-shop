@@ -8,7 +8,15 @@ failed check earns a repair round (`answer_repairs`), and whatever still fails i
 dropped (`finalize`). A rewrite that brings no answer keeps the draft it was asked to fix.
 The last step `max_steps` allows, or the first one past `turn_timeout_s`, offers no tools
 (`tool_choice="none"`), so every turn ends with an answer; tool calls on that step are no answer
-(`GAVE_UP_TEXT`).
+(`GAVE_UP_TEXT`). Each model call waits at most `model_timeout_s` or what is left of the turn,
+whichever is less, but never under `MIN_MODEL_CALL_TIMEOUT_S`, so the forced final step can still
+answer (the client never retries: OpenRouter's provider fallbacks do). A call that times out on
+any other step is retried once as the forced final step, so a slow step doesn't throw away the
+turn's paid tool work; a timeout on the forced final step is the turn's error.
+
+A `<suggest_partners>` suggestion reaches the shopper only while partners are off and partner
+search is wired up (`Services.partners_wired`): otherwise the button would only be refused, so the
+suggestion is dropped before the checks, like one made with partners on.
 
 A turn's kind is its last message's: a typed turn, or a pressed Checkout (its turn note comes
 from `build_messages`; the turn is otherwise the same). A turn ending with the Partners press is
@@ -16,11 +24,12 @@ the partner follow-up: no `ask_partners` and no cart tools (`FOLLOWUP_EXCLUDED_T
 `followup_max_steps` steps.
 
 `run_partner_button` is the partner button's turn (7.4, spec 5.3): it turns partners on, runs one
-partner search for the shopper's last typed question, sends the report, then runs the follow-up
-on the same meter and within the same deadline, so NACK compares the offers with the store's in
-a few checked sentences. A follow-up that fails or gives up becomes a fixed sentence
-(`FOLLOWUP_FALLBACK_TEXT`, or `FOLLOWUP_NOTHING_FOUND_TEXT` after a report with no offers): the
-report and the new state still arrive, so a paid search is never lost.
+partner search for the shopper's last typed question (bounded like `ask_partners`, by
+`partner_timeout_s`), sends the report, then runs the follow-up on the same meter and within the
+same deadline, so NACK compares the offers with the store's in a few checked sentences. A
+follow-up that fails or gives up becomes a fixed sentence (`FOLLOWUP_FALLBACK_TEXT`, or
+`FOLLOWUP_NOTHING_FOUND_TEXT` after a report with no offers): the report and the new state still
+arrive, so a paid search is never lost.
 
 All event emission lives here. A stream never raises: a failure is one `ErrorEvent`, with no
 `done`. A client disconnect closes the generator (`GeneratorExit`), which ends it silently.
@@ -35,9 +44,11 @@ import logging
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
+from functools import partial
 from typing import Any
 from uuid import uuid4
 
+import openai
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
 
 from nackshop.agent.checks import DraftAnswer, check_answer, finalize, parse_answer, repair_note
@@ -48,10 +59,13 @@ from nackshop.agent.services import Services
 from nackshop.agent.state import ConversationState
 from nackshop.agent.tools import (
     PARTNER_SEARCH_LABEL,
+    JobTimedOut,
     ToolCall,
     TurnContext,
     error_outcome,
     parse_arguments,
+    partner_timeout_s,
+    run_bounded,
     run_tool_calls,
     step_label,
     tool_specs,
@@ -83,6 +97,7 @@ PARTNER_LIMIT_TEXT = (
     "This conversation has reached its limit of partner searches. Start a new conversation to "
     "search partners again."
 )
+PARTNER_TIMEOUT_TEXT = "Partner search took too long. Please try again."
 REPAIR_LABEL = "Double-checking the numbers and sources"
 REPAIR_PREFIX = "Store check, not from the shopper: "
 PHOTO_ONLY_QUESTION = "Find products like the one in the shopper's photo."
@@ -98,6 +113,8 @@ FOLLOWUP_FALLBACK_TEXT = (
 FOLLOWUP_NOTHING_FOUND_TEXT = "Partner merchants had nothing matching this right now."
 # The follow-up gets what is left of `turn_timeout_s` after the partner search, but never less.
 FOLLOWUP_MIN_TIMEOUT_S = 30.0
+# The shortest wait a model call gets, even past the turn's deadline (the forced final step).
+MIN_MODEL_CALL_TIMEOUT_S = 30.0
 
 _RAW_ARGUMENTS_CHARS = 500
 
@@ -124,7 +141,8 @@ def run_turn(
 
     `llm` is the metered client to answer on (default: a fresh `services.turn_client`, with its
     own meter); `gave_up_text` is the answer when the model brings none (module docstring);
-    `timeout_s` replaces `turn_timeout_s` as the turn's deadline, counted from its start. A turn
+    `timeout_s` replaces `turn_timeout_s` as the turn's deadline, counted from its start, which
+    also bounds each model call's wait (module docstring). A turn
     ending with the Partners press is the partner follow-up: the tools less
     `FOLLOWUP_EXCLUDED_TOOLS`, capped at `followup_max_steps`."""
     trace_id = trace_id or uuid4().hex
@@ -155,9 +173,25 @@ def run_turn(
         sent_back: DraftAnswer | None = None  # the draft the last repair round sent back
         seen_ids: set[str] = set()
         started = clock()
+        suggestable = not ctx.state.partners_on and services.partners_wired
         for step in range(max_steps):
-            last = step == max_steps - 1 or clock() - started >= deadline_s
-            completion = llm.chat.completions.create(**_request(settings, convo, tools, last))
+            elapsed = clock() - started
+            last = step == max_steps - 1 or elapsed >= deadline_s
+            wait_s = _call_timeout(settings, deadline_s - elapsed)
+            try:
+                completion = llm.chat.completions.create(
+                    **_request(settings, convo, tools, last, timeout_s=wait_s)
+                )
+            except openai.APITimeoutError:
+                if last:
+                    raise
+                log.warning("turn %s: step %s timed out; it becomes the final step", trace_id, step)
+                records.append({"type": "model_timeout", "step": step, "timeout_s": wait_s})
+                last = True
+                wait_s = _call_timeout(settings, deadline_s - (clock() - started))
+                completion = llm.chat.completions.create(
+                    **_request(settings, convo, tools, last, timeout_s=wait_s)
+                )
             choice = completion.choices[0]
             message = choice.message
             calls = _tool_calls(message, step, seen_ids)
@@ -175,7 +209,7 @@ def run_turn(
                 continue
 
             # The final answer: a reply without tool calls, or any reply on the forced-final step.
-            draft = None if calls else _draft(message.content, partners_on=ctx.state.partners_on)
+            draft = None if calls else _draft(message.content, suggestable=suggestable)
             fallback = draft is None and sent_back is not None
             if fallback:  # the rewrite brought no answer: the draft sent back is finalized
                 records.append({"type": "repair_fallback", "step": step})
@@ -243,7 +277,9 @@ def run_partner_button(
     The messages end with the Partners press. The search is for the last typed user message; a
     blank one, or none, searches for the photo (`PHOTO_ONLY_QUESTION`; the API admits that only
     with a photo). A state that the report would push past `max_state_bytes` ends the stream with
-    one `partner_limit` error; any other failure before the report, with one internal error.
+    one `partner_limit` error; a search still running after `partner_timeout_s`, with one
+    `unavailable` error (`PARTNER_TIMEOUT_TEXT`); any other failure before the report, with one
+    internal error. None of them sends a state: the conversation's state is unchanged.
 
     The follow-up shares the request's deadline: it gets what is left of `turn_timeout_s`, counted
     from this turn's start, but at least `FOLLOWUP_MIN_TIMEOUT_S`. One that fails or gives up
@@ -263,9 +299,23 @@ def run_partner_button(
         user_messages = sum(1 for message in messages if message.role == "user")
         llm = services.turn_client(settings, trace_id)
         yield StepEvent(label=PARTNER_SEARCH_LABEL)
-        signed = run_partners(
-            question, history, photo, services, llm, settings, purpose="partner_button"
+        search = partial(
+            run_partners,
+            question,
+            history,
+            photo,
+            services,
+            llm,
+            settings,
+            purpose="partner_button",
         )
+        try:
+            signed = run_bounded(search, partner_timeout_s(settings), name="partner-button")
+        except JobTimedOut:
+            log.warning("partner button %s: the partner search took too long", trace_id)
+            records.append({"type": "error", "error": "partner_search_timeout"})
+            yield ErrorEvent(code="unavailable", message=PARTNER_TIMEOUT_TEXT)
+            return
         new_state = state.with_partners_on(user_messages).with_report(signed)
         token = services.signer.sign_state(new_state)
         size = len(token.encode())
@@ -280,7 +330,7 @@ def run_partner_button(
             yield ErrorEvent(code="partner_limit", message=PARTNER_LIMIT_TEXT)
             return
         yield PartnerReportEvent(report=signed)
-        found = bool(signed.report.records)
+        found = any(record.offers for record in signed.report.records)
         left_s = settings.turn_timeout_s - (clock() - started)
         yield from _follow_up(
             messages,
@@ -417,7 +467,18 @@ def _tool_step(
             )
 
 
-def _request(settings: Settings, convo: list[dict], tools: list[dict], last: bool) -> dict:
+def _call_timeout(settings: Settings, left_s: float) -> float:
+    """How long one model call may wait: `left_s` (what is left of the turn), but never more
+    than `model_timeout_s` and never less than `MIN_MODEL_CALL_TIMEOUT_S` (unless
+    `model_timeout_s` itself is less)."""
+    return min(settings.model_timeout_s, max(MIN_MODEL_CALL_TIMEOUT_S, left_s))
+
+
+def _request(
+    settings: Settings, convo: list[dict], tools: list[dict], last: bool, *, timeout_s: float
+) -> dict:
+    """One step's model request. `timeout` is the SDK's per-request option, never sent to the
+    model."""
     request: dict[str, Any] = {
         "model": settings.agent_model,
         "messages": convo,
@@ -425,6 +486,7 @@ def _request(settings: Settings, convo: list[dict], tools: list[dict], last: boo
         "tool_choice": "none" if last else "auto",
         "parallel_tool_calls": True,
         "max_tokens": settings.agent_max_tokens,
+        "timeout": timeout_s,
     }
     if settings.agent_temperature is not None:
         request["temperature"] = settings.agent_temperature
@@ -455,13 +517,14 @@ def _tool_calls(message: ChatCompletionMessage, step: int, seen: set[str]) -> li
     return calls
 
 
-def _draft(content: str | None, *, partners_on: bool) -> DraftAnswer | None:
-    """The reply as a draft answer, or None when it holds no text for the shopper. With partners
-    on, a suggestion is discarded, so its reason is cleared before its figures are checked."""
+def _draft(content: str | None, *, suggestable: bool) -> DraftAnswer | None:
+    """The reply as a draft answer, or None when it holds no text for the shopper. When the
+    button can't be suggested (partners on, or partner search not wired up), a suggestion is
+    discarded, so its reason is cleared before its figures are checked."""
     draft = parse_answer(content or "")
     if not draft.text:
         return None
-    return replace(draft, suggest_reason=None) if partners_on else draft
+    return draft if suggestable else replace(draft, suggest_reason=None)
 
 
 def _arguments(call: ToolCall) -> dict[str, Any]:

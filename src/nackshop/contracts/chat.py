@@ -1,6 +1,6 @@
 """One turn of the conversation history the client sends with a chat request."""
 
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -8,14 +8,17 @@ MessageKind = Literal["text", "partners", "checkout"]
 
 
 class ChatMessage(BaseModel):
-    """`citations` are the product IDs an earlier answer cited. They come from the client, so they
-    are untrusted: the model must re-fetch a product before citing it again."""
+    """`citations` are the product IDs an earlier answer cited, each 1 to 200 characters (like
+    `CartAddInput.product_id`). They come from the client, so they are untrusted: the model must
+    re-fetch a product before citing it again."""
 
     model_config = ConfigDict(extra="forbid")
 
     role: Literal["user", "assistant"]
     content: str
-    citations: list[str] = Field(default_factory=list, max_length=20)
+    citations: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=20
+    )
     # "partners" and "checkout" are a pressed button: an empty user message the model sees as
     # "(The shopper pressed Partners.)" or "(The shopper pressed Checkout.)"
     kind: MessageKind = "text"

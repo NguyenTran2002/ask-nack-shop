@@ -28,6 +28,16 @@ from nackshop.pricing.tool import price_stats
 
 log = logging.getLogger(__name__)
 
+# Every `MongoClient` on cluster A (the ledger, the traces): tz-aware datetimes (MongoLedger's
+# gotcha), and fail fast, so an unreachable Atlas can't stall a model call (metering records each
+# one) or the end of a stream (its trace and budget re-read). timeoutMS bounds every operation,
+# server selection included.
+MONGO_OPTIONS: dict[str, Any] = {
+    "tz_aware": True,
+    "serverSelectionTimeoutMS": 3000,
+    "timeoutMS": 5000,
+}
+
 # The signature of `nackshop.pricing.tool.price_stats(req, retriever, llm, *, model)`.
 PriceStatsFn = Callable[..., PriceStats]
 # The signature of `nackshop.partners.subagent.run_partner_search(history, question, image, llm,
@@ -46,6 +56,11 @@ class Services:
     partner_catalog: PartnerCatalog | None = None
     retriever_kind: str = "custom"
     colors: ColorTable | None = None  # the colors of `get_products` cards; None: no colors
+
+    @property
+    def partners_wired(self) -> bool:
+        """Whether partner search can run: the subagent and the partner catalog are both here."""
+        return self.partner_search is not None and self.partner_catalog is not None
 
     def turn_client(self, settings: Settings, trace_id: str) -> MeteredChatClient:
         """The metered client of one chat turn: the agent's answer calls on OpenRouter with
@@ -92,13 +107,16 @@ def build_services(settings: Settings) -> Services:
             base_url=settings.openrouter_base_url,
             api_key=key.get_secret_value(),
             timeout=settings.model_timeout_s,
+            # OpenRouter's provider fallbacks cover provider errors; an SDK retry would only
+            # repeat a slow call past the turn's deadline (the loop sets each call's timeout).
+            max_retries=0,
         )
 
     if settings.mongo_uri_project is None:
         log.warning("MONGO_URI_PROJECT is not set: the ledger is in memory and lost on exit")
         ledger: Ledger = InMemoryLedger()
     else:
-        client = MongoClient(settings.mongo_uri_project.get_secret_value(), tz_aware=True)
+        client = MongoClient(settings.mongo_uri_project.get_secret_value(), **MONGO_OPTIONS)
         ledger = MongoLedger(client[DB_LIVE])
 
     if settings.state_secret is None:

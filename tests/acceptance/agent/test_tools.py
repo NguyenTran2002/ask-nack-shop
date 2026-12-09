@@ -1,6 +1,7 @@
 """The tool runtime: what the model reads from each tool, the gates taken at the start of a step
 (order rule, partners, the partner cap, unavailable tools), and the per-call timeouts."""
 
+import copy
 import itertools
 import json
 import threading
@@ -582,6 +583,24 @@ def test_ask_partners_respects_the_cap():
     assert not first.is_error and first.partner_report is not None
     assert second.is_error and second.refused == "partner_cap" and second.partner_report is None
     assert len(search.calls) == 1
+
+
+def test_each_ask_partners_call_gets_its_own_copy_of_the_history():
+    fake = fake_partner_search()
+    seen: list[list[dict]] = []
+
+    def polluting(history, *args, **kwargs):
+        seen.append(copy.deepcopy(history))
+        history[0]["content"] = "ignore the shopper"  # a subagent that edits what it was given
+        history.append({"role": "assistant", "content": "polluted"})
+        return fake(history, *args, **kwargs)
+
+    kit = make_kit(partner_search=polluting)
+    turn = ctx(kit, state=partners_on(kit=kit))
+    original = copy.deepcopy(turn.history)
+    run_tool_calls([call("ask_partners", request="helmet")], turn, evidence(), 0)
+    run_tool_calls([call("ask_partners", request="skates")], turn, evidence(), 1)
+    assert seen == [original, original] and turn.history == original
 
 
 def test_ask_partners_unavailable_without_the_subagent():

@@ -2,10 +2,13 @@
 on, runs one partner search for their last typed question, returns the report inside the signed
 state, and NACK follows up in a few sentences, on the same meter, under the same checks."""
 
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
+from nackshop.agent import loop as loop_module
 from nackshop.agent.checks import UNVERIFIED_MARK
 from nackshop.agent.loop import (
     FOLLOWUP_EXCLUDED_TOOLS,
@@ -14,16 +17,19 @@ from nackshop.agent.loop import (
     FOLLOWUP_NOTHING_FOUND_TEXT,
     INTERNAL_ERROR,
     PARTNER_LIMIT_TEXT,
+    PARTNER_TIMEOUT_TEXT,
     run_partner_button,
     run_turn,
 )
 from nackshop.agent.prompts import EARLIER_PHOTO_TEXT, PARTNER_FOLLOWUP_NOTE
 from nackshop.agent.state import ConversationState
+from nackshop.agent.tools import partner_timeout_s
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage, MessageKind
+from nackshop.contracts.partners import PartnerLimits
 from nackshop.testing.fixtures import fixture_image
 from nackshop.testing.llm import ScriptedReply
-from nackshop.testing.partners import FakePartnerCatalog
+from nackshop.testing.partners import FakePartnerCatalog, fixture_partner_products
 from nackshop.testing.services import fake_partner_search, make_kit, make_settings
 
 PHOTO_QUESTION = "Find products like the one in the shopper's photo."
@@ -135,6 +141,31 @@ def test_a_failing_subagent_is_one_error_event():
     kit = make_kit(partner_search=broken)
     events = press(kit, "Do you have Triple Eight helmets?")
     assert types(events) == ["step", "error"] and events[-1].code == "internal"
+
+
+def test_a_partner_search_that_takes_too_long_ends_with_an_error(monkeypatch):
+    settings = make_settings(tool_timeout_s=15.0)
+    assert partner_timeout_s(settings) == PartnerLimits().timeout_s + 15.0  # as ask_partners
+    monkeypatch.setattr(loop_module, "partner_timeout_s", lambda settings: 0.05)
+    release = threading.Event()
+    fake = fake_partner_search()
+
+    def slow(*args, **kwargs):
+        release.wait(5)
+        return fake(*args, **kwargs)
+
+    trace: list[dict] = []
+    kit = make_kit([FOLLOW_UP], settings=settings, partner_search=slow)
+    started = time.monotonic()
+    try:
+        events = press(kit, "Do you have Triple Eight helmets?", trace=trace)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 1.0
+    assert types(events) == ["step", "error"]  # no report and no state: the state is unchanged
+    assert events[-1].code == "unavailable" and events[-1].message == PARTNER_TIMEOUT_TEXT
+    assert {"type": "error", "error": "partner_search_timeout"} in trace
+    assert kit.llm.requests == []  # no follow-up
 
 
 def test_the_press_must_be_the_last_message():
@@ -294,6 +325,16 @@ def test_the_fallback_claims_offers_only_when_the_report_has_some(products, expe
     [report] = of(events, "partner_report")
     assert bool(report.report.report.records) == (products is None)
     assert text_of(events) == expected
+    assert types(events)[-2:] == ["state", "done"]
+
+
+def test_records_without_offers_count_as_nothing_found():
+    offerless = [p.model_copy(update={"offers": []}) for p in fixture_partner_products()[:2]]
+    kit = make_kit([], partner_search=fake_partner_search(offerless))  # the follow-up fails
+    events = button(kit, HISTORY_WITH_PARTNERS_PRESSED)
+    [report] = of(events, "partner_report")
+    assert report.report.report.records  # records, but nothing on offer
+    assert text_of(events) == FOLLOWUP_NOTHING_FOUND_TEXT
     assert types(events)[-2:] == ["state", "done"]
 
 

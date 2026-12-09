@@ -32,7 +32,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pymongo import MongoClient
 
 from nackshop.agent.loop import run_partner_button, run_turn
-from nackshop.agent.services import Services, build_services
+from nackshop.agent.services import MONGO_OPTIONS, Services, build_services
 from nackshop.agent.state import ConversationState, StateError
 from nackshop.api.guards import BudgetFlag, RateLimiter, client_ip
 from nackshop.api.models import ChatRequest
@@ -111,7 +111,8 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
     in this order (a request refused by the first two isn't counted by the rate limit):
 
     1. 413 `too_long`: the last typed user message (a pressed button is blank, and must not hide
-       the question before it), the number of messages or their total length.
+       the question before it), the number of messages or their total length, citations
+       included (`_history_chars`: the prompt and the trace carry them too).
     2. 400 `bad_request`: `/api/chat` must end with a user message that is typed or a Checkout
        press: a typed one has words or a photo, a Checkout press comes without a photo, and a
        Partners press is refused (it belongs to `/api/partners`). `/api/partners` must end with
@@ -135,7 +136,7 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
         if (
             (last_typed is not None and len(last_typed.content) > settings.max_message_chars)
             or len(messages) > settings.max_history
-            or sum(len(m.content) for m in messages) > settings.max_history_chars
+            or _history_chars(messages) > settings.max_history_chars
         ):
             raise ApiError(413, "too_long")
         if kind == "partners":
@@ -159,7 +160,7 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
         state = _verified_state(body.state, nack)
         photo = _decoded_photo(body.photo, settings)
         if kind == "partners":
-            if nack.services.partner_search is None or nack.services.partner_catalog is None:
+            if not nack.services.partners_wired:
                 raise ApiError(503, "unavailable", PARTNERS_UNAVAILABLE_TEXT)
             if len(state.partner_reports) >= settings.max_partner_runs:
                 raise ApiError(429, "partner_limit")
@@ -278,6 +279,11 @@ def create_app(
 
 
 # --- helpers -----------------------------------------------------------------------------------
+
+
+def _history_chars(messages: list[ChatMessage]) -> int:
+    """The history's length for `max_history_chars`: every message's text and citations."""
+    return sum(len(m.content) + sum(len(c) for c in m.citations) for m in messages)
 
 
 def _error_response(status: int, code: ErrorCode, message: str) -> Response:
@@ -433,5 +439,5 @@ def _trace_store(settings: Settings, services: Services) -> TraceStore:
         # MongoLedger keeps its collection private; pymongo's collection knows its client.
         client = services.ledger._collection.database.client
     else:
-        client = MongoClient(settings.mongo_uri_project.get_secret_value(), tz_aware=True)
+        client = MongoClient(settings.mongo_uri_project.get_secret_value(), **MONGO_OPTIONS)
     return MongoTraceStore(client[DB_LIVE])

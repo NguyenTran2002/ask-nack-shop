@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from nackshop.contracts.cards import ProductCard
 from nackshop.contracts.cart import Cart
+from nackshop.contracts.chat import ChatMessage
 from nackshop.contracts.events import (
     CartEvent,
     CitationEvent,
@@ -257,6 +258,16 @@ def test_partner_report_holds_at_most_50_records():
     assert len(report(50).records) == 50
     with pytest.raises(ValidationError):
         report(51)
+
+
+def test_a_partner_id_fits_in_a_citation():
+    # ChatMessage citations are 1 to 200 characters, so a partner ID can always come back as one.
+    product = partner_product()
+    longest = PartnerProduct(**(product.model_dump() | {"partner_id": "p" * 200}))
+    assert ChatMessage(role="assistant", content="a", citations=[longest.partner_id])
+    with pytest.raises(ValidationError):
+        PartnerProduct(**(product.model_dump() | {"partner_id": "p" * 201}))
+    assert set(longest.model_dump()) == set(product.model_dump())  # the shape is unchanged
 
 
 def test_partner_limits_defaults():

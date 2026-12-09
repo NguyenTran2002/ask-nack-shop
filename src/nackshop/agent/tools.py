@@ -32,12 +32,13 @@ model to pass on) and `state_full` (the signed state would pass `max_state_bytes
 cart call makes every product in the resulting cart citable: the cart is verified state.
 """
 
+import copy
 import json
 import logging
 import threading
 import time
 from collections.abc import Callable, Collection, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -516,7 +517,7 @@ def _convert_units(request: ConvertUnitsInput) -> ToolOutcome:
 def _ask_partners(ctx: TurnContext, request: AskPartnersInput) -> ToolOutcome:
     signed = run_partners(
         request.request,
-        ctx.history,
+        copy.deepcopy(ctx.history),  # the seat's subagent may edit it; later calls get the original
         ctx.photo,
         ctx.services,
         ctx.llm,
@@ -696,7 +697,7 @@ def _prepare(
     if name == "ask_partners":
         if not ctx.state.partners_on:
             return error_outcome(PARTNERS_OFF, refused="partners_off")
-        if services.partner_search is None or services.partner_catalog is None:
+        if not services.partners_wired:
             return error_outcome(PARTNERS_UNAVAILABLE, refused="unavailable")
     if name == "price_stats" and services.price_stats is None:
         return error_outcome(PRICE_STATS_UNAVAILABLE, refused="unavailable")
@@ -750,10 +751,35 @@ def _prepare(
                 refused="partner_cap",
             )
         run = partial(_ask_partners, ctx, inp)
-        timeout = PartnerLimits().timeout_s + settings.tool_timeout_s
+        timeout = partner_timeout_s(settings)
     else:  # not reachable: every name in TOOL_NAMES has a branch
         raise TypeError(f"no runner for {name}")
     return _Job(name, _guarded(name, run), timeout)
+
+
+def partner_timeout_s(settings: Settings) -> float:
+    """How long one partner search may run, `ask_partners` or the partner button's: the
+    subagent's own timeout, plus `tool_timeout_s` for the catalog call it may be in."""
+    return PartnerLimits().timeout_s + settings.tool_timeout_s
+
+
+class JobTimedOut(Exception):
+    """`run_bounded`'s job was still running at its timeout."""
+
+
+def run_bounded[T](fn: Callable[[], T], timeout_s: float, *, name: str) -> T:
+    """`fn()` on a worker of its own, as `_run_jobs` runs one job: its result, or its exception
+    re-raised, or `JobTimedOut` once it has run `timeout_s`. A job past its timeout keeps its
+    worker (threads can't be killed), and the pool is shut down without waiting for it."""
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"nack-{name}")
+    try:
+        future = pool.submit(fn)
+        done, _ = wait([future], timeout=timeout_s)
+        if not done:
+            raise JobTimedOut(f"{name} was still running after {timeout_s:g} s")
+        return future.result()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _run_jobs(jobs: dict[int, _Job]) -> dict[int, ToolOutcome]:

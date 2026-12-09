@@ -8,11 +8,19 @@ import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import httpx
+import openai
 import pytest
 
 from nackshop.agent.cart import add_to_cart, resolve_card
 from nackshop.agent.checks import UNVERIFIED_MARK
-from nackshop.agent.loop import GAVE_UP_TEXT, INTERNAL_ERROR, PARTNER_LIMIT_TEXT, run_turn
+from nackshop.agent.loop import (
+    GAVE_UP_TEXT,
+    INTERNAL_ERROR,
+    MIN_MODEL_CALL_TIMEOUT_S,
+    PARTNER_LIMIT_TEXT,
+    run_turn,
+)
 from nackshop.agent.partners import render_report
 from nackshop.agent.prompts import PHOTO_ONLY_TEXT, static_prompt
 from nackshop.agent.state import ConversationState
@@ -360,12 +368,29 @@ def test_suggestion_while_partners_are_off():
                 content="We don't carry jetpacks.\n"
                 "<suggest_partners>Partner merchants may sell jetpacks.</suggest_partners>"
             )
-        ]
+        ],
+        partner_search=fake_partner_search(),
     )
     events = run(kit, "Do you sell jetpacks?")
     assert types(events) == ["text", "suggest_partners", "state", "done"]
     assert text_of(events) == "We don't carry jetpacks."
     assert of(events, "suggest_partners")[0].reason == "Partner merchants may sell jetpacks."
+
+
+def test_no_suggestion_while_partner_search_is_unwired():
+    # The button would only be refused (503), so the suggestion is dropped like a discarded one.
+    kit = make_kit(
+        [
+            ScriptedReply(
+                content="We don't carry jetpacks.\n"
+                "<suggest_partners>Partners may have one under $20.</suggest_partners>"
+            )
+        ]
+    )
+    events = run(kit, "Do you sell jetpacks?")
+    assert types(events) == ["text", "state", "done"]
+    assert text_of(events) == "We don't carry jetpacks."
+    assert len(kit.llm.requests) == 1  # the dropped reason's figure costs no repair round
 
 
 def test_no_suggestion_while_partners_are_on():
@@ -748,6 +773,76 @@ def test_turn_deadline_forces_the_final_step():
     events = run(kit, clock=clock)
     assert [r["tool_choice"] for r in kit.llm.requests] == ["auto", "none"]
     assert types(events)[-4:] == ["text", "citation", "state", "done"]
+
+
+def test_each_model_call_waits_at_most_the_time_left_in_the_turn():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(tool_calls=[search("helmet")]),
+            ScriptedReply(tool_calls=[search("kids helmet")]),
+            ScriptedReply(content=TRIPLE_EIGHT),
+        ],
+        settings=make_settings(turn_timeout_s=100.0, model_timeout_s=60.0),
+    )
+    times = iter([0.0, 0.0, 50.0, 97.0, 120.0])  # setup, then the start of each step
+
+    events = run(kit, clock=lambda: next(times))
+    assert [r["tool_choice"] for r in kit.llm.requests] == ["auto", "auto", "auto", "none"]
+    # model_timeout_s, then what is left of the turn, never under the floor (the forced final
+    # step past the deadline included, so it can still answer)
+    assert MIN_MODEL_CALL_TIMEOUT_S == 30.0
+    assert [r["timeout"] for r in kit.llm.requests] == [60.0, 50.0, 30.0, 30.0]
+    assert "$33.81" in text_of(events)
+
+
+def timing_out(kit, *, at: set[int]) -> list[dict]:
+    """Makes the kit's model time out on the calls numbered in `at` (0-based), as the OpenAI SDK
+    does with no retries; the other calls play the script. Returns every call's arguments."""
+    scripted, calls = kit.llm, []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        if len(calls) - 1 in at:
+            request = httpx.Request("POST", "https://openrouter.test/v1/chat/completions")
+            raise openai.APITimeoutError(request=request)
+        return scripted.chat.completions.create(**kwargs)
+
+    kit.services.chat = client(create)
+    return calls
+
+
+def test_a_step_that_times_out_is_retried_once_as_the_final_step():
+    kit = make_kit(
+        [ScriptedReply(tool_calls=[search()]), ScriptedReply(content=TRIPLE_EIGHT)],
+        settings=make_settings(turn_timeout_s=100.0, model_timeout_s=60.0),
+    )
+    calls = timing_out(kit, at={1})
+    times = iter([0.0, 0.0, 10.0, 75.0])  # setup, step 0, step 1, the retry
+    trace: list[dict] = []
+
+    events = run(kit, clock=lambda: next(times), trace=trace)
+    assert [c["tool_choice"] for c in calls] == ["auto", "auto", "none"]
+    assert [c["timeout"] for c in calls] == [60.0, 60.0, 30.0]  # the retry gets what is left
+    assert types(events)[-4:] == ["text", "citation", "state", "done"]  # step 0's search counts
+    assert "$33.81" in text_of(events)
+    assert {"type": "model_timeout", "step": 1, "timeout_s": 60.0} in trace
+
+
+def test_a_timeout_on_the_forced_final_step_is_not_retried():
+    kit = make_kit([ScriptedReply(content="never sent")], settings=make_settings(max_steps=1))
+    calls = timing_out(kit, at={0})
+    events = run(kit)
+    assert len(calls) == 1 and calls[0]["tool_choice"] == "none"
+    assert types(events) == ["error"] and events[0].message == INTERNAL_ERROR
+
+
+def test_a_retried_step_that_times_out_again_ends_with_one_error():
+    kit = make_kit([ScriptedReply(tool_calls=[search()])])
+    calls = timing_out(kit, at={0, 1})
+    events = run(kit)
+    assert [c["tool_choice"] for c in calls] == ["auto", "none"]  # retried once, no more
+    assert types(events) == ["error"] and events[0].message == INTERNAL_ERROR
 
 
 @pytest.mark.parametrize("narration", [None, "Let me check our extended range too."])
