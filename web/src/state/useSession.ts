@@ -261,6 +261,7 @@ export function useSession(opts: SessionOptions = {}): Session {
           // The recorded request, with the photo it was recorded with (Enter waits while that photo is prepared).
           const request = recorded("text");
           if (!request || preparingCell.ref.current) return;
+          if (request.photo && !photoCell.ref.current) return errorCell.set(UNREADABLE); // its photo never loaded: not the words alone
           if (!dispatchSend("text", request.text, photoCell.ref.current ?? undefined)) return;
           photoCell.set(null);
           errorCell.set(null);
@@ -282,9 +283,7 @@ export function useSession(opts: SessionOptions = {}): Session {
         if (ex.photo) {
           const gen = generation.current;
           try {
-            const r = await fetch(`${import.meta.env.BASE_URL}${ex.photo}`);
-            if (!r.ok) throw new PhotoError();
-            photo = await (o().prepare ?? preparePhoto)(await r.blob());
+            photo = await (o().prepare ?? preparePhoto)(await fetchPublic(ex.photo));
           } catch (e) {
             if (gen === generation.current) errorCell.set(e instanceof PhotoError ? e.message : UNREADABLE);
             return;

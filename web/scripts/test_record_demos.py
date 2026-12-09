@@ -73,7 +73,7 @@ def turn_events(n: int, *, cite: list[str] | None = None, error: bool = False) -
         {"type": "text", "delta": "in two pieces."},
     ]
     events += [{"type": "citation", "product_id": c, "catalog": "project-2020"} for c in cite or []]
-    events += [{"type": "state", "state": f"REAL-TOKEN-{n}"}, {"type": "done", "cost_usd": 0.01}]
+    events += [{"type": "state", "state": f"REAL-TOKEN-{n}"}, {"type": "done", "cost_usd": 0.01, "trace_id": f"TRACE-{n}"}]
     return events
 
 
@@ -157,9 +157,11 @@ def test_saved_events_carry_no_real_token_and_keep_their_timing():
         ("checkout", "", None),
     ]
     text = rd.OUT.read_text()
-    assert "REAL-TOKEN" not in text and "REAL-SIGNATURE" not in text
+    assert "REAL-TOKEN" not in text and "REAL-SIGNATURE" not in text and "TRACE-" not in text
     events = [e for r in rec["requests"] for e in r["events"]]
     assert [e["event"]["state"] for e in events if e["event"]["type"] == "state"] == ["replay"] * 3
+    dones = [e["event"] for e in events if e["event"]["type"] == "done"]
+    assert len(dones) == 3 and all(d == {"type": "done", "cost_usd": 0} for d in dones)
     for r in rec["requests"]:
         times = [e["t"] for e in r["events"]]
         assert all(isinstance(t, int) for t in times) and times == sorted(times)

@@ -122,6 +122,22 @@ describe("replay mode", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  test("a recorded photo that won't load stops Enter, with the error line, rather than sending the words alone", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false })));
+    const rec: Recording = {
+      id: "photo", title: "A photo",
+      requests: [{ kind: "text", text: "Which is cheaper?", photo: "examples/cubby.jpg", events: photoTurn() }],
+    };
+    const { live, s } = setup();
+    act(() => s().startReplay(rec));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(s().photo).toBeNull();
+    act(() => s().send());
+    expect(s().conv.turns).toHaveLength(0);
+    expect(live).toHaveLength(0);
+    expect(s().photoError).toBe("That file couldn’t be read as a photo.");
+  });
+
   test("only the next request's kind can be sent", async () => {
     const { s } = setup();
     act(() => s().startReplay(SCRIPTED_TOUR));

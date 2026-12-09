@@ -224,7 +224,7 @@ def state_of(events: list[dict]) -> str | None:
 
 
 def scrub(events: list[dict]) -> list[dict]:
-    """The events as saved: no state token, no report signature."""
+    """The events as saved: no state token, no report signature, no cost, no trace id (the UI reads neither)."""
     saved = []
     for e in events:
         event = e["event"]
@@ -232,6 +232,8 @@ def scrub(events: list[dict]) -> list[dict]:
             event = {**event, "state": PLACEHOLDER}
         elif event["type"] == "partner_report":
             event = {**event, "report": {**event["report"], "signature": PLACEHOLDER}}
+        elif event["type"] == "done":
+            event = {**{k: v for k, v in event.items() if k != "trace_id"}, "cost_usd": 0}
         saved.append({"t": e["t"], "event": event})
     return saved
 
