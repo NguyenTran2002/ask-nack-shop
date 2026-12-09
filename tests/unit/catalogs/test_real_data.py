@@ -3,6 +3,7 @@ downloaded (`make raw-2020`, `make raw-2023`), so CI and fresh clones are unaffe
 
 import gzip
 import json
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -76,8 +77,41 @@ def test_every_id_has_a_safe_photo_path(records_2020, records_2023):
         assert path.name == f"{record.id}.jpg" and path.parent.parent == data_dir / "images"
 
 
+def test_the_2023_category_fallback_names_match_the_categorized_records(records_2023):
+    """Decision F29: a record with no category list gets a one-item path whose name the
+    categorized records also use at the top level, and no such name says "Amazon"."""
+    with gzip.open(RAW_2023, "rt", encoding="utf-8") as handle:
+        has_list = {
+            item["parent_asin"]: bool(item["categories"]) for item in map(json.loads, handle)
+        }
+    categorized = {r.category_path[0] for r in records_2023 if has_list[r.id]}
+    fallback = [r for r in records_2023 if not has_list[r.id]]
+
+    assert len(fallback) == 2070
+    assert all(len(r.category_path) == 1 for r in fallback)
+    assert {r.category_path[0] for r in fallback} <= categorized
+    assert not [r.id for r in fallback if "amazon" in r.category_path[0].casefold()]
+
+
+_MISSING_WORD = re.compile(r"\bnan\b|\bNone\b|<NA>", re.IGNORECASE)
+
+
+def _own_words(record) -> str:
+    parts = [record.title, *record.category_path, record.about, record.specs, record.description]
+    return " ".join(part for part in [*parts, record.brand] if part)
+
+
 def test_no_real_document_leaks_a_missing_value(records_2020, records_2023):
-    for record in [*records_2020[::7], *records_2023[::50]]:
+    """A "nan"/"None" word is a leak only when the record's own text lacks it."""
+    for record in [*records_2020[::7], *records_2023[::50], *records_2023[-300:]]:
         text = render_document(record, None, ALL_FIELDS)
         assert text.startswith(record.title), record.id
-        assert "<NA>" not in text and "NaN" not in text, record.id
+        if _MISSING_WORD.search(text):
+            assert _MISSING_WORD.search(_own_words(record)), (record.id, text[:200])
+
+
+def test_a_real_2023_record_that_says_nan_in_its_source_is_not_a_leak(records_2023):
+    record = next(r for r in records_2023 if r.id == "B06XD1VYDB")
+
+    assert "NaN" in _own_words(record)
+    assert "NaN" in render_document(record, None, ALL_FIELDS)

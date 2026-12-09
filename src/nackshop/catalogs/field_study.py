@@ -8,11 +8,12 @@ photo vector is a separate channel the harness always adds, so "photo" is not a 
 
 The variants are an ablation ladder (each step adds one field to the one before it), plus the two
 filter-style fields (price, age) and the model-judged color, which only exist for some products.
-Run them on the project catalog (2020): its color table exists, and the 2023 range has none.
+Run them on the project catalog (2020): it is the graded one, and its documents are half as long
+as the 2023 range's (the 2023 color table exists too, so the same variants could be run there).
 There is no brand-only variant: the 2020 catalog has no brand, so it would equal the baseline.
 """
 
-from nackshop.catalogs.document import DEFAULT_FIELDS, DocField
+from nackshop.catalogs.document import DocField
 
 VARIANTS: dict[str, tuple[DocField, ...]] = {
     "v01_title": ("title",),
@@ -36,6 +37,6 @@ VARIANTS: dict[str, tuple[DocField, ...]] = {
     ),
 }
 
-# The variant that equals today's `DEFAULT_FIELDS`: the baseline every other variant is compared to.
+# The variant that equals the default mix when the study began: the baseline every other variant
+# is compared to. (tests/unit/catalogs/test_field_study.py checks it still equals `DEFAULT_FIELDS`.)
 BASELINE = "v04_title_category_about"
-assert VARIANTS[BASELINE] == DEFAULT_FIELDS

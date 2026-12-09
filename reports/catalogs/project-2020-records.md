@@ -37,7 +37,7 @@ product). Reproduce: `uv run python reports/catalogs/scripts/validate_documents.
 | title only | 2 | 0 | 67 | 58 | 192 | 200 | 9,930 |
 | + color | 33 | 0 | 571 | 464 | 1,708 | 2,804 | 9,976 |
 | + price, age, color | 33 | 0 | 619 | 512 | 1,740 | 2,864 | 9,986 |
-| all fields | 38 | 0 | 1,405 | 1,265 | 3,651 | 15,255 | 9,994 |
+| all fields | 38 | 0 | 1,405 | 1,265 | 3,652 | 15,256 | 9,994 |
 
 ## Sample documents (all fields)
 
@@ -61,7 +61,7 @@ Category: Sports & Outdoors > Outdoor Recreation > Cycling > Kids' Bikes & Acces
 Price: $29.44 - $49.99 (2020 listing)
 Color: green, orange (judged by a model from the photo)
 About: Mini Hornit helmets are a bit, no a LOT, cooler than most kids' bike helmets! Painstakingly designed to look stylish & fun (or quiet understated in the case of Stealth!), they are fully adjustable, comfortable, lightweight and actually something children will want to wear. | Rear Red Safety Light: Rear safety light alerts distracted drivers or pedestrians to your child's presence. Red LED light features 3 light modes and operates for 20+ hours. | Safety Certifications: CPSC tested and also certified to Europe’s highest EN1078 Certification | Fully Adjustable: Adjustable spin dial on rear of helmet ensures a perfect and safe fit for years to come. Small Helmet fits (48 - 53cm / 19-21") while Medium fits (53 - 58cm / 21-23"). | Hornit helmets are perfect for BMX, Cycling, Bikes, Roller Skating, Inline Skating, Skateboarding, and more. Made from durable, weather-proof plastic, Mini Lids will protect your kids as they brave the rain, snow, and wind.
-Specs: Shipping Information: View shipping rates and policies | ASIN: B0829RFDC7 | #189 in Kids' Bike Helmets
+Specs: Shipping Information: View shipping rates and policies | ASIN: B07944PNH6 | #189 in Kids' Bike Helmets
 ```
 
 ### B005M02UHY

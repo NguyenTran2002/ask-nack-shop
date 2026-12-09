@@ -28,8 +28,8 @@ modified.
 | --- | --- |
 | `id` | `parent_asin`; only manifest products; a repeat keeps its first row |
 | `title` | HTML tags removed, entities decoded, zero-width characters removed, spaces collapsed |
-| `category_path` | `categories`; when empty (2,070), `[main_category]` stands in |
-| `price` | the number; `low == high`; `raw` = `$5.40`-style text; a string holding one plain amount also parses; anything else is `None`; `listed_year` 2023 |
+| `category_path` | `categories`; when empty (2,070), a one-item path (decision F29): the most common top-level name among the categorized records of the same manifest department (a name containing "Amazon" is never chosen), or for the three departments with no categorized record at all a fixed table: `Amazon_Fashion` -> `Clothing, Shoes & Jewelry`, `All_Beauty` -> `Beauty & Personal Care`, `Health_and_Personal_Care` -> `Health & Household`. The source's own `main_category` stays in `extras` |
+| `price` | the number; `low == high`; `raw` = `$5.40`-style text built from the JSON number (the source has no price text); a string holding one plain amount also parses; anything else is `None`; `listed_year` 2023 |
 | `age` | `Manufacturer recommended age`, else `Our Recommended age`, through the same parser as 2020 (spaces removed first). 12 contradictory values (`36 - 10 months`, `16 - 13 years`) give `None`, text kept in `extras["age_raw"]` |
 | `brand` | `store`, cleaned; blank = `None` |
 | `rating`, `rating_count` | `average_rating`, `rating_number` |
@@ -37,7 +37,7 @@ modified.
 | `description` | `description` paragraphs joined by a space; `None` when it only repeats the title |
 | `specs` | `details` as `Key: value` joined by ` | `; the rank dict as `#1,234 in Toys & Games; ...` |
 | `main_image_url` | the manifest's (decision F19); blank = `None` |
-| `source_url` | `https://www.amazon.com/dp/<id>` (the 2023 records have none; this is the ASIN's canonical address) |
+| `source_url` | `None`: the raw 2023 records have none, and a built link can be dead. `extended.product_page_url(id)` builds one on request (the app's job; records never call it) |
 | `extras` | `main_category`, `subtitle` (books), `age_raw` |
 
 Authors, videos, `bought_together` and extra images are left out of the record.

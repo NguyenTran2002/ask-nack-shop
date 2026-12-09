@@ -73,8 +73,10 @@ Sizes of every variant's documents, measured on the real catalog, are in
   count a hit on any identical document, or say how it counts them.
 - **`description` can be very long** (max 14,797 characters in `v05`). If it helps, a length cap
   would be the next experiment; it is not built in because the study should decide.
-- **2023 is not in the study:** it has no colors, and its documents are about twice as long
-  (default mean 1,088 characters). If 2023 search quality needs its own mix, that is a later
+- **2023 is not in the study:** the study runs on the 2020 catalog because that is the graded
+  one, its queries and photos are the ones Adi has, and its documents are half as long. The 2023
+  color table has landed since (`manifests/colors-extended-2023.jsonl`), so the same variants
+  could be run there; 2023 documents are about twice as long (default mean 1,088 characters). If 2023 search quality needs its own mix, that is a later
   follow-up with its own queries; the same variants apply.
 - **Colors are model-judged** (`colors-v1-zero-shot`, 9,760 of 10,001 products have a primary
   colour); `v07` measures the value of a model's judgment, and the document labels it as such.

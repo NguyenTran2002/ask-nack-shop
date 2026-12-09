@@ -1,7 +1,7 @@
 # 2023 extended records: data-quality counts
 
 Built from `data/raw/2023/extended-2023-raw.jsonl.gz` and `manifests/extended-2023.csv` by
-`build_extended_records` (75,000 records, 7.0 s). Reproduce:
+`build_extended_records` (75,000 records, 7.4 s). Reproduce:
 `uv run python reports/catalogs/scripts/validate_extended_records.py`.
 
 ## Fields
