@@ -113,8 +113,8 @@ def test_unreadable_ages_give_none(text):
 
 def test_a_full_item_becomes_a_full_record():
     item = _item(
-        title="Wooden Train &amp; Cars",
-        features=["20 <b>pieces</b>", "", "Easy​ to use"],
+        title="Wooden\u00a0Train &amp; Cars",
+        features=["20 <b>pieces</b>", "", "Easy\u200b to use"],
         description=["A sturdy", "wooden train."],
         details={
             "Manufacturer": "Maple",
@@ -178,6 +178,25 @@ def test_the_product_page_url_is_built_only_on_request():
     assert product_page_url("B000TEST01") == "https://www.amazon.com/dp/B000TEST01"
 
 
+@pytest.mark.parametrize(
+    "product_id",
+    [
+        "",
+        "b000test01",
+        "B000TEST0",
+        "B000TEST011",
+        "B000TEST0/",
+        "B000TEST01\n",
+        "B000TEST01?x=1",
+        "../B000TEST",
+        " B000TEST01",
+    ],
+)
+def test_the_product_page_url_refuses_anything_but_a_product_id(product_id):
+    with pytest.raises(ValueError, match="product id"):
+        product_page_url(product_id)
+
+
 def _fallback(items: list[dict], departments: dict[str, str] | None = None) -> dict[str, list[str]]:
     records = build_extended_records(
         items, _manifest(*[i["parent_asin"] for i in items], departments=departments)
@@ -234,8 +253,8 @@ def test_a_department_nothing_is_known_about_gets_no_invented_path():
 
 def test_no_fallback_name_contains_amazon_even_when_the_neighbours_do():
     items = [
-        _peer("B000TEST01", "Amazon Devices & Accessories"),
-        _peer("B000TEST02", "Amazon Devices & Accessories"),
+        _peer("B000TEST01", "AmazonBasics Accessories"),
+        _peer("B000TEST02", "AmazonBasics Accessories"),
         _peer("B000TEST03", "Electronics"),
         _item(parent_asin="B000TEST04", categories=[], main_category="Amazon Devices"),
     ]
@@ -333,3 +352,158 @@ def test_categories_that_are_not_a_list_count_as_missing(categories):
     ]
 
     assert _fallback(items)["B000TEST02"] == ["Toys & Games"]
+
+
+# --- the store is never presented as Amazon (F1) -------------------------------------------------
+
+
+def test_the_amazon_devices_levels_are_renamed_and_the_rest_of_the_path_is_kept():
+    item = _item(
+        categories=["Amazon Devices & Accessories", "Amazon Device Accessories", "Protection Plans"]
+    )
+
+    (record,) = build_extended_records([item], _manifest("B000TEST01"))
+
+    assert record.category_path == [
+        "Devices & Accessories",
+        "Device Accessories",
+        "Protection Plans",
+    ]
+
+
+def test_deeper_levels_that_name_amazon_are_renamed_dropped_or_kept():
+    items = [
+        _item(
+            parent_asin="B000TEST01",
+            categories=["Electronics", "AmazonBasics Accessories", "Cables"],
+        ),
+        _item(
+            parent_asin="B000TEST02",
+            categories=["Clothing", "Amazon Fashion Deals", "Deals for Men"],
+        ),
+        _item(parent_asin="B000TEST03", categories=["Grocery", "SNAP EBT on Amazon", "Snacks"]),
+        _item(
+            parent_asin="B000TEST04", categories=["Pet Supplies", "Top Selection from AmazonPets"]
+        ),
+        _item(
+            parent_asin="B000TEST05", categories=["Toys & Games", "Amazon Devices & Accessories"]
+        ),
+    ]
+
+    records = {
+        r.id: r.category_path
+        for r in build_extended_records(items, _manifest(*[i["parent_asin"] for i in items]))
+    }
+
+    assert records == {
+        "B000TEST01": ["Electronics", "AmazonBasics Accessories", "Cables"],
+        "B000TEST02": ["Clothing", "Fashion Deals", "Deals for Men"],
+        "B000TEST03": ["Grocery", "Snacks"],
+        "B000TEST04": ["Pet Supplies"],
+        "B000TEST05": ["Toys & Games", "Devices & Accessories"],
+    }
+
+
+def test_a_path_that_is_only_a_dropped_level_counts_as_no_category():
+    items = [
+        _peer("B000TEST01", "Toys & Games"),
+        _item(parent_asin="B000TEST02", categories=["SNAP EBT on Amazon"]),
+    ]
+
+    assert _fallback(items)["B000TEST02"] == ["Toys & Games"]
+
+
+def test_a_fallback_may_take_the_renamed_top_level_like_any_other_name():
+    items = [
+        _peer("B000TEST01", "Electronics"),
+        _item(parent_asin="B000TEST02", categories=["Amazon Devices & Accessories", "Echo"]),
+        _item(parent_asin="B000TEST03", categories=["Amazon Devices & Accessories", "Kindle"]),
+        _item(parent_asin="B000TEST04", categories=[]),
+    ]
+
+    # "Devices & Accessories" (2) beats "Electronics" (1): the fallback follows the renamed
+    # category's neighbours, as it does for any other top-level name.
+    assert _fallback(items)["B000TEST04"] == ["Devices & Accessories"]
+
+
+# --- text cleaning in the 2023 fields --------------------------------------------------------
+
+
+def test_real_html_tags_become_spaces_but_angle_bracket_notes_stay():
+    item = _item(
+        features=[
+            "Soft<br/>cotton<BR>",
+            "<P>Machine <b>washable</b></P>",
+            '<img src="x.jpg" alt="y"/>Pack of two',
+            "<SPAN class=a-list-item>Tough</SPAN>",
+            "\u2665<PRICE for 1PC ONLY> Note: price is for one ring",
+            "Fits 3 < 5 and 7 > 2",
+            "<Li-ion> battery, <A+ quality>, <U-shaped>",
+        ]
+    )
+
+    (record,) = build_extended_records([item], _manifest("B000TEST01"))
+
+    assert record.about == (
+        "Soft cotton"
+        " | Machine washable"
+        " | Pack of two"
+        " | Tough"
+        " | \u2665<PRICE for 1PC ONLY> Note: price is for one ring"
+        " | Fits 3 < 5 and 7 > 2"
+        " | <Li-ion> battery, <A+ quality>, <U-shaped>"
+    )
+
+
+def test_a_store_that_is_only_unknown_is_no_brand():
+    brands = {}
+    for asin, store in [
+        ("B000TEST01", "Unknown"),
+        ("B000TEST02", " unknown "),
+        ("B000TEST03", "UNKNOWN"),
+        ("B000TEST04", "Unknown Brewing"),
+        ("B000TEST05", "Maple Works"),
+    ]:
+        (record,) = build_extended_records([_item(parent_asin=asin, store=store)], _manifest(asin))
+        brands[asin] = record.brand
+
+    assert brands == {
+        "B000TEST01": None,
+        "B000TEST02": None,
+        "B000TEST03": None,
+        "B000TEST04": "Unknown Brewing",
+        "B000TEST05": "Maple Works",
+    }
+
+
+def test_only_the_grocery_byline_is_stripped_from_a_brand():
+    """Amazon's grocery byline is a lowercase "by" and a run of spaces in the raw `store`. Brands
+    that start with By are part of the name and stay as written."""
+    brands = {}
+    for asin, store in [
+        ("B000TEST01", "by             Organic Valley"),
+        ("B000TEST02", "by             Rao's Homemade"),
+        ("B000TEST03", "by   Philadelphia"),
+        ("B000TEST04", "By The Cup"),
+        ("B000TEST05", "BY BENYAR"),
+        ("B000TEST06", "By   Philadelphia"),  # a capital B is a brand, not the byline
+        ("B000TEST07", "by brie"),  # one space
+        ("B000TEST08", "by"),
+        ("B000TEST09", "byAlegory"),
+        ("B000TEST10", "by.RHO"),
+    ]:
+        (record,) = build_extended_records([_item(parent_asin=asin, store=store)], _manifest(asin))
+        brands[asin] = record.brand
+
+    assert brands == {
+        "B000TEST01": "Organic Valley",
+        "B000TEST02": "Rao's Homemade",
+        "B000TEST03": "Philadelphia",
+        "B000TEST04": "By The Cup",
+        "B000TEST05": "BY BENYAR",
+        "B000TEST06": "By Philadelphia",
+        "B000TEST07": "by brie",
+        "B000TEST08": "by",
+        "B000TEST09": "byAlegory",
+        "B000TEST10": "by.RHO",
+    }

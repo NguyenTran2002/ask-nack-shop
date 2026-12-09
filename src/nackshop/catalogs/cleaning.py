@@ -10,8 +10,13 @@ import re
 from nackshop.contracts.products import Age
 
 # Invisible characters that are never part of a product's wording: zero-width space, non-joiner,
-# joiner, left-to-right and right-to-left marks, word joiner, soft hyphen, byte-order mark.
-_ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u200e\u200f\u2060\u00ad\ufeff]")
+# joiner, left-to-right and right-to-left marks, word joiner, invisible separator, soft hyphen,
+# byte-order mark.
+_ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u200e\u200f\u2060\u2063\u00ad\ufeff]")
+# `html.unescape` decodes a few legacy entities even without their semicolon, which fixes "&amp"
+# and "&quot" but turns "durable&not bend" into "durable\u00ac bend". "&not" not followed by a
+# semicolon or an entity name is the English word, so it stays as written.
+_NOT_WORD = re.compile(r"&not(?!;|[A-Za-z]+;)")
 _SPACES = re.compile(r"\s+")
 _BULLET_SEPARATOR = re.compile(r"\s*\|\s*")
 
@@ -22,7 +27,7 @@ def clean_text(value: object) -> str | None:
     missing value (NaN, None, non-text) or text that is empty after cleaning."""
     if not isinstance(value, str):
         return None
-    text = _ZERO_WIDTH.sub("", html.unescape(value))
+    text = _ZERO_WIDTH.sub("", html.unescape(_NOT_WORD.sub("&amp;not", value)))
     text = _SPACES.sub(" ", text).strip()
     return text or None
 
@@ -33,6 +38,32 @@ def split_segments(value: object, separator: re.Pattern[str] = _BULLET_SEPARATOR
         return []
     pieces = (clean_text(piece) for piece in separator.split(value))
     return [piece for piece in pieces if piece]
+
+
+# Category names that present the store as Amazon (F1). The agent and the shopper see the whole
+# path, so every level is checked, by exact name. Renamed: the name without "Amazon". Dropped:
+# Amazon programs and promotions the store doesn't run; the levels below move up. Kept on
+# purpose: "AmazonBasics Accessories", a brand line (brand names stay as they are).
+_CATEGORY_RENAMES: dict[str, str] = {
+    "Amazon Devices & Accessories": "Devices & Accessories",
+    "Amazon Device Accessories": "Device Accessories",
+    "Amazon Devices": "Devices",
+    "Amazon Fashion Deals": "Fashion Deals",
+}
+_CATEGORY_DROPS = frozenset(
+    {
+        "SNAP EBT on Amazon",
+        "Amazon Student Exclusive - 20% Off Groceries",
+        "Top Selection from AmazonPets",
+    }
+)
+
+
+def clean_category_path(path: list[str]) -> list[str]:
+    """A cleaned category path (top level first) without a level that names Amazon: renamed or
+    dropped by exact name, as above. A path with nothing left is empty, like a record with no
+    category. Returns a new list."""
+    return [_CATEGORY_RENAMES.get(name, name) for name in path if name not in _CATEGORY_DROPS]
 
 
 # "3yearsandup", "4-12years", "36months-15years", "5month-1years". Spaces are removed first, so

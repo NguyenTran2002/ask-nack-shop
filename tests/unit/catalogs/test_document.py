@@ -134,7 +134,7 @@ def test_another_products_color_row_is_refused():
 
 def test_text_is_one_line_per_field():
     messy = RECORD.model_copy(
-        update={"about": "Line one\n\nline  two here", "title": "  Wooden\tRings "}
+        update={"about": "Line one\n\nline  two\u00a0here", "title": "  Wooden\tRings "}
     )
 
     lines = render_document(messy, None, ("title", "about")).split("\n")

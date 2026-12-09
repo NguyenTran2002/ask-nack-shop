@@ -12,11 +12,22 @@ from typing import Any
 
 import pandas as pd
 
-from nackshop.catalogs.cleaning import clean_text, parse_age_text
-from nackshop.contracts.products import LISTED_YEAR, Price, ProductRecord
+from nackshop.catalogs.cleaning import clean_category_path, clean_text, parse_age_text
+from nackshop.contracts.products import LISTED_YEAR, PRODUCT_ID_PATTERN, Price, ProductRecord
 
 _CATALOG = "extended-2023"
-_TAGS = re.compile(r"</?[A-Za-z][^>]*>")
+_PRODUCT_ID = re.compile(PRODUCT_ID_PATTERN)
+# Real HTML tags only, so a seller's note in angle brackets ("<PRICE for 1PC ONLY>") stays. These
+# are all the tag names the selected records use (`br`, `b`, `p`, `strong`, `li`, `ul`, `em`,
+# `h3`, `span`, `img`) plus their obvious relatives.
+_TAGS = re.compile(
+    r"</?(?:br|b|i|u|p|em|strong|li|ul|ol|h[1-6]|span|div|img|a|table|tr|td|th|font|sup|sub)(?=[\s/>])[^>]*>",
+    re.IGNORECASE,
+)
+# Amazon's grocery byline: a lowercase "by" and a run of spaces ("by             Organic Valley"),
+# matched on the raw value because cleaning collapses the spaces. Brands that start with By (By The
+# Cup, BY BENYAR) are part of the name.
+_BYLINE = re.compile(r"by\s{2,}(?=\S)")
 # Detail keys that hold the manufacturer's recommended age, best first.
 _AGE_KEYS = ("Manufacturer recommended age", "Our Recommended age")
 # A string price is one plain amount: optional "$", digits with optional comma thousands
@@ -35,7 +46,10 @@ _FALLBACK_NAMES: dict[str, str] = {
 
 def product_page_url(product_id: str) -> str:
     """The store-page address for a 2023 product ASIN. The raw 2023 records have no URL, so records
-    never store one (some built links are dead); the app builds a link only when it needs one."""
+    never store one (some built links are dead); the app builds a link only when it needs one.
+    Raises `ValueError` for anything that is not a product id (`PRODUCT_ID_PATTERN`)."""
+    if not _PRODUCT_ID.fullmatch(product_id):
+        raise ValueError(f"not a product id: {product_id!r}")
     return f"https://www.amazon.com/dp/{product_id}"
 
 
@@ -60,6 +74,15 @@ def _text(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     return clean_text(_TAGS.sub(" ", value))
+
+
+def _brand(value: object) -> str | None:
+    """The 2023 `store` as a brand: cleaned, Amazon's grocery byline dropped (`_BYLINE`), and the
+    placeholder "Unknown" treated as missing (decision F23: a missing brand is "unknown")."""
+    if isinstance(value, str) and (byline := _BYLINE.match(value)):
+        value = value[byline.end() :]
+    brand = _text(value)
+    return None if brand is None or brand.casefold() == "unknown" else brand
 
 
 def _join(items: object, separator: str) -> str | None:
@@ -87,11 +110,12 @@ def _specs(details: object) -> str | None:
 
 
 def _categories(item: dict[str, Any]) -> list[str]:
-    """The record's own category list, cleaned (empty when it has none)."""
+    """The record's own category list, cleaned (empty when it has none), with no level that names
+    Amazon (`clean_category_path`)."""
     categories = item.get("categories")
     if not isinstance(categories, list):
         return []
-    return [c for c in (_text(c) for c in categories) if c]
+    return clean_category_path([c for c in (_text(c) for c in categories) if c])
 
 
 def _department_names(
@@ -171,7 +195,7 @@ def _record(
         category_path=_categories(item) or ([fallback_name] if fallback_name else []),
         price=parse_price(item.get("price")),
         age=age,
-        brand=_text(item.get("store")),
+        brand=_brand(item.get("store")),
         rating=rating if count is not None else None,  # a rating needs its count
         rating_count=count,
         about=_join(item.get("features"), " | "),

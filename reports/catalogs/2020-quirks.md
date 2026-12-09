@@ -73,7 +73,7 @@ currency other than `$`. `listed_year = 2020` always, `currency = USD`.
 - 7 titles are exactly 200 characters (probably cut at the source; 128 are at least 190). Example
   ending: `...Small Pieces for Kids & Small Pieces for Adults`. **Keep as is.**
 - 373 titles contain non-ASCII text (mostly `–` 344, curly quotes, `é`, `™`, `½`); 19 hold a
-  non-breaking space (NBSP). One title (row 6449) holds an entity, `2&quot X 60&quot` (no semicolon; decoded to `2" X 60"`); the other 34 `&` titles are brand names such as `D&D` and `B&O`. No mojibake, no control characters. 8 titles carry a left-to-right mark (U+200E) right before a model number; the invisible-character rule removes it (also U+200F, U+2060 and the soft hyphen U+00AD).
+  non-breaking space (NBSP). One title (row 6449) holds an entity, `2&quot X 60&quot` (no semicolon; decoded to `2" X 60"`); the other 34 `&` titles are brand names such as `D&D` and `B&O`. No mojibake, no control characters. 8 titles carry a left-to-right mark (U+200E) right before a model number; the invisible-character rule removes it (also U+200F, U+2060, the invisible separator U+2063 and the soft hyphen U+00AD).
 - 39 titles start with a quote character (`"Barbie Mermaid" Light Pink Bead Necklace...`).
 - **Decision:** keep the text, but replace NBSP (U+00A0) with a plain space and trim. No other change.
 
@@ -113,6 +113,9 @@ title for the model; do not scrape ages from free text** (mechanical cleaning on
 - Format: segments joined by ` | `. **Decision: split into `category_path`, top level first**,
   trimming spaces. Depth: 2 -> 1,086; 3 -> 3,932; 4 -> 1,811; 5 -> 1,982; 6 -> 335; 7 -> 26.
   No empty segments, no HTML entities.
+  **Amazon-named levels (decision F41, 2026-12-09):** the 2 paths with the level `Top Selection from
+  AmazonPets` (Pet Supplies) lose that level; the path keeps its other levels. No 2020 top level names
+  Amazon.
 - 853 distinct leaves; 23 top-level categories. Top: Toys & Games 6,662, Home & Kitchen 708,
   Clothing, Shoes & Jewelry 630, Sports & Outdoors 540, Baby Products 214.
 - Vague leaves: `Accessories` 208 (parents: Scooters & Equipment 93, Dress Up & Pretend Play 51,
@@ -155,7 +158,8 @@ title for the model; do not scrape ages from free text** (mechanical cleaning on
 - **Decision: keep `specs` as verbatim text** (the contract says so), with NBSP -> space and
   trimmed segments. **Decided with the lead (2026-12-08):** the *document* text (not the record) never carries a
   wrong `ASIN:` line: `render_document` rewrites that line to the record's own id, so a specs
-  variant cannot send a search to another product while an exact-ASIN search still works. The
+  variant cannot send a search to another product while an exact-ASIN search still works. **Confirmed by the
+  lead (2026-12-09): the rewrite stays; the line is never dropped.** The
   `Domestic/InternationalShipping` lines stay for the field study to judge.
 
 ## 8. Technical Details (-> `description`)

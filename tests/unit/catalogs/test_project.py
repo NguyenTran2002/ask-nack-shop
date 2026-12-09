@@ -5,7 +5,7 @@ import math
 import pandas as pd
 import pytest
 
-from nackshop.catalogs.cleaning import clean_text, split_segments
+from nackshop.catalogs.cleaning import clean_category_path, clean_text, split_segments
 from nackshop.catalogs.project import (
     build_project_records,
     clean_about,
@@ -167,11 +167,60 @@ def test_no_readable_age_gives_none(spec):
 
 
 def test_clean_text_fixes_characters_and_only_characters():
-    assert clean_text("  Toy Car​  &amp; Truck  ") == "Toy Car & Truck"
+    assert clean_text("  Toy\u00a0Car\u200b  &amp; Truck  ") == "Toy Car & Truck"
     assert clean_text("5 &quot;tall&quot;") == '5 "tall"'
     assert clean_text("a&liquor;b") == "a&liquor;b"  # not a real entity: left as written
     assert clean_text(math.nan) is None
-    assert clean_text("  ​") is None
+    assert clean_text("\u00a0 \u200b") is None
+
+
+def test_an_entity_without_a_semicolon_is_decoded_except_not_before_a_space():
+    assert clean_text("a&amp b &quot c &#9989") == 'a& b " c \u2705'
+    assert clean_text("durable&not bend easily") == "durable&not bend easily"
+    assert clean_text("a&not, b&not. c&nothing") == "a&not, b&not. c&nothing"
+    assert clean_text("durable&not") == "durable&not"
+    assert clean_text("a &not; b") == "a \u00ac b"
+    assert clean_text("x &notin; y") == "x \u2209 y"
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        # renamed, at any level, by exact name
+        (["Amazon Devices & Accessories", "Echo"], ["Devices & Accessories", "Echo"]),
+        (["Electronics", "Amazon Devices"], ["Electronics", "Devices"]),
+        (
+            ["Electronics", "Amazon Device Accessories", "Cases"],
+            ["Electronics", "Device Accessories", "Cases"],
+        ),
+        (
+            ["Clothing", "Amazon Fashion Deals", "Deals for Men"],
+            ["Clothing", "Fashion Deals", "Deals for Men"],
+        ),
+        # dropped: the levels below move up
+        (["Grocery", "SNAP EBT on Amazon", "Snacks"], ["Grocery", "Snacks"]),
+        (["Grocery", "Amazon Student Exclusive - 20% Off Groceries"], ["Grocery"]),
+        (["Pet Supplies", "Top Selection from AmazonPets"], ["Pet Supplies"]),
+        (["SNAP EBT on Amazon", "Snacks"], ["Snacks"]),
+        # nothing left: an empty path (no category)
+        (["Top Selection from AmazonPets"], []),
+        ([], []),
+        # kept: a brand line; and near misses are not touched
+        (
+            ["Electronics", "AmazonBasics Accessories", "Cables"],
+            ["Electronics", "AmazonBasics Accessories", "Cables"],
+        ),
+        (
+            ["Amazon Devices & Accessory", "amazon devices"],
+            ["Amazon Devices & Accessory", "amazon devices"],
+        ),
+    ],
+)
+def test_category_levels_that_name_amazon_are_renamed_dropped_or_kept(path, expected):
+    original = list(path)
+
+    assert clean_category_path(path) == expected
+    assert path == original  # the input list is not modified
 
 
 def test_split_segments_drops_empty_pieces():
@@ -206,7 +255,7 @@ def test_a_description_with_only_boilerplate_is_none():
 
 
 def test_the_specs_keep_their_wording():
-    spec = "ProductDimensions:9x1x2inches|  #474    in Longboards |ASIN:B000TEST01"
+    spec = "ProductDimensions:9x1x2inches|  #474    in\u00a0Longboards |ASIN:B000TEST01"
 
     assert (
         clean_specs(spec) == "ProductDimensions:9x1x2inches | #474 in Longboards | ASIN:B000TEST01"
@@ -220,10 +269,10 @@ def test_the_specs_keep_their_wording():
 def test_a_full_row_becomes_a_full_record():
     row = _row(
         **{
-            "Product Name": "Wooden Train Set",
+            "Product Name": "Wooden\u00a0Train Set",
             "Category": "Toys & Games | Vehicles | Trains",
             "Selling Price": "$24.99 - $29.99",
-            "Model Number": "TR-1 ",
+            "Model Number": "TR-1\u00a0",
             "About Product": "Make sure this fits by entering your model number. | 20 pieces",
             "Product Specification": _spec("3yearsandup"),
             "Technical Details": "show up to 2 reviews by default Classic wooden train.",
@@ -283,7 +332,7 @@ def test_a_duplicate_id_keeps_its_first_row():
 def test_rows_without_an_id_or_a_title_are_skipped():
     no_url = _row(**{"Product Url": "https://www.amazon.com/nothing-here"})
     no_title = _row(
-        **{"Product Name": "   ", "Product Url": "https://www.amazon.com/T/dp/B000TEST03"}
+        **{"Product Name": " \u00a0 ", "Product Url": "https://www.amazon.com/T/dp/B000TEST03"}
     )
     good = _row(**{"Product Url": "https://www.amazon.com/G/dp/B000TEST04"})
 
@@ -335,8 +384,19 @@ def test_range_spellings(text):
     assert price is not None and price.low <= price.high
 
 
-@pytest.mark.parametrize("invisible", ["​", "‌", "‍", "‎", "‏", "⁠", "­", "﻿"])
+@pytest.mark.parametrize(
+    "invisible",
+    ["\u200b", "\u200c", "\u200d", "\u200e", "\u200f", "\u2060", "\u2063", "\u00ad", "\ufeff"],
+)
 def test_invisible_characters_are_removed(invisible):
     assert clean_text(f"Model{invisible} 4125") == "Model 4125"
     assert clean_text(f"{invisible}Toy") == "Toy"
     assert clean_text(f"Mo{invisible}del") == "Model"
+
+
+def test_a_2020_category_path_never_names_amazon_below_the_top():
+    row = _row(**{"Category": "Pet Supplies | Top Selection from AmazonPets | Dogs"})
+
+    (record,) = build_project_records(_frame(row))
+
+    assert record.category_path == ["Pet Supplies", "Dogs"]

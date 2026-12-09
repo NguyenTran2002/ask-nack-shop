@@ -1,7 +1,7 @@
 # 2023 extended records: data-quality counts
 
 Built from `data/raw/2023/extended-2023-raw.jsonl.gz` and `manifests/extended-2023.csv` by
-`build_extended_records` (75,000 records, 7.4 s). Reproduce:
+`build_extended_records` (75,000 records, 7.8 s). Reproduce:
 `uv run python reports/catalogs/scripts/validate_extended_records.py`.
 
 ## Fields
@@ -11,7 +11,7 @@ Built from `data/raw/2023/extended-2023-raw.jsonl.gz` and `manifests/extended-20
 | category | 75,000 | 100.0% |
 | price | 75,000 | 100.0% |
 | age | 4,240 | 5.7% |
-| brand | 74,556 | 99.4% |
+| brand | 74,553 | 99.4% |
 | rating | 75,000 | 100.0% |
 | about | 73,474 | 98.0% |
 | specs | 74,516 | 99.4% |
