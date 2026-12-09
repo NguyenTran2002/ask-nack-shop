@@ -27,7 +27,9 @@ export function priceText(card: ProductCard): string | null {
 
 export function priceYear(card: ProductCard): string {
   if (card.source === "partner") return "today";
-  return card.listed_year !== null ? `${card.listed_year} listing` : "listing";
+  // A card with no listing year still belongs to one catalog: name that catalog's year.
+  const year = card.listed_year ?? (card.source === "extended-2023" ? 2023 : 2020);
+  return `${year} listing`;
 }
 
 export function rangeLabel(card: ProductCard): string | null {
@@ -61,7 +63,11 @@ const ARGS_MAX = 160;
 export function formatArgs(name: string, args: Record<string, unknown>): string {
   const body = Object.entries(args).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join(", ");
   const text = `${name}(${body})`;
-  return text.length <= ARGS_MAX ? text : `${text.slice(0, ARGS_MAX - 1)}…`;
+  if (text.length <= ARGS_MAX) return text;
+  let cut = ARGS_MAX - 1;
+  // Never cut between the halves of a surrogate pair (an emoji): drop the lone high half.
+  if (/[\uD800-\uDBFF]/.test(text[cut - 1]) && /[\uDC00-\uDFFF]/.test(text[cut])) cut -= 1;
+  return `${text.slice(0, cut)}…`;
 }
 
 export function visibleCards<T>(cards: T[], max = 6): { shown: T[]; more: number } {
@@ -104,11 +110,11 @@ export function conditionLabel(c: Condition): string | null {
   }
 }
 
-/** The URL itself when it parses as an absolute http(s) URL, else null: merchant text never becomes a script link. */
+/** The normalized URL when it parses as an absolute http(s) URL, else null: merchant text never becomes a script link. */
 export function safeHref(url: string): string | null {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:" ? url : null;
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
   } catch {
     return null;
   }

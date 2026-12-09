@@ -37,6 +37,9 @@ describe("format", () => {
   test("priceYear and rangeLabel follow the source", () => {
     expect(priceYear(card({ listed_year: 2020 }))).toBe("2020 listing");
     expect(priceYear(card({ source: "partner", listed_year: null }))).toBe("today");
+    expect(priceYear(card({ source: "project-2020", listed_year: null }))).toBe("2020 listing");
+    expect(priceYear(card({ source: "extended-2023", listed_year: null }))).toBe("2023 listing");
+    expect(priceYear(card({ source: "extended-2023", listed_year: 2023 }))).toBe("2023 listing");
     expect(rangeLabel(card({ source: "extended-2023" }))).toBe("2023 range");
     expect(rangeLabel(card({ source: "project-2020" }))).toBeNull();
     expect(rangeLabel(card({ source: "partner" }))).toBeNull();
@@ -77,6 +80,13 @@ describe("format", () => {
     const long = formatArgs("search", { text: "x".repeat(500) });
     expect(long.length).toBeLessThanOrEqual(160);
     expect(long.endsWith("…")).toBe(true);
+    // a cut that would land between the halves of a surrogate pair drops the whole pair
+    for (const pad of [0, 1]) {
+      const emoji = formatArgs("s", { t: "a".repeat(140 + pad) + "😀".repeat(20) });
+      expect(emoji.length).toBeLessThanOrEqual(160);
+      expect(emoji).not.toMatch(/[\uD800-\uDBFF]…$/);
+      expect(emoji).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    }
   });
 
   test("visibleCards shows six and counts the rest", () => {
@@ -111,6 +121,8 @@ describe("format", () => {
   test("safeHref accepts only http and https", () => {
     expect(safeHref("https://shop.example/p/1")).toBe("https://shop.example/p/1");
     expect(safeHref("http://shop.example/p/1")).toBe("http://shop.example/p/1");
+    expect(safeHref("https://shop.example/a b")).toBe("https://shop.example/a%20b"); // the normalized href
+    expect(safeHref("HTTPS://Shop.Example")).toBe("https://shop.example/");
     for (const bad of ["javascript:alert(1)", "data:text/html,x", "//evil.example", "not a url", "", "ftp://x.example/f"]) {
       expect(safeHref(bad)).toBeNull();
     }

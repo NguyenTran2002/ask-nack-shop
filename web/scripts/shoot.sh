@@ -18,6 +18,11 @@ if [[ -z $name || ( $mode != app && $mode != mockup ) ]]; then
   exit 2
 fi
 if [[ $mode == app ]]; then
+  # An unknown scene name falls back to the Start screen, so refuse it instead of photographing that.
+  if [[ ! " start working answer partners cart receipt error many extended " == *" $name "* ]]; then
+    print -u2 "shoot.sh: unknown scene '$name'. Scenes: start working answer partners cart receipt error many extended"
+    exit 2
+  fi
   size="${SIZE:-1440,856}"
   url="http://localhost:5173/?scene=${name}&still=1${extra}"
   if ! curl -sf -o /dev/null --max-time 3 "http://localhost:5173/"; then

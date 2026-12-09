@@ -1,20 +1,27 @@
 // jsdom lacks these browser APIs; the UI tests need harmless stand-ins.
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
 
 let reduced = false;
 const listeners = new Set<{ query: string; fn: (e: MediaQueryListEvent) => void }>();
 
+const isReducedQuery = (query: string) => query.includes("prefers-reduced-motion") && query.includes("reduce");
+
 function matches(query: string): boolean {
-  return query.includes("prefers-reduced-motion") && query.includes("reduce") ? reduced : false;
+  return isReducedQuery(query) ? reduced : false;
 }
 
 /** Make `(prefers-reduced-motion: reduce)` match (or not) and notify listeners. */
 export function setReducedMotion(on: boolean): void {
   reduced = on;
   for (const l of listeners) {
-    if (matches(l.query)) l.fn({ matches: on, media: l.query } as MediaQueryListEvent);
+    if (isReducedQuery(l.query)) l.fn({ matches: on, media: l.query } as MediaQueryListEvent);
   }
 }
+
+// Each test starts with motion allowed; the reset is silent, as the browser setting is not touched mid-test.
+afterEach(() => {
+  reduced = false;
+});
 
 type Listener = (e: MediaQueryListEvent) => void;
 

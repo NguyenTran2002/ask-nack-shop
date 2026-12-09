@@ -23,6 +23,19 @@ function respond(body: string, status = 200, type = "text/event-stream"): Respon
   return new Response(stream, { status, headers: { "content-type": type } });
 }
 
+/** A Response whose body yields exactly these chunks, in order. */
+function respondChunks(chunks: string[], onCancel?: () => void): Response {
+  let n = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (n >= chunks.length) return controller.close();
+      controller.enqueue(enc.encode(chunks[n++]));
+    },
+    cancel: onCancel,
+  });
+  return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+}
+
 const body: ChatRequest = { messages: [{ role: "user", content: "a red teapot" }] };
 const API = "http://api.test";
 
@@ -49,6 +62,23 @@ describe("parseSse", () => {
     );
     expect(r.events).toEqual([{ type: "text", delta: "a" }]);
     expect(r.rest).toBe("");
+  });
+
+  test("holds back a lone trailing CR, which may be half of a CRLF", () => {
+    const a = parseSse('data: {"type":"text","delta":"a"}\n\n\r');
+    expect(a.events).toEqual([{ type: "text", delta: "a" }]);
+    expect(a.rest).toBe("\r");
+    const b = parseSse(a.rest + '\ndata: {"type":"text","delta":"b"}\r\n\r\n');
+    expect(b.events).toEqual([{ type: "text", delta: "b" }]);
+    expect(b.rest).toBe("");
+  });
+
+  test("a CRLF pair split across chunks is one line break, so the blank line still ends the frame", () => {
+    const a = parseSse('data: {"type":"text","delta":"a"}\r\n\r');
+    expect(a.events).toEqual([]);
+    const b = parseSse(a.rest + "\n");
+    expect(b.events).toEqual([{ type: "text", delta: "a" }]);
+    expect(b.rest).toBe("");
   });
 
   test("ignores event, id and retry lines", () => {
@@ -142,6 +172,55 @@ describe("streamTurn", () => {
     const fetchImpl = vi.fn(async () => new Response(stream, { headers: { "content-type": "text/event-stream" } }));
     const { events } = await collect(fetchImpl as unknown as typeof fetch);
     expect(events.map((e) => (e.type === "error" ? e.code : e.type))).toEqual(["step", "network"]);
+  });
+
+  test("a CRLF pair split across network chunks still delivers every frame", async () => {
+    const a = JSON.stringify({ type: "text", delta: "a" });
+    const b = JSON.stringify({ type: "text", delta: "b" });
+    const fetchImpl = vi.fn(async () => respondChunks([`data: ${a}\r`, `\n\r`, `\ndata: ${b}\r\n\r`, "\n"]));
+    const { events, outcome } = await collect(fetchImpl as unknown as typeof fetch);
+    expect(events).toEqual([{ type: "text", delta: "a" }, { type: "text", delta: "b" }]);
+    expect(outcome).toBe("ended");
+  });
+
+  test("a lone CR held back at the end of the stream is flushed with the last frame", async () => {
+    const a = JSON.stringify({ type: "text", delta: "a" });
+    const fetchImpl = vi.fn(async () => respondChunks([`data: ${a}\r`]));
+    const { events } = await collect(fetchImpl as unknown as typeof fetch);
+    expect(events).toEqual([{ type: "text", delta: "a" }]);
+  });
+
+  test("a final frame the stream never terminated is still delivered", async () => {
+    const a = JSON.stringify({ type: "step", label: "a" });
+    const done = JSON.stringify({ type: "done", cost_usd: 0 });
+    const fetchImpl = vi.fn(async () => respondChunks([`data: ${a}\n\n`, `data: ${done}`]));
+    const { events, outcome } = await collect(fetchImpl as unknown as typeof fetch);
+    expect(events).toEqual([{ type: "step", label: "a" }, { type: "done", cost_usd: 0 }]);
+    expect(outcome).toBe("ended");
+  });
+
+  test("an exception from onEvent is the caller's bug: it propagates once, is not reported as a network error, and the stream is cancelled", async () => {
+    const cancelled = vi.fn();
+    const fetchImpl = vi.fn(async () => respondChunks([frame({ type: "step", label: "a" }), frame({ type: "text", delta: "b" })], cancelled));
+    const onEvent = vi.fn(() => {
+      throw new Error("handler bug");
+    });
+    await expect(
+      streamTurn({ endpoint: "chat", body }, onEvent, new AbortController().signal, { fetch: fetchImpl as unknown as typeof fetch, apiUrl: API }),
+    ).rejects.toThrow("handler bug");
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(cancelled).toHaveBeenCalled();
+  });
+
+  test("an exception from onEvent for a non-SSE reply propagates too, without a second event", async () => {
+    const fetchImpl = vi.fn(async () => respond("<html></html>", 502, "text/html"));
+    const onEvent = vi.fn(() => {
+      throw new Error("handler bug");
+    });
+    await expect(
+      streamTurn({ endpoint: "chat", body }, onEvent, new AbortController().signal, { fetch: fetchImpl as unknown as typeof fetch, apiUrl: API }),
+    ).rejects.toThrow("handler bug");
+    expect(onEvent).toHaveBeenCalledTimes(1);
   });
 
   test("aborting ends quietly with no event", async () => {
