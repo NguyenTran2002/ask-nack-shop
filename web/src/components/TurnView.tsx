@@ -1,7 +1,13 @@
-// One question and NACK's reply to it. Minimal body: the look comes later.
+// One question and NACK's reply to it: the shopper's slip (or the stamp of a pressed button), the working line while
+// NACK works, then the folded steps, the answer and its products. (The answer, tags, nudge and note get their look
+// in later tasks.)
 import { errorCopy } from "../state/errors";
-import { priceText, priceYear, rangeLabel, stepLabel, stepsCount, workingLabel } from "../format";
+import { priceText, priceYear, rangeLabel } from "../format";
+import { PressedStamp } from "./PressedStamp";
+import { ShopperSlip } from "./ShopperSlip";
+import { Steps } from "./Steps";
 import type { ThreadProps } from "./Thread";
+import { WorkingLine } from "./WorkingLine";
 
 export interface TurnViewProps extends Omit<ThreadProps, "turns"> {
   turn: ThreadProps["turns"][number]; index: number;
@@ -9,30 +15,19 @@ export interface TurnViewProps extends Omit<ThreadProps, "turns"> {
   latest: boolean;
 }
 
-const SLIP = { partners: "Search partner merchants", checkout: "Checkout" } as const;
+/** The mockup's deckle seed for its question slip (the fourth torn piece, `17 + 3 * 37`); later slips tear differently. */
+const slipSeed = (index: number) => 128 + index * 53;
 
 export function TurnView({ turn, index, latest, partnersOn, stepsOpen, onRetry, onEdit, onRestart, onSearchPartners }: TurnViewProps) {
-  const slip = turn.kind === "text" ? turn.text : SLIP[turn.kind];
   const failure = turn.error ? errorCopy(turn.error.code, turn.error.message) : null;
-  const working = turn.status === "working";
-  const lastStep = turn.steps.at(-1);
   return (
-    <article className="turn" data-status={turn.status} data-index={index}>
-      <p className="q">
-        {turn.photo && <img src={turn.photo.preview} alt="Your photo" width={56} height={56} />}
-        {slip}
-      </p>
-      {working && <p className="ticker">{lastStep ? workingLabel(lastStep.label) : "NACK is working…"}</p>}
-      {turn.status === "done" && turn.steps.length > 0 && (
-        <details className="steps" open={stepsOpen}>
-          <summary>{stepsCount(turn.steps.length)}</summary>
-          <ol>
-            {turn.steps.map((s, i) => (
-              <li key={i}>{stepLabel(s.label)}{s.summary ? `: ${s.summary}` : ""}</li>
-            ))}
-          </ol>
-        </details>
-      )}
+    <article className="turn" data-turn-id={turn.id} data-status={turn.status} data-index={index}>
+      {turn.kind === "text"
+        ? <ShopperSlip text={turn.text} photo={turn.photo} seed={slipSeed(index)} />
+        : <PressedStamp kind={turn.kind} seed={index} />}
+      {/* While NACK works, the working line; once it is done, the line folds into the steps (none, nothing). */}
+      {turn.status === "working" && <WorkingLine turn={turn} />}
+      {turn.status === "done" && turn.steps.length > 0 && <Steps steps={turn.steps} initiallyOpen={stepsOpen} />}
       {turn.answer && <div className="answer"><p>{turn.answer}</p></div>}
       {turn.cards.length > 0 && (
         <ul className="cards">

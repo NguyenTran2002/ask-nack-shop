@@ -26,6 +26,8 @@
 @keyframes seal-press { 0% { opacity: 0; transform: rotate(-5deg) translateY(-8px) scale(1.4); } 70% { opacity: .95; transform: rotate(-5deg) scale(.95); } 100% { opacity: .9; transform: rotate(-5deg) scale(1); } }
 @keyframes seal-bloom { 0% { opacity: .55; transform: rotate(-5deg) scale(1); } 100% { opacity: 0; transform: rotate(-5deg) scale(1.32); } }
 @keyframes dip { 0% { transform: scale(1); } 35% { transform: scale(.993); } 100% { transform: scale(1); } }
+/* a pressed button's stamp in the thread: the seal's press, resting at the stamp's own tilt (--tilt, about -2°) */
+@keyframes stamp-press { 0% { opacity: 0; transform: rotate(var(--tilt, -2deg)) translateY(-8px) scale(1.4); } 70% { opacity: .95; transform: rotate(var(--tilt, -2deg)) scale(.95); } 100% { opacity: .9; transform: rotate(var(--tilt, -2deg)) scale(1); } }
 
 /* the return after Continue chatting: the sheet lifts away, a fresh page inks in */
 @keyframes lift-away { 0% { transform: none; opacity: 1; filter: none; }
