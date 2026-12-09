@@ -264,6 +264,23 @@ describe("the working visuals (Task 17)", () => {
     expect(article().dataset.folded).toBeUndefined();
   });
 
+  test("a turn that fails after its answer started keeps the working line's room, so its dimmed answer stays put", () => {
+    const streaming = turn({ steps: [SEARCH], answer: "Two Triple Eight helmets fit" });
+    const { rerender } = render(view(streaming));
+    expect(document.querySelector(".work > .ticker")).not.toBeNull();
+    rerender(view({ ...streaming, status: "error", error: { code: "network", message: "" } }));
+    // The line goes, but its block stays, holding the line's box (thread.css), with the dimmed answer under it.
+    expect(document.querySelector(".ticker")).toBeNull();
+    const work = document.querySelector(".work") as HTMLElement;
+    expect(work.dataset.held).toBe("true");
+    expect(work.nextElementSibling!.classList.contains("stale")).toBe(true);
+    cleanup();
+
+    // A failure before any words keeps no room: its note lands under the question, as before.
+    render(view({ ...turn(), status: "error", error: { code: "network", message: "" } }));
+    expect(document.querySelector(".work")).toBeNull();
+  });
+
   test("the working line keeps to one line; its opening words are marked, so a later turn's can wait for the scroll", () => {
     const { rerender } = render(view(turn()));
     expect(lineText().classList.contains("opening")).toBe(true);

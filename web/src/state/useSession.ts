@@ -1,9 +1,13 @@
 // The page's session: the conversation, the stage, the order and the composer, with every action
 // the UI takes. State lives in refs as well as React state, so each action reads the latest value
-// (never a stale render) and a reset can cut off a running stream for good.
+// (never a stale render) and a reset can cut off a running stream for good. A replay (Task 14,
+// demo/replay.ts) is a mode of the same session: the composer holds the recording's next request,
+// and the controls send it through the replay transport instead of the API.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MessageKind } from "../api/types";
 import { liveTransport, type StreamOutcome, type Transport, type TurnRequest } from "../api/client";
+import { makeReplayTransport, nextRequest, type ReplayCursor } from "../demo/replay";
+import type { Recording } from "../demo/types";
 import { isCalm } from "../hooks/useCalm";
 import { checkPhotoFile, PhotoError, preparePhoto, type PreparedPhoto } from "../photo";
 import { initialConversation, reduce, type Action, type Conversation, type SheetTab, type TurnPhoto } from "./conversation";
@@ -28,10 +32,18 @@ export interface Session {
   attachPhoto(file: Blob): Promise<void>; removePhoto(): void;
   send(): void;                                       // the draft and attached photo as a typed turn
   sendExample(ex: Example): Promise<void>;            // fetches ex.photo (BASE_URL-relative) when set, then sends
+  /** Added by Task 14: fetches a public photo (BASE_URL-relative, the Demo menu's photos to try) into the composer, as
+   *  the photo button would; during a replay it starts a fresh live conversation first. */
+  attachPhotoFrom(path: string): Promise<void>;
   pressPartners(): void; pressCheckout(): void;
   retry(turnId: string): void; edit(turnId: string): void; restart(): void;
   openSheet(tab: SheetTab): void; closeSheet(): void;
   placeOrder(): void; continueChatting(): void;
+  /** Task 14: the replay playing, or null. `startReplay` starts it on a fresh page (as `restart` does) with the first
+   *  request in the composer; `exitReplay` leaves it for a fresh live conversation (its tokens are placeholders, so a
+   *  replayed conversation cannot go on live). `restart` and `continueChatting` leave it too. */
+  replay: ReplayCursor | null;
+  startReplay(rec: Recording): void; exitReplay(): void;
 }
 
 const UNREADABLE = "That file couldn’t be read as a photo.";
@@ -64,6 +76,7 @@ export function useSession(opts: SessionOptions = {}): Session {
   const photoCell = useCell<PreparedPhoto | null>(null);
   const errorCell = useCell<string | null>(null);
   const preparingCell = useCell(false);
+  const replayCell = useCell<ReplayCursor | null>(null);
 
   const generation = useRef(0);              // bumped by every reset and by unmount
   const attachToken = useRef(0);             // the newest photo preparation; older ones are dropped
@@ -117,7 +130,7 @@ export function useSession(opts: SessionOptions = {}): Session {
       controller.current = mine;
       const gen = generation.current;
       const live = () => !mine.signal.aborted && controller.current === mine && generation.current === gen;
-      const transport = o().transport ?? liveTransport;
+      const transport = replayCell.ref.current ? replayTransport : (o().transport ?? liveTransport);
       let outcome: Promise<StreamOutcome>;
       try {
         outcome = transport(req, (event) => live() && commit({ type: "event", id, event }), mine.signal);
@@ -157,32 +170,84 @@ export function useSession(opts: SessionOptions = {}): Session {
       draftCell.set("");
       photoCell.set(null);
       errorCell.set(null);
+      replayCell.set(null);
+    }
+
+    /** Prepare a photo into the composer, the newest preparation winning (a later attach, a removal or a reset drops it).
+     *  `source`: the photo, or how to fetch it. */
+    async function prepareInto(source: Blob | (() => Promise<Blob>)) {
+      errorCell.set(null);
+      const token = ++attachToken.current;
+      preparingCell.set(true);
+      try {
+        const blob = typeof source === "function" ? await source() : source;
+        const photo = await (o().prepare ?? preparePhoto)(blob);
+        if (token !== attachToken.current) return URL.revokeObjectURL(photo.preview); // replaced or reset meanwhile
+        prepared.current.set(photo.preview, photo);
+        const old = photoCell.ref.current;
+        photoCell.set(photo);
+        if (old && !inUse(old.preview)) revoke(old.preview);
+      } catch (e) {
+        if (token === attachToken.current) errorCell.set(e instanceof PhotoError ? e.message : UNREADABLE);
+      } finally {
+        if (token === attachToken.current) preparingCell.set(false); // a newer attach or a removal owns the flag now
+      }
+    }
+
+    /** A photo from the page's own folder (web/public), as a Blob. */
+    async function fetchPublic(path: string): Promise<Blob> {
+      const r = await fetch(`${import.meta.env.BASE_URL}${path}`);
+      if (!r.ok) throw new PhotoError();
+      return r.blob();
+    }
+
+    /** In a replay: the next request's photo, if it has one, into the composer. */
+    function prefillReplay() {
+      const cursor = replayCell.ref.current;
+      const photo = cursor && nextRequest(cursor)?.photo;
+      if (photo) void prepareInto(() => fetchPublic(photo));
+    }
+
+    /** Called by the replay transport once a request has played: the next one goes into the composer. */
+    function advanceReplay() {
+      const cursor = replayCell.ref.current;
+      if (!cursor) return;
+      replayCell.set({ ...cursor, next: cursor.next + 1 });
+      prefillReplay();
+    }
+    const replayTransport = makeReplayTransport(() => replayCell.ref.current, advanceReplay);
+
+    /** In a replay: the next request when it is of this kind (the control used must match how it was recorded). */
+    const recorded = (kind: MessageKind) => {
+      const cursor = replayCell.ref.current;
+      const request = cursor && nextRequest(cursor);
+      return request?.kind === kind ? request : null;
+    };
+
+    function restart() {
+      resetConversation();
+      orderCell.set(null);
+      stageCell.set(nextStage(stageCell.ref.current, "reset", calm()));
     }
 
     return {
-      setDraft: (text: string) => draftCell.set(text),
+      // In a replay the composer holds the recording's next request: the shopper's own words and photo stay out.
+      setDraft: (text: string) => { if (!replayCell.ref.current) draftCell.set(text); },
 
       async attachPhoto(file: Blob) {
+        if (replayCell.ref.current) return;
         const refusal = checkPhotoFile(file);
         if (refusal) return errorCell.set(refusal);
-        errorCell.set(null);
-        const token = ++attachToken.current;
-        preparingCell.set(true);
-        try {
-          const photo = await (o().prepare ?? preparePhoto)(file);
-          if (token !== attachToken.current) return URL.revokeObjectURL(photo.preview); // replaced or reset meanwhile
-          prepared.current.set(photo.preview, photo);
-          const old = photoCell.ref.current;
-          photoCell.set(photo);
-          if (old && !inUse(old.preview)) revoke(old.preview);
-        } catch (e) {
-          if (token === attachToken.current) errorCell.set(e instanceof PhotoError ? e.message : UNREADABLE);
-        } finally {
-          if (token === attachToken.current) preparingCell.set(false); // a newer attach or a removal owns the flag now
-        }
+        await prepareInto(file);
+      },
+
+      async attachPhotoFrom(path: string) {
+        if (replayCell.ref.current) restart();
+        await prepareInto(() => fetchPublic(path));
       },
 
       removePhoto() {
+        if (replayCell.ref.current) return;
         attachToken.current++; // a photo still being prepared is dropped too
         preparingCell.set(false);
         const old = photoCell.ref.current;
@@ -192,6 +257,15 @@ export function useSession(opts: SessionOptions = {}): Session {
       },
 
       send() {
+        if (replayCell.ref.current) {
+          // The recorded request, with the photo it was recorded with (Enter waits while that photo is prepared).
+          const request = recorded("text");
+          if (!request || preparingCell.ref.current) return;
+          if (!dispatchSend("text", request.text, photoCell.ref.current ?? undefined)) return;
+          photoCell.set(null);
+          errorCell.set(null);
+          return;
+        }
         const text = draftCell.ref.current.trim();
         const photo = photoCell.ref.current;
         if (!text && !photo) return;
@@ -202,6 +276,7 @@ export function useSession(opts: SessionOptions = {}): Session {
       },
 
       async sendExample(ex: Example) {
+        if (replayCell.ref.current) restart(); // an example is a live question: the replay gives way to it
         if (!canRun()) return;
         let photo: PreparedPhoto | undefined;
         if (ex.photo) {
@@ -220,20 +295,24 @@ export function useSession(opts: SessionOptions = {}): Session {
         if (!dispatchSend("text", ex.text, photo) && photo) revoke(photo.preview);
       },
 
+      // In a replay a pill sends the recorded request when it is the one that comes next; otherwise it can only open its
+      // sheet again (so the cart can always come back for Place order), as it would live.
       pressPartners() {
+        if (recorded("partners")) return void dispatchSend("partners", "", lastTypedPhoto(conv()));
         if (partnersAction(conv()) === "open") {
           if (inChat()) commit({ type: "sheet", open: true, tab: "partners" });
           return;
         }
-        dispatchSend("partners", "", lastTypedPhoto(conv()));
+        if (!replayCell.ref.current) dispatchSend("partners", "", lastTypedPhoto(conv()));
       },
 
       pressCheckout() {
+        if (recorded("checkout")) return void dispatchSend("checkout", "");
         if (checkoutAction(conv()) === "open") {
           if (inChat()) commit({ type: "sheet", open: true, tab: "cart" });
           return;
         }
-        dispatchSend("checkout", "");
+        if (!replayCell.ref.current) dispatchSend("checkout", "");
       },
 
       retry(turnId: string) {
@@ -260,10 +339,16 @@ export function useSession(opts: SessionOptions = {}): Session {
         errorCell.set(null);
       },
 
-      restart() {
-        resetConversation();
-        orderCell.set(null);
-        stageCell.set(nextStage(stageCell.ref.current, "reset", calm()));
+      restart,
+
+      startReplay(rec: Recording) {
+        restart();
+        replayCell.set({ recording: rec, next: 0 });
+        prefillReplay();
+      },
+
+      exitReplay() {
+        if (replayCell.ref.current) restart();
       },
 
       openSheet: (tab: SheetTab) => commit({ type: "sheet", open: true, tab }),
@@ -308,6 +393,7 @@ export function useSession(opts: SessionOptions = {}): Session {
   return {
     conv: convCell.value, stage: stageCell.value, order: orderCell.value, busy: isBusy(convCell.value),
     draft: draftCell.value, photo: photoCell.value, photoError: errorCell.value, preparing: preparingCell.value,
+    replay: replayCell.value,
     ...api,
   };
 }

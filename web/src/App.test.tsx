@@ -1,11 +1,18 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "./App";
 import type { StreamOutcome, Transport } from "./api/client";
 import { playEvents, type TimedEvent } from "./api/player";
-import { checkoutTurn, HELMET_Q, makeScriptedTransport, partnersTurn } from "./demo/scripted";
+import { checkoutTurn, HELMET_Q, makeScriptedTransport, partnersTurn, SCRIPTED_TOUR } from "./demo/scripted";
+import type { Recording } from "./demo/types";
 import { setReducedMotion } from "./test/setup";
+
+// jsdom has no canvas to downsize a photo on: the Demo menu's photos to try are prepared by a stand-in.
+vi.mock("./photo", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./photo")>()),
+  preparePhoto: vi.fn(async () => ({ preview: "blob:try", data: "TRY", width: 800, height: 600 })),
+}));
 
 const user = () => userEvent.setup();
 
@@ -241,3 +248,114 @@ describe("App", () => {
     expect(seen.filter((el) => el !== place && el !== heading)).toEqual([]);
   });
 });
+
+/** The scripted tour, a thousand times faster, so a test can play it through. */
+const FAST_TOUR: Recording = {
+  ...SCRIPTED_TOUR,
+  requests: SCRIPTED_TOUR.requests.map((r) => ({ ...r, events: r.events.map((e) => ({ ...e, t: e.t / 1000 })) })),
+};
+const box = () => screen.getByRole("textbox", { name: "Message NACK" }) as HTMLInputElement;
+const pill = (name: string) => screen.getByRole("button", { name });
+const ready = (name: string) => waitFor(() => expect(pill(name).getAttribute("aria-disabled")).toBeNull(), { timeout: 4000 });
+
+describe("the Demo menu and replays", () => {
+  test("Demo plays a recording through the page: each request pre-filled, Enter, Partners and Checkout play it, and Place order works at the end", async () => {
+    const live: string[] = [];
+    const transport: Transport = (req) => { live.push(req.endpoint); return Promise.resolve<StreamOutcome>("ended"); };
+    render(<App transport={transport} recordings={[FAST_TOUR]} />);
+    const u = user();
+    await u.click(pill("Demo"));
+    await u.click(screen.getByRole("menuitem", { name: (name) => name.startsWith(SCRIPTED_TOUR.title) }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(box().readOnly).toBe(true);
+    expect(box().value).toBe(HELMET_Q);
+    expect(document.activeElement).toBe(box());
+
+    await u.keyboard("{Enter}");
+    expect(await screen.findByText(/fit under \$40/, undefined, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByText(HELMET_Q)).toBeTruthy(); // the shopper's slip
+    await waitFor(() => expect(box().value).toBe("Next: press Partners"));
+    expect(pill("Partners").hasAttribute("data-cue")).toBe(true);
+    await ready("Partners");
+
+    await u.click(pill("Partners"));
+    await screen.findByRole("complementary", { name: "Partner offers" }, { timeout: 4000 });
+    await waitFor(() => expect(box().value).toBe("Next: press Checkout"));
+    await ready("Checkout");
+    await u.click(pill("Checkout"));
+    await screen.findByRole("complementary", { name: "Your cart" }, { timeout: 4000 });
+    await waitFor(() => expect(box().value).toBe("Make it two of the Zest one"));
+    box().focus();
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(box().value).toBe("End of the replay. Place order, or open Demo for another."), { timeout: 4000 });
+    expect(live).toEqual([]);
+
+    // The presenter closed the cart: Checkout opens it again, and Place order ends the demo.
+    await u.keyboard("{Escape}");
+    expect(screen.getByRole("main").hasAttribute("data-sheet")).toBe(false);
+    await u.click(pill("Checkout"));
+    const sheet = await screen.findByRole("complementary", { name: "Your cart" });
+    const place = within(sheet).getByRole("button", { name: "Place order" }) as HTMLButtonElement;
+    await waitFor(() => expect(place.disabled).toBe(false), { timeout: 4000 });
+    await u.click(place);
+    expect(await screen.findByRole("heading", { name: "Order placed" }, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Demo" })).toBeNull(); // not on the confirmation
+    expect(live).toEqual([]);
+  });
+
+  test("Escape closes the Demo menu before the sheet", async () => {
+    render(<App transport={makeScriptedTransport({ speed: 1000 })} recordings={[FAST_TOUR]} />);
+    const u = await askHelmet();
+    await u.click(pill("Partners"));
+    await screen.findByRole("complementary", { name: "Partner offers" }, { timeout: 4000 });
+    await u.click(pill("Demo"));
+    expect(screen.getByRole("menu", { name: "Demo" })).toBeTruthy();
+    await u.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("main").getAttribute("data-sheet")).toBe("partners");
+    expect(document.activeElement).toBe(pill("Demo"));
+    await u.keyboard("{Escape}");
+    expect(screen.getByRole("main").hasAttribute("data-sheet")).toBe(false);
+  });
+
+  test("New conversation, from the menu or Alt+Shift+N, starts over", async () => {
+    render(<App transport={makeScriptedTransport({ speed: 1000 })} recordings={[]} />);
+    let u = await askHelmet();
+    await u.click(pill("Demo"));
+    await u.click(screen.getByRole("menuitem", { name: "New conversation" }));
+    expect(await screen.findByRole("heading", { name: "Flow" })).toBeTruthy();
+    expect(document.activeElement).toBe(box());
+
+    u = await askHelmet();
+    fireEvent.keyDown(document.body, { key: "˜", code: "KeyN", altKey: true, shiftKey: true });
+    expect(await screen.findByRole("heading", { name: "Flow" })).toBeTruthy();
+    expect(screen.queryByText(HELMET_Q)).toBeNull();
+    expect(document.activeElement).toBe(box());
+  });
+
+  test("a photo to try lands in the composer, ready for a live question", async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, blob: async () => new Blob(["jpg"], { type: "image/jpeg" }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      render(<App transport={makeScriptedTransport({ speed: 1000 })} recordings={[]} />);
+      const u = user();
+      await u.click(pill("Demo"));
+      await u.click(screen.getByRole("menuitem", { name: "A used skate helmet" }));
+      expect(String(fetchMock.mock.calls[0][0])).toMatch(/examples\/helmet\.jpg$/);
+      expect(((await screen.findByRole("img", { name: "Your photo" })) as HTMLImageElement).src).toBe("blob:try");
+      expect(document.activeElement).toBe(box());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("the scripted tour wears the 'Scripted demo' stamp while it replays", async () => {
+    render(<App transport={makeScriptedTransport({ speed: 1000 })} recordings={[FAST_TOUR]} />);
+    expect(screen.queryByText("Scripted demo")).toBeNull();
+    const u = user();
+    await u.click(pill("Demo"));
+    await u.click(screen.getAllByRole("menuitem")[0]);
+    expect(screen.getByText("Scripted demo")).toBeTruthy();
+  });
+});
+

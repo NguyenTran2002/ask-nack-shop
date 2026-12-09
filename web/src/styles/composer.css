@@ -7,10 +7,16 @@
 .composer input[type="text"] { flex: 1; min-width: 0; background: none; border: 0; outline: none; font: 400 16px/1 var(--serif);
   color: var(--ink); padding: 0 6px; }
 .composer input[type="text"]::placeholder { color: var(--ink3); }
+/* A replay's hint (Task 14): read-only, so no caret; which pill to press next, or the end, in the quiet ink of an
+   instruction rather than as the shopper's words. */
+.composer input[readonly] { caret-color: transparent; }
+.composer input[data-instruction] { color: var(--ink3); }
 
 .c-photo { flex: none; width: 40px; height: 40px; display: grid; place-items: center; color: var(--ink2); border-radius: 50%;
   transition: background .3s; }
 .c-photo:hover { background: var(--accent-2); color: var(--ink); }
+/* In a replay the photo is the recording's: the button rests, dimmed like a waiting pill. */
+.c-photo[aria-disabled="true"] { opacity: .5; cursor: default; background: none; color: var(--ink2); }
 .c-photo svg { display: block; }
 
 /* The attached photo: a small print in a white mount, tipped like the question slip's photo, settling onto the strip.

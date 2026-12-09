@@ -124,4 +124,34 @@ describe("Composer", () => {
     await user.type(box(), "{Enter}");
     expect(props.onSend).toHaveBeenCalledTimes(1);
   });
+
+  test("in a replay, a pill that would only reopen its sheet works whatever comes next", async () => {
+    const { props, user } = setup({ showCheckout: true, replay: { hint: "End of the replay. Place order, or open Demo for another.", next: null, reopens: ["checkout"] } });
+    expect(pill("Checkout").getAttribute("aria-disabled")).toBeNull();
+    expect(pill("Partners").getAttribute("aria-disabled")).toBe("true");
+    await user.click(pill("Checkout"));
+    await user.click(pill("Partners"));
+    expect(props.onCheckout).toHaveBeenCalledTimes(1);
+    expect(props.onPartners).not.toHaveBeenCalled();
+  });
+
+  test("in a replay, the recorded photo can't be swapped or taken off", async () => {
+    const { props, user } = setup({ photo: PHOTO, replay: { hint: "Which is cheaper?", next: "text" } });
+    expect(pill("Add a photo").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Remove photo" })).toBeNull();
+    await user.click(pill("Add a photo"));
+    expect(props.onPhoto).not.toHaveBeenCalled();
+  });
+
+  test("in a replay, an instruction (which pill to press, the end) reads as one, not as the shopper's words", () => {
+    const { props, view, box } = setup({ replay: { hint: "Next: press Partners", next: "partners" } });
+    expect(box().hasAttribute("data-instruction")).toBe(true);
+    view.rerender(<Composer {...props} replay={{ hint: "End of the replay. Place order, or open Demo for another.", next: null }} />);
+    expect(box().hasAttribute("data-instruction")).toBe(true);
+    view.rerender(<Composer {...props} replay={{ hint: "Make it two of the Zest one", next: "text" }} />);
+    expect(box().hasAttribute("data-instruction")).toBe(false);
+    view.rerender(<Composer {...props} replay={null} />);
+    expect(box().hasAttribute("data-instruction")).toBe(false);
+  });
 });
+

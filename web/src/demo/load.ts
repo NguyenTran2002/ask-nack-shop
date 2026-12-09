@@ -3,7 +3,10 @@
 // dynamic import that runs only with the parameter, so Vite builds it as a chunk of its own: a normal load never
 // requests it, and the main bundle carries no fixtures. While it plays, the page wears the "Scripted demo" stamp
 // (DemoStamp), so a scripted turn is never taken for live NACK.
+// The same chunk carries the scripted tour for the Demo menu: listed with `?api=scripted` in any build, and always in dev
+// (a replay plays its own recorded events, so it needs no API), never in a plain production load.
 import type { Transport } from "../api/client";
+import type { Recording } from "./types";
 
 export const wantsScripted = (search: string): boolean => new URLSearchParams(search).get("api") === "scripted";
 
@@ -12,4 +15,11 @@ export async function scriptedTransport(search: string): Promise<Transport | und
   if (!wantsScripted(search)) return undefined;
   const { makeScriptedTransport } = await import("./scripted");
   return makeScriptedTransport();
+}
+
+/** The scripted tour for the Demo menu, with `?api=scripted` or in dev; else undefined (and the chunk is not fetched). */
+export async function scriptedTour(search: string, dev: boolean = import.meta.env.DEV): Promise<Recording | undefined> {
+  if (!wantsScripted(search) && !dev) return undefined;
+  const { SCRIPTED_TOUR } = await import("./scripted");
+  return SCRIPTED_TOUR;
 }

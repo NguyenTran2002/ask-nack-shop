@@ -51,6 +51,8 @@
    block keeps the line's outer box (20 + 31 px) for the bench to hang from, and gives it back below, so the note lands
    20 px under the question, where it stays once the bench has gone. */
 .turn[data-status="error"] > .work { padding-top: 51px; margin-bottom: -51px; }
+/* One that failed after its answer had started keeps that box (TurnView, `held`): the dimmed answer stays where it was. */
+.turn[data-status="error"] > .work[data-held] { margin-bottom: 0; }
 
 /* The working line: one quiet line under the question while NACK works. A drop of verdigris ink bleeds two rings into
    the paper, over and over; each new step's label inks in from a soft halo. (Calm: one still drop, and the label

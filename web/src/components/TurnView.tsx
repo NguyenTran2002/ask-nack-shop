@@ -118,6 +118,8 @@ export function TurnView({ turn, index, latest, partnersOn, stepsOpen, onRetry, 
   const benchShown = working && !turn.answer && turn.cards.length === 0;
   const fold = useFold(benchShown, benchSteps(turn.steps).length > 0);
   const bench = benchShown || fold.leaving;
+  // A turn that failed after its answer had started keeps the working line's room, so its dimmed answer stays put.
+  const held = turn.status === "error" && (turn.answer !== "" || turn.cards.length > 0);
   return (
     <article className="turn" data-turn-id={turn.id} data-status={turn.status} data-index={index} data-folded={fold.folded || undefined}>
       {turn.kind === "text"
@@ -125,8 +127,8 @@ export function TurnView({ turn, index, latest, partnersOn, stepsOpen, onRetry, 
         : <PressedStamp kind={turn.kind} seed={index} />}
       {/* While NACK works, the working line and the bench under it; once it is done, the line folds into the steps (none,
           nothing). One block, so a bench leaving the flow stays exactly where it lay. */}
-      {(working || folding || bench) && (
-        <div className="work">
+      {(working || folding || bench || held) && (
+        <div className="work" data-held={held || undefined}>
           {working && <WorkingLine turn={turn} />}
           {folding && <Steps steps={turn.steps} initiallyOpen={stepsOpen} />}
           {bench && <Bench steps={turn.steps} photo={turn.photo?.preview} leaving={!benchShown} />}

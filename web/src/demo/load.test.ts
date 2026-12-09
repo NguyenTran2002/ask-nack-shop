@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { scriptedTransport, wantsScripted } from "./load";
+import { scriptedTour, scriptedTransport, wantsScripted } from "./load";
 
 // Counts each time the scripted module is actually loaded (the mock's factory runs on its first import only).
 const loads = vi.hoisted(() => ({ count: 0 }));
@@ -22,5 +22,14 @@ describe("loading the scripted demo", () => {
     const transport = await scriptedTransport("?scene=cart&api=scripted");
     expect(typeof transport).toBe("function");
     expect(loads.count).toBe(1);
+  });
+
+  test("a production load lists the scripted tour only with ?api=scripted; dev always lists it", async () => {
+    const before = loads.count;
+    expect(await scriptedTour("", false)).toBeUndefined();
+    expect(await scriptedTour("?scene=answer", false)).toBeUndefined();
+    expect(loads.count).toBe(before);
+    expect((await scriptedTour("?api=scripted", false))?.id).toBe("scripted-tour");
+    expect((await scriptedTour("", true))?.id).toBe("scripted-tour");
   });
 });
