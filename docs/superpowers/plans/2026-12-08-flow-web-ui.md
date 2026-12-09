@@ -957,3 +957,15 @@ test("the tab order runs photo, message, Partners, Checkout, then the sheet's co
 - Pre-flight rulings (R1–R4): the Partners pill is always visible but disabled, with the title "Ask NACK something first", until the conversation has a typed question NACK answered; Retry shows only on the latest failed turn; `helmet.jpg` and `dinosaurs.jpg` stay as spare live-demo photos (listed in the Demo menu as "Photos to try"); narrow screens use icon-only pills whose accessible names stay "Partners" and "Checkout".
 
 - Nguyen (8:30 PM): Tasks 15 (narrow/keyboard/reduced-motion polish) and 16 (dark mode) are cut entirely, to save usage. Task 14 (replays) waits until the team's code lands tonight, so it's built once and records real demos.
+
+---
+
+### Task 17: The working state's tool visuals (visual; added by Nguyen, 8:45 PM)
+
+**Why (Nguyen):** "when the user waits for Flow to answer, if they see cool visuals for the tools instead of just one line, it will keep them engaged, similar to Ask NACK. Keep it in line with our UX/UI." Runs after Task 13, before the final pass. Opus at xhigh implements and reviews.
+
+**What:** while a turn works, each tool call gets its own small visual in the Washi vocabulary instead of only the one ticking line: for example a search shows its query as a slip and the products it found landing as tiny deckled thumbnails or tags; reading listings shows the cards being turned; a price comparison shows the prices gathering along a quiet scale; `calculate`/`convert_units` ink in their figures; a partner search shows merchants being visited; cart tools show the line sliding into a small cart slip. Built from the events the UI already receives (`step`, `tool_call` arguments, `tool_result` summaries and `product_ids`, `citation` cards, `cart`), so no backend change; product photos only from cards the turn has already received (never invent data).
+
+**Rules:** calm, paper and ink, one accent; the answer stays the focal point: when the answer lands the visuals fold away into "N steps" without moving the answer (keep Task 8's no-jump guarantee); never cost or tokens; reduced motion shows a still, readable version; works with scripted streams and replays; reference Ask NACK's working timeline for the engagement idea only (`../Midterm Project/ask-nack/web/src/components/Timeline.tsx`, read only), not its look.
+
+**Done when:** each tool type has its visual, tested with scripted streams; screenshots and a motion recording of a full scripted turn (search → read → compare → answer) and a checkout turn; the Opus xhigh review passes.
