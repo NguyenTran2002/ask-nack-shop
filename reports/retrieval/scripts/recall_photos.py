@@ -9,6 +9,10 @@ Ranks are over the whole catalog. Ties (`nackshop.retrieval.evaluation`): for `p
 products with identical main-photo bytes; for `docs`, products with identical document text.
 Lenient (the headline) and strict are printed side by side.
 
+Some held-out photos are byte-identical across several products (a brand's product-detail image,
+a size chart): no search can tell which product was meant. The headline leaves those queries out
+("unique photos"); the tables for all queries come beside it.
+
 Run from the repo root, after embed_catalog.py / embed_clip.py have filled data/embeddings/:
     uv run reports/retrieval/scripts/recall_photos.py
     uv run reports/retrieval/scripts/recall_photos.py --setups voyage-1024 --out report.md
@@ -16,8 +20,10 @@ No network, no key, no cost.
 """
 
 import argparse
+import collections
 import csv
 import glob
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -55,12 +61,24 @@ def per_product(
     return scores
 
 
+def shared_photo_queries() -> set[str]:
+    """Held-out queries whose photo bytes are identical to another query's photo."""
+    digest = {
+        path.stem: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in Path("data/heldout/project-2020").glob("*.jpg")
+    }
+    count = collections.Counter(digest.values())
+    return {query for query, sha in digest.items() if count[sha] > 1}
+
+
 def run_setup(
     folder: Path,
     text_ties: dict[str, frozenset[str]],
     photo_ties: dict[str, frozenset[str]],
+    shared: set[str],
 ) -> dict[str, Result]:
-    """Score the three variants (photos, docs, both) of one embedding setup."""
+    """Score the three variants (photos, docs, both) of one embedding setup, on all queries and on
+    the queries with a unique photo."""
     doc_ids, doc_vectors = load(folder, "docs")
     photo_ids, photo_vectors = load(folder, "photos")
     query_ids, query_vectors = load(folder, "heldout")
@@ -74,12 +92,15 @@ def run_setup(
         "both": (np.maximum(from_photos, from_docs), photo_ties),
     }
     queries = [EvalQuery(id=q, target=q) for q in query_ids]
+    unique = [query for query in queries if query.id not in shared]
     row_of = {q: i for i, q in enumerate(query_ids)}
     results: dict[str, Result] = {}
     for name, (scores, ties) in variants.items():
         orders = np.argsort(-scores, axis=1, kind="stable")  # best first, whole catalog
         ranked = {q: [product_ids[i] for i in orders[row_of[q]]] for q in query_ids}
-        results[name] = evaluate(queries, lambda query, ranked=ranked: ranked[query.id], ties)
+        search = lambda query, ranked=ranked: ranked[query.id]  # noqa: E731
+        results[f"{name}, unique photos"] = evaluate(unique, search, ties)
+        results[f"{name}, all queries"] = evaluate(queries, search, ties)
     print(f"{folder.name}: {len(query_ids)} queries over {len(product_ids):,} products", flush=True)
     return results
 
@@ -97,16 +118,25 @@ def main() -> None:
             {r["product_id"]: r["sha256"] for r in csv.DictReader(f, delimiter="\t")}
         )
 
+    shared = shared_photo_queries()
     results: dict[str, Result] = {}
     for setup in args.setups:
-        for name, result in run_setup(EMBEDDINGS / setup, text_ties, photo_ties).items():
+        for name, result in run_setup(EMBEDDINGS / setup, text_ties, photo_ties, shared).items():
             results[f"{setup} / {name}"] = result
+
+    def only(suffix: str) -> dict[str, Result]:
+        return {k.removesuffix(f", {suffix}"): v for k, v in results.items() if k.endswith(suffix)}
 
     text = "\n\n".join(
         [
-            "Photo queries on the 2020 catalog (held-out photos).",
-            "### Lenient (headline)\n\n" + table(results, which="lenient"),
-            "### Strict\n\n" + table(results, which="strict"),
+            "Photo queries on the 2020 catalog (held-out photos). "
+            f"{len(shared)} of the queries use a photo that is identical to another query's; "
+            "the headline leaves them out.",
+            "### Lenient, unique photos (headline)\n\n"
+            + table(only("unique photos"), which="lenient"),
+            "### Strict, unique photos\n\n" + table(only("unique photos"), which="strict"),
+            "### Lenient, all queries\n\n" + table(only("all queries"), which="lenient"),
+            "### Strict, all queries\n\n" + table(only("all queries"), which="strict"),
         ]
     )
     print("\n" + text)
