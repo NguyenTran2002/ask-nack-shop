@@ -19,8 +19,19 @@ from nackshop.contracts.products import Age, Price, ProductRecord
 DocField = Literal[
     "title", "category", "about", "specs", "description", "price", "age", "brand", "color"
 ]
-# The field-combination study (ARCHITECTURE.md Section 10) settles the final mix.
-DEFAULT_FIELDS: tuple[DocField, ...] = ("title", "category", "about")
+# Settled by the field-combination study (ARCHITECTURE.md Section 10; reports/catalogs/
+# field-study.md): `v09_all`, every field, the plan's decision rule's pick.
+DEFAULT_FIELDS: tuple[DocField, ...] = (
+    "title",
+    "category",
+    "about",
+    "description",
+    "specs",
+    "price",
+    "age",
+    "brand",
+    "color",
+)
 
 # The order lines appear in: identity first, then what the shopper filters on, then the long text.
 _ORDER: tuple[DocField, ...] = (

@@ -3,7 +3,7 @@
 from typing import get_args
 
 from nackshop.catalogs.document import DEFAULT_FIELDS, DocField, render_document
-from nackshop.catalogs.field_study import BASELINE, VARIANTS
+from nackshop.catalogs.field_study import BASELINE, CHOSEN, VARIANTS
 from nackshop.testing import fixture_colors, fixture_records
 
 
@@ -19,8 +19,12 @@ def test_the_variants_are_distinct_and_names_are_ordered():
     assert list(VARIANTS) == sorted(VARIANTS)
 
 
-def test_the_baseline_is_the_default_mix():
-    assert VARIANTS[BASELINE] == DEFAULT_FIELDS
+def test_the_baseline_is_the_mix_the_study_began_with():
+    assert VARIANTS[BASELINE] == ("title", "category", "about")
+
+
+def test_the_default_mix_is_the_studys_pick():
+    assert VARIANTS[CHOSEN] == DEFAULT_FIELDS
 
 
 def test_every_variant_renders_every_fixture_product():

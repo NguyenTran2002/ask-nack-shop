@@ -1,6 +1,10 @@
 """The FastAPI app (ARCHITECTURE.md Sections 8 and 9): `POST /api/chat`, `POST /api/partners` and
 `GET /api/health`. Run with `uvicorn --factory nackshop.api.app:create_app` (`make api`).
 
+`GET /api/health` says which retriever answers (`fixture` or `atlas`) and which catalogs it can
+search. `create_app()` raises `RetrieverStartupError` when real store search is configured but the
+project catalog can't serve (F44), so the API refuses to start rather than answer from nothing.
+
 Both POST routes take a `ChatRequest` and stream server-sent events. Admission (`admit`) runs as a
 dependency, so every refusal happens before streaming starts: it is one `error` event, sent as an
 SSE body with its status (413, 400, 429 or 503), which the web client reads like a stream. Once a
@@ -21,7 +25,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Request
@@ -242,8 +246,14 @@ def create_app(
     app.add_exception_handler(RequestValidationError, invalid)
 
     @app.get("/api/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health() -> dict[str, Any]:
+        """Up, and what store search runs on: the retriever's kind and the catalogs it can
+        search (an extended range that isn't built is missing from the list)."""
+        return {
+            "status": "ok",
+            "retriever": services.retriever_kind,
+            "catalogs": list(services.live_catalogs),
+        }
 
     @app.post("/api/chat", response_class=EventSourceResponse)
     def chat(admitted: Annotated[Admitted, Depends(admit("chat"))]) -> Iterable[ServerSentEvent]:

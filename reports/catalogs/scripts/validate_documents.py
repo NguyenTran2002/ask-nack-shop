@@ -38,7 +38,7 @@ print("color ids not in records:", len(set(colors) - {r.id for r in records}))
 
 ALL = ("title", "category", "about", "specs", "description", "price", "age", "brand", "color")
 variants = {
-    "default (title, category, about)": DEFAULT_FIELDS,
+    f"default ({', '.join(DEFAULT_FIELDS)})": DEFAULT_FIELDS,
     "title only": ("title",),
     "+ color": ("title", "category", "about", "color"),
     "+ price, age, color": ("title", "category", "about", "price", "age", "color"),

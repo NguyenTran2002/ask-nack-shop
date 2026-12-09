@@ -35,8 +35,14 @@ VARIANTS: dict[str, tuple[DocField, ...]] = {
         "brand",
         "color",
     ),
+    # A follow-up built after the nine were scored (reports/catalogs/field-study.md): the baseline
+    # plus the two fields that helped, description and color, plus brand (empty in 2020), without
+    # specs, price and age. Within noise of v09_all but post hoc: a candidate, to be re-scored on
+    # the Retrieval seat's held-out queries before it replaces `CHOSEN`.
+    "v10_plus_description_color": ("title", "category", "about", "description", "color", "brand"),
 }
 
 # The variant that equals the default mix when the study began: the baseline every other variant
-# is compared to. (tests/unit/catalogs/test_field_study.py checks it still equals `DEFAULT_FIELDS`.)
+# is compared to. (tests/unit/catalogs/test_field_study.py checks it and the study's pick.)
 BASELINE = "v04_title_category_about"
+CHOSEN = "v09_all"  # the study's pick under the plan's rule, equal to `DEFAULT_FIELDS`

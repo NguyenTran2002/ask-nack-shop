@@ -105,7 +105,8 @@ def ask(
     console: Console,
 ) -> int:
     """Run one question; 0 on an answer, 1 on a missing key, a bad photo or an error event."""
-    _say(console, f"Retriever: {services.retriever_kind}", style="bold")
+    catalogs = ", ".join(services.live_catalogs)
+    _say(console, f"Retriever: {services.retriever_kind} ({catalogs})", style="bold")
     if not no_llm and settings.openrouter_api_key is None:
         _say(console, NO_KEY_HELP)
         return 1

@@ -21,7 +21,10 @@ The gates, all decided at the start of a step, before anything runs (`ToolOutcom
   in the same step could push a cart change past the state's size limit unchecked).
 
 Unknown tools and bad arguments are errors too, without a `refused` reason. The remaining calls
-run concurrently, each with its own timeout counted from when it starts.
+run concurrently, each with its own timeout counted from when it starts, inside a tool scope
+(`nackshop.agent.atlas.tool_scope`): a query embedding made by the job goes on the turn's meter and
+fits the job's timeout. A store tool that can't run right now (`RetrievalUnavailable`: a catalog
+that isn't live, or no answer from the embedding service) returns its message as the error.
 
 The cart tools (`cart_add`, `cart_remove`, `cart_view`) run in two phases. `cart_add` first looks
 its product up like any other job (`resolve_card`: a signed partner report in the state, else the
@@ -52,6 +55,7 @@ from nackshop.agent.arithmetic import (
     calculate,
     convert_units,
 )
+from nackshop.agent.atlas import RetrievalUnavailable, tool_scope
 from nackshop.agent.cards import card_from_hit, card_from_partner, card_from_record
 from nackshop.agent.cart import (
     CART_AFTER_PARTNERS,
@@ -708,9 +712,25 @@ def _guarded(name: str, fn: Callable[[], ToolOutcome]) -> Callable[[], ToolOutco
             return error_outcome(str(error))
         except CartRefusal as error:  # written for the model to pass on
             return error_outcome(str(error), refused="cart")
+        except RetrievalUnavailable as error:  # written for the model to pass on
+            log.warning("tool %s: %s", name, error)
+            return error_outcome(str(error))
         except Exception:
             log.exception("tool %s failed", name)
             return error_outcome(f"{name} failed")
+
+    return run
+
+
+def _scoped(
+    ctx: TurnContext, fn: Callable[[], ToolOutcome], timeout_s: float
+) -> Callable[[], ToolOutcome]:
+    """`fn` inside a tool scope on the turn's meter, its deadline `timeout_s` from when it starts
+    (on the worker thread)."""
+
+    def run() -> ToolOutcome:
+        with tool_scope(ctx.llm.meter, time.monotonic() + timeout_s):
+            return fn()
 
     return run
 
@@ -792,7 +812,7 @@ def _prepare(
         timeout = partner_timeout_s(settings)
     else:  # not reachable: every name in TOOL_NAMES has a branch
         raise TypeError(f"no runner for {name}")
-    return _Job(name, _guarded(name, run), timeout, inputs)
+    return _Job(name, _guarded(name, _scoped(ctx, run, timeout)), timeout, inputs)
 
 
 def partner_timeout_s(settings: Settings) -> float:

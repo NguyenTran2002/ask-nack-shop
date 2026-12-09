@@ -61,7 +61,19 @@ def spend(kit: Kit, usd: float) -> None:
 def test_health(serve):
     api = serve(make_kit())
     resp = api.client.get("/api/health")
-    assert resp.status_code == 200 and resp.json() == {"status": "ok"}
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "status": "ok",
+        "retriever": "fixture",
+        "catalogs": ["project-2020", "extended-2023"],
+    }
+
+
+def test_health_names_the_retriever_and_its_live_catalogs(serve):
+    kit = make_kit()
+    kit.services.retriever_kind, kit.services.live_catalogs = "atlas", ("project-2020",)
+    resp = serve(kit).client.get("/api/health")
+    assert resp.json() == {"status": "ok", "retriever": "atlas", "catalogs": ["project-2020"]}
 
 
 def test_chat_streams_an_answer_and_a_state(serve):

@@ -57,6 +57,11 @@ raw-2020:  ## The pinned 2020 Parquet file to data/raw/2020/ (sha256 checked)
 raw-2023:  ## The 2023 raw records to data/raw/2023/ from the private release (needs gh)
 	uv run tools/fetch_raw.py raw-2023
 
+.PHONY: index
+index:  ## Build a catalog's search index from the real records: make index CATALOG=project-2020|extended-2023 [DIM=512] [DRY_RUN=1] [LIMIT=N with DRY_RUN=1] [YES=1] (Voyage, then the catalog's Atlas cluster; YES=1 replaces the live catalog)
+	@case "$(CATALOG)" in project-2020|extended-2023) ;; *) echo 'Usage: make index CATALOG=project-2020|extended-2023 [DIM=512] [DRY_RUN=1] [LIMIT=N] [YES=1]'; exit 1;; esac
+	uv run python -m nackshop.retrieval.build --catalog $(CATALOG) $(if $(DIM),--dim $(DIM)) $(if $(filter 1,$(DRY_RUN)),--dry-run) $(if $(LIMIT),--limit $(LIMIT)) $(if $(filter 1,$(YES)),--yes)
+
 ask:  ## Ask NACK in the terminal: make ask Q="..." [PHOTO=path] [PARTNERS=1] [NO_LLM=1] (on the make command line write $$ for a dollar sign, or pass Q through the environment)
 	@case "$$Q" in *[![:space:]]*) ;; *) echo 'Usage: make ask Q="your question" [PHOTO=path] [PARTNERS=1] [NO_LLM=1]'; exit 1;; esac
 	@uv run python -m nackshop.agent.ask $${PHOTO:+--photo "$$PHOTO"} $(if $(PARTNERS),--partners) $(if $(NO_LLM),--no-llm) -- "$$Q"

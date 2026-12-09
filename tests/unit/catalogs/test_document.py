@@ -54,12 +54,19 @@ def test_the_order_of_fields_does_not_change_the_text():
     )
 
 
-def test_the_default_is_title_category_and_about():
-    assert DEFAULT_FIELDS == ("title", "category", "about")
-    assert render_document(RECORD).split("\n") == [
+def test_the_default_is_the_field_studys_pick_every_field():
+    assert set(DEFAULT_FIELDS) == set(ALL) and len(DEFAULT_FIELDS) == len(ALL)
+    assert render_document(RECORD, COLOR) == render_document(RECORD, COLOR, ALL)
+    assert render_document(RECORD, COLOR).split("\n") == [
         "Wooden Stacking Rings",
+        "Brand: Maple Works",
         "Category: Toys & Games > Baby & Toddler Toys > Stacking Toys",
+        "Price: $24.99 - $29.99 (2020 listing)",
+        "Recommended age: 18 months and up",
+        f"Color: red, blue ({COLOR_PROVENANCE})",
         "About: Seven smooth rings | Water-based paint",
+        "Description: A classic stacker.",
+        "Specs: ProductDimensions: 6 x 6 x 8 inches",
     ]
 
 

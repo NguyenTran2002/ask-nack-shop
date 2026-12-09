@@ -129,3 +129,29 @@ def test_checkout_defaults():
     ]
     with pytest.raises(ValidationError):
         Settings(followup_max_steps=0)
+
+
+def test_retriever_and_query_embedding_defaults(monkeypatch):
+    s = Settings()
+    assert s.retriever == "auto"
+    assert (s.voyage_query_timeout_s, s.voyage_query_retries) == (5.0, 1)
+    monkeypatch.setenv("RETRIEVER", "fixture")
+    assert Settings().retriever == "fixture"
+    monkeypatch.setenv("RETRIEVER", "")  # blank, as in .env.example: the default
+    assert Settings().retriever == "auto"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"retriever": "mongo"}, {"voyage_query_retries": 2}, {"voyage_query_timeout_s": 0}],
+)
+def test_retriever_settings_refuse_bad_values(bad):
+    with pytest.raises(ValidationError):
+        Settings(**bad)
+
+
+@pytest.mark.parametrize("value", ["Atlas", "atlass", "on"])
+def test_an_unrecognised_retriever_fails_at_settings_load(monkeypatch, value):
+    monkeypatch.setenv("RETRIEVER", value)
+    with pytest.raises(ValidationError, match="retriever"):
+        Settings()

@@ -1,12 +1,21 @@
-"""The tool runtime's F33/F37 duties: price_stats runs on the tool budget, and a calculation over
-an approximate figure is approximate itself."""
+"""The tool runtime's F33/F37/F44 duties: price_stats runs on the tool budget, a calculation over
+an approximate figure is approximate itself, and a store tool that can't run (a catalog that isn't
+live, no answer from Voyage) says so, with its query embeddings on the turn's meter."""
 
 import json
 import time
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
+from nackshop.agent.atlas import (
+    EXTENDED_UNAVAILABLE,
+    VOYAGE_UNAVAILABLE,
+    CatalogGuard,
+    MeteredVoyageClient,
+    VoyageUnavailable,
+)
 from nackshop.agent.checks import number_claims
 from nackshop.agent.evidence import TurnEvidence
 from nackshop.agent.state import ConversationState
@@ -171,3 +180,65 @@ def test_a_partner_search_gets_a_client_bounded_by_its_own_timeout():
     assert not out.is_error
     remaining = fake.calls[0]["llm"].remaining_s()
     assert PartnerLimits().timeout_s - 2 < remaining <= PartnerLimits().timeout_s
+
+
+def _search(catalogs: list[str]) -> ToolCall:
+    return call("search", text="bike helmet", filters={"catalogs": catalogs})
+
+
+def test_an_extended_range_that_isnt_live_is_a_clear_tool_error():
+    kit = make_kit()
+    kit.services.retriever = CatalogGuard(kit.services.retriever, ["project-2020"])
+    turn, evidence = ctx(kit), TurnEvidence(shopper_texts=[], partner_reports=[])
+    [project] = run_tool_calls([_search(["project-2020"])], turn, evidence, 0)
+    assert not project.is_error and project.product_ids
+    evidence.add(project, 0)  # the order rule lets the extended range follow
+    for catalogs in (["extended-2023"], ["project-2020", "extended-2023"]):
+        [out] = run_tool_calls([_search(catalogs)], turn, evidence, 1)
+        assert out.is_error and json.loads(out.content) == {"error": EXTENDED_UNAVAILABLE}
+        assert out.refused is None and out.citable == {}
+
+
+def test_a_query_embedding_goes_on_the_turns_meter_within_the_tool_budget():
+    """The search job runs inside a tool scope: the turn's meter and the tool's deadline."""
+    timeouts: list[float] = []
+
+    class Voyage:
+        def multimodal_embed(self, **kwargs):
+            return SimpleNamespace(embeddings=[[0.1]], text_tokens=4, image_pixels=0)
+
+    def connect(timeout_s):
+        timeouts.append(timeout_s)
+        return Voyage()
+
+    kit = make_kit(settings=make_settings(tool_timeout_s=3.0))
+    voyage = MeteredVoyageClient(connect, kit.ledger, timeout_s=5.0, retries=1)
+
+    class EmbeddingRetriever:
+        def search(self, request):
+            voyage.multimodal_embed(inputs=[[request.text]], model="m", input_type="query")
+            return []
+
+    kit.services.retriever = EmbeddingRetriever()
+    turn = ctx(kit)
+    [out] = run_tool_calls(
+        [_search(["project-2020"])], turn, TurnEvidence(shopper_texts=[], partner_reports=[]), 0
+    )
+    assert not out.is_error
+    [entry] = turn.llm.meter.entries
+    assert (entry.provider, entry.trace_id, entry.input_tokens) == ("voyage", "trace-1", 4)
+    assert kit.ledger.entries == [entry]
+    assert 0 < timeouts[0] <= 3.0  # what was left of the 3 s tool budget, not the 5 s default
+
+
+def test_no_answer_from_voyage_is_a_clear_tool_error():
+    class SilentRetriever:
+        def search(self, request):
+            raise VoyageUnavailable(VOYAGE_UNAVAILABLE)
+
+    kit = make_kit()
+    kit.services.retriever = SilentRetriever()
+    [out] = run_tool_calls(
+        [_search(["project-2020"])], ctx(kit), TurnEvidence(shopper_texts=[], partner_reports=[]), 0
+    )
+    assert out.is_error and json.loads(out.content) == {"error": VOYAGE_UNAVAILABLE}

@@ -9,6 +9,7 @@ connection strings are SecretStr: never print, log or commit them.
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, SecretStr
@@ -40,6 +41,18 @@ class Settings(BaseSettings):
 
     # Signs the conversation state token (any long random string)
     state_secret: SecretStr | None = None
+
+    # Store search (F44). `auto`: Atlas once VOYAGE_API_KEY and MONGO_URI_PROJECT are set and the
+    # Retrieval seat's code is real, else the fixture catalogs with a warning (on Cloud Run, where
+    # K_SERVICE is set, `auto` means `atlas`); `atlas`: Atlas or refuse to start; `fixture`: the
+    # fixture catalogs whatever is configured. Any other value fails here. Under Atlas the
+    # project catalog's index must be built (else the API refuses to start); the extended range
+    # may be missing (its searches then fail with a clear tool error).
+    retriever: Literal["auto", "atlas", "fixture"] = "auto"
+    # Each query embedding: seconds per attempt, and at most one retry, both inside the tool's
+    # own budget (`tool_timeout_s`)
+    voyage_query_timeout_s: float = Field(default=5.0, gt=0)
+    voyage_query_retries: int = Field(default=1, ge=0, le=1)
 
     # The chat model and how OpenRouter routes it. The provider order is the measured ZDR,
     # non-fp4 set (reports/agent/openrouter-providers.md); it is also sent as `only`.
