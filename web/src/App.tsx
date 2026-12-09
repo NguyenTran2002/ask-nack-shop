@@ -11,6 +11,7 @@ import { canCheckout, nudgePartners } from "./state/rules";
 import { EXAMPLES } from "./state/examples";
 import type { Stage } from "./state/stage";
 import { useSession, type Scene } from "./state/useSession";
+import "./styles/takeover.css"; // the stage's take-over after Place order (the conversation lifts off the page)
 
 /** `transport` and `initial` are for tests and for dev (main.tsx passes them from `dev/boot.ts`): a fake or scripted API, a fixed screen. */
 export default function App({ transport, initial }: { transport?: Transport; initial?: Scene }) {
