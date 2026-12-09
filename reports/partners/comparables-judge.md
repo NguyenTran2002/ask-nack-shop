@@ -25,7 +25,8 @@ remain unmeasured; the offline results below are not accuracy scores.
   computes the numbers from the original inputs, separates condition and listing year,
   and refuses a sample below three. Callers remain responsible for the USD price boundary.
   The previously approved Frankfurter adapter supplies USD-normalized comparison listings
-  while preserving original partner offers; wiring it into the partner loop is still pending.
+  while preserving original partner offers. It is now wired into the partner loop; see
+  [partner-subagent.md](partner-subagent.md).
 
 ## Classification procedure
 
@@ -57,8 +58,9 @@ The parser validates structure, IDs, and labels; it cannot prove a model's state
 
 ## Offline validation
 
-Run against the local `kevin/pricing` branch based on fetched `origin/main` at `eb81459`,
-December 8, 2026 (Chicago):
+Historical checks at the judge implementation milestone, against `kevin/pricing` based on
+fetched `origin/main` at `eb81459`, December 8, 2026 (Chicago). The completed implementation's
+latest checks and zero-stub seat progress are in [store-price-stats.md](store-price-stats.md).
 
 - 50 new synthetic unit cases cover protocol/schema compatibility, missing/invalid/duplicate
   judgments, incomplete/refused/tool-call responses, transport failures, input preservation,
@@ -89,4 +91,6 @@ Keep prompt examples separate from scored cases; include all eight labels, confi
 differences, unknown/conflicting conditions, bundles, and adversarial merchant text. Record
 model/version, label-level errors (especially false `same_new`/`same_used`), valid-response
 rate, costs, and model-checked spot checks. Do not train or tune against live Shopify records.
-The end-to-end partner and store-tool integrations are separate remaining work.
+The partner and store-tool integrations are now implemented and checked offline. Real-model
+evaluation is deferred for this implementation submission; no accuracy or prompting comparison
+result is claimed, and the lead's evaluation requirements remain outstanding.

@@ -110,5 +110,7 @@ Remaining evaluation work includes independent model-checked label spot checks, 
 behavior probes, and measured few-shot versus zero-shot comparisons using separate synthetic
 cases. Live Shopify records must not be used to tune prompts. Real catalog runs require the
 hosted agent profile; paid model evaluation requires configured access and recorded cost.
-No quality improvement or full live-demo readiness is claimed from scripted tests. This step
-does not push the branch, open a PR, or merge anything into remote `main`.
+No quality improvement or full live-demo readiness is claimed from scripted tests. This PR
+submits the completed implementation and existing offline checks. Real-model evaluation is
+deferred at Kevin's request; the lead's evaluation requirements remain outstanding. No paid
+model evaluation was run and no API key, local dataset or private note belongs in this PR.

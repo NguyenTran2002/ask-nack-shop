@@ -93,7 +93,8 @@ text still require live-model evaluation. No buyer fields are added to catalog o
 
 ## Validation
 
-Validated December 8, 2026 (America/Chicago), after the main-branch sync:
+Historical validation at the subagent milestone, December 8, 2026 (America/Chicago), after
+the main-branch sync. Newer full-project results are in [store-price-stats.md](store-price-stats.md).
 
 - **56 new unit cases** in `tests/unit/partners/test_subagent.py`, plus the lead's **4 unchanged
   partner acceptance tests**, pass. They cover protocol and original-record preservation,
@@ -124,5 +125,5 @@ partner behavior probes, and few-shot versus zero-shot measurements on separate 
 evaluation cases; no improvement from these report examples is claimed yet. A real end-to-end
 smoke test requires the hosted agent profile and configured metered model access. Passing
 offline tests establishes interface/protocol behavior, not live quality or readiness of every
-seat. The implementation milestone PR is still pending; nothing was pushed or merged into
-remote `main` during this work.
+seat. This submission covers the implementation milestone and defers real-model evaluation;
+the lead's evaluation requirements remain outstanding.

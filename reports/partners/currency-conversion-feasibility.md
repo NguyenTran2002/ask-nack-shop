@@ -1,8 +1,8 @@
 # Free reference-rate conversion: feasibility check
 
-Status: Frankfurter client and partner-to-USD Listing adapter are implemented and tested.
-The Shopify client, judge, partner loop and store pricing tool are still stubs; the live app's
-full partner comparison flow is not yet implemented.
+Status: Frankfurter conversion is implemented and wired into the partner comparison loop.
+All five Kevin entry points are implemented and checked offline; see
+[store-price-stats.md](store-price-stats.md) for current validation and remaining live checks.
 The original feasibility probe was checked December 8, 2026, at 20:51 America/Chicago
 (December 9, 02:51 UTC). The results below describe that probe, not new live calls.
 
@@ -32,11 +32,11 @@ from nackshop.partners.pricing import prepare_partner_listings
 fx = FrankfurterClient()  # Reuse the instance to reuse its in-memory cache.
 prepared = prepare_partner_listings(products, fx)  # products: list[PartnerProduct]
 candidates = prepared.listings  # All amounts are now USD; original products are unchanged.
-fx_note = prepared.describe_fx()  # Append to PartnerReport.text in the future partner loop.
+fx_note = prepared.describe_fx()  # Preserve this disclosure in PartnerReport.text.
 ```
 
 Pass these candidates through the comparables judge before computing statistics. Its 50-candidate
-limit still applies; the future subagent owns batching, total run limits and target selection.
+limit still applies; the subagent owns total run limits and target selection.
 The adapter's counts refer to prepared/excluded offer records, before comparability checks and
 deduplication, and must not be presented as the final `PriceStats.count`.
 
@@ -50,11 +50,11 @@ date age of 3 UTC calendar days, and an httpx timeout of 5 seconds per HTTP oper
 refreshes never silently reuse expired successes. Cached rows are checked for age on every use;
 future dates, duplicate rate rows, wrong bases, nonfinite or nonpositive rates are rejected.
 Concurrent callers share the cache under a lock. The HTTP timeout is not a whole partner-run
-deadline; that deadline must still be enforced by the subagent when it is implemented.
+deadline; the implemented subagent separately enforces the whole-run deadline.
 
-`PartnerOffer.price` must already be in major currency units. The pending Shopify client owns
+`PartnerOffer.price` must already be in major currency units. The Shopify client owns
 minor-unit normalization. JPY/JOD tests verify that the adapter does not divide a normalized
-amount by 100 again; they do not claim that raw Shopify payload parsing is implemented.
+amount by 100 again; raw Shopify payload parsing is covered separately by the client's tests.
 Conversion uses Decimal; the shared Listing stores its existing float field. Values that cannot
 be represented as a positive finite float are excluded, and intermediate prices are not rounded
 to cents before statistics. Original amounts, currencies, rates, rate dates, retrieval times and
@@ -66,7 +66,8 @@ They are not Shopify lookup IDs. Identical records keep the same ID and cannot i
 existing statistics; conflicting prices for one identity trigger its existing refusal. This is
 not entity resolution across different URLs or product groups.
 
-Validation: `make lint test` passed (1301 passed, 78 skipped, 0 failed). The 59 new tests use only
+Historical validation at the conversion-component milestone: `make lint test` passed
+(1301 passed, 78 skipped, 0 failed). The 59 new tests use only
 synthetic MockTransport responses, including the connection from converted Listings to the real
 statistics function and from FX disclosure to the real main-agent report serializer. The usual
 offline test subprocess removes inherited proxy variables to avoid the environment's optional
@@ -134,7 +135,7 @@ records. Raw probe bodies are temporary local files, not committed fixtures or d
 5. Explain approximate USD conversions and their rate dates in deterministic report text.
    `PartnerReport.text` is retained by the main agent's existing `compact_report` and number
    evidence; synthetic integration tests now verify that this disclosure survives the existing
-   serializer. The future subagent must append it to its report. Original offer records
+   serializer. The implemented subagent appends it to comparison reports. Original offer records
    continue to drive the partner panel. Do not relabel converted values as merchant USD quotes.
 6. Keep product identity, model/variant, condition, bundle and listing-year checks. Currency
    conversion alone does not make two offers comparable or include shipping, tax and payment fees.
@@ -142,7 +143,7 @@ records. Raw probe bodies are temporary local files, not committed fixtures or d
 The current card/cart helper selects native new USD offers. This investigation concerns reference
 comparisons, not changing cart pricing or checkout behavior; those remain outside this change.
 
-## Fallback behavior and remaining integration
+## Fallback behavior and integration status
 
 - Missing/unsupported currency, timeout, HTTP error, invalid/zero/nonfinite rate, wrong base or
   unusable date: keep the original offer for display, exclude it from USD comparison and count it.
@@ -157,11 +158,12 @@ comparisons, not changing cart pricing or checkout behavior; those remain outsid
 - Tests use synthetic HTTP responses and cover direction, normalized JPY/JOD major units,
   native USD identity, cache/freshness, partial coverage, failures, retained original quotes,
   exclusion counts, and the existing minimum of three comparable retained listings. Raw Shopify
-  minor-unit parsing and real judge/subagent integration remain part of those pending modules.
+  minor-unit parsing and judge/subagent integration have their own synthetic unit checks.
 
-The standalone conversion component is complete. Production use still requires the pending
-partner loop to call the adapter, judge the resulting candidates and include the deterministic
-disclosure in its report. Four official entry points remain unfinished: `judge_comparables`,
-`ShopifyCatalogClient`, `run_partner_search` and `price_stats`. `compute_price_stats` is complete.
+The conversion component and partner-loop integration are complete offline. The loop calls the
+adapter, judges the resulting candidates and preserves the deterministic disclosure in its
+report. Real-model evaluation is deferred for this implementation submission, and a hosted
+agent profile is still required for a production catalog smoke test. The earlier reference-rate
+probe does not establish current service availability or live end-to-end comparison quality.
 The exploration deliverables remain on `kevin/partners` / PR #3, not this independent branch.
-No shared-contract edit, remote push or new PR was made for this implementation.
+Shared contracts remain unchanged.
