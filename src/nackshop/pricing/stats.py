@@ -14,8 +14,9 @@ def compute_price_stats(
 
     Missing or contradictory judgments exclude an ID. Identical repeated listings count once;
     conflicting records for a kept ID, or mixed listing years, refuse the whole statistic.
-    Prices come only from the input listings. Callers must establish a common currency before
-    constructing partner Listings: this shared contract has no currency field.
+    Prices come only from the input listings. Partner callers use prepare_partner_listings to
+    supply native or reference-converted USD amounts with separate FX provenance: this shared
+    contract has no currency field. This function makes no exchange-rate or model calls.
 
     Acceptance test: tests/acceptance/pricing/test_stats.py.
     """
