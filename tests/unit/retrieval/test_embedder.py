@@ -79,6 +79,19 @@ def test_texts_are_sent_in_batches(monkeypatch):
     assert [len(r["inputs"]) for r in client.requests] == [2, 2, 1]
 
 
+def test_many_queries_are_sent_in_batches_as_queries(monkeypatch):
+    monkeypatch.setattr(embedder_module, "TEXT_BATCH", 2)
+    client = FakeClient()
+    embedder = VoyageEmbedder(client=client)
+
+    vectors = embedder.embed_queries(["a", "b", "c"])
+
+    assert len(vectors) == 3
+    assert [r["input_type"] for r in client.requests] == ["query", "query"]
+    assert [len(r["inputs"]) for r in client.requests] == [2, 1]
+    assert embedder.usage()["texts_embedded"] == 3
+
+
 def test_photos_are_sent_as_rgb_images_not_urls():
     client = FakeClient()
     embedder = VoyageEmbedder(client=client)

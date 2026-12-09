@@ -84,6 +84,15 @@ class VoyageEmbedder:
         self.texts_embedded += 1
         return vector
 
+    def embed_queries(self, texts: list[str]) -> list[list[float]]:
+        """`embed_query` for many texts, in batches (an evaluation embeds thousands)."""
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), TEXT_BATCH):
+            batch = texts[start : start + TEXT_BATCH]
+            vectors += self._embed([[text] for text in batch], "query")
+            self.texts_embedded += len(batch)
+        return vectors
+
     def embed_images(self, images: list[bytes]) -> list[list[float]]:
         """One vector per photo. Photos are embedded as documents, whether they are catalog photos
         or a shopper's: a photo query is matched against documents too."""
