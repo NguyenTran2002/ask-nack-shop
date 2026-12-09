@@ -1,10 +1,10 @@
 """Answer checks (ARCHITECTURE.md 2, 7.1 and 7.2): citations, numbers, the partner suggestion.
 
-The model ends its final answer with a `<sources>ID, ID</sources>` block and, with partners off,
-may add a `<suggest_partners>reason</suggest_partners>` tag. `parse_answer` withholds both from the
-text the shopper sees. A plain final "Sources:" line (or heading, with the IDs below it) stands in
-for a missing block, and is withheld too. `check_answer` then holds the answer to two rules, in
-code:
+The model ends its final answer with a `<sources>ID, ID</sources>` block (the singular
+`<source>` tag is read as the same block) and, with partners off, may add a
+`<suggest_partners>reason</suggest_partners>` tag. `parse_answer` withholds both from the text the
+shopper sees. A plain final "Sources:" line (or heading, with the IDs below it) stands in for a
+missing block, and is withheld too. `check_answer` then holds the answer to these rules, in code:
 
 - **Citations:** every cited ID must be citable this turn (the runtime decides what is).
 - **Numbers:** every checked figure in the text, and in the suggestion's reason, must exist in this
@@ -23,10 +23,20 @@ code:
   matched at the figure's written precision ("about $33" for 33.33 passes, "about $34" does
   not). Otherwise it fails like any unverified figure, with its own repair line. A `calculate`
   result over one is approximate too (the tool runtime decides from its inputs).
+- **No flat "we don't carry" after a failed search (F44):** when part of the store was left
+  unsearched this turn (a search that really ran and failed, with no later success on that
+  catalog; the loop says so), an answer that claims the store doesn't carry something is flagged.
+- **The Partners button only through the tag:** with partners off, an answer that points the
+  shopper at the button ("turn on Partners", "press the Partners button", "try partner search"),
+  with no `<suggest_partners>` tag, is flagged: the tag is the only way the suggestion reaches
+  the button. A plain statement ("partner search is off") is never flagged, and neither is any
+  answer to a shopper message that itself mentions partners.
 
-A failed check earns one repair round (`repair_note`); `finalize` then masks each figure that still
-fails, drops each citation that still fails, and drops a suggestion whose reason holds one. Each
-citation kept carries the product card code built for it from this turn's evidence.
+A failed check, any of the rules above, earns the one repair round (`repair_note`); the last two
+rules only ask for a rewrite and change nothing in the text if it still fails. `finalize` then
+masks each figure that still fails, drops each citation that still fails, and drops a suggestion
+whose reason holds one. Each citation kept carries the product card code built for it from this
+turn's evidence.
 
 **Limit:** this proves that every checked figure exists in this turn's evidence. It does not prove
 which product a figure belongs to: one product's real price said of another passes. The end-to-end
@@ -58,7 +68,7 @@ _REASON_MAX_CHARS = 300
 
 # --- the answer's tags -------------------------------------------------------------------------
 
-_TAG_NAMES = "sources|suggest_partners"
+_TAG_NAMES = "sources?|suggest_partners"
 # A block ends at its closing tag, at the next opening tag (a closing tag left out), or at the end.
 _TAG_BLOCK = re.compile(
     rf"<(?P<tag>{_TAG_NAMES})\s*>(?P<body>.*?)(?:</(?P=tag)\s*>|(?=<(?:{_TAG_NAMES})\s*>)|\Z)",
@@ -132,7 +142,7 @@ def parse_answer(raw: str) -> DraftAnswer:
     cited: list[str] = []
     reasons: list[str] = []
     for block in _TAG_BLOCK.finditer(raw):
-        if block["tag"].lower() == "sources":
+        if block["tag"].lower() in ("source", "sources"):
             cited.extend(token for token in _ID_SEPARATORS.split(block["body"]) if token)
         else:
             reasons.append(block["body"].strip())
@@ -381,6 +391,50 @@ def marked_approximate(text: str, claim: NumberClaim) -> bool:
     return _MARKED_BEFORE.search(text, 0, claim.start) is not None
 
 
+# --- the two prose rules ------------------------------------------------------------------------
+
+_APOS = "['’]"
+_NEGATED = rf"(?:(?:do|does)\s+not|(?:do|does)n{_APOS}t|(?:can|could)n{_APOS}t|cannot)"
+# "we don't carry", "we do not currently have", "the store doesn't sell", "not in our catalog",
+# "isn't in our catalog", "not something we carry".
+_ABSENCE = re.compile(
+    rf"\b(?:we|(?:the|our)\s+store)\s+{_NEGATED}\s+(?:(?:currently|presently|actually|really)\s+)?"
+    r"(?:carry|sell|stock|have(?!\s+(?:(?:a|an|the|any|more)\s+)?(?:size\s+chart|photos?|pictures?|"
+    r"images?|info(?:rmation)?|details?|data|ratings?|reviews?|specs?|specifications?|dimensions|"
+    r"measurements?|weight|prices?|way|access|record)))\b"
+    r"|\bnot\s+in\s+(?:our|the)\s+(?:catalog|catalogue)\b"
+    rf"|\b(?:is|are)(?:\s+not|n{_APOS}t)\s+in\s+(?:our|the)\s+(?:catalog|catalogue)\b"
+    r"|\bnot\s+something\s+we\s+(?:carry|sell|stock)\b",
+    re.IGNORECASE,
+)
+# A call to action that points the shopper at the button: "turn on Partners", "switch on partner
+# search", "press / click / tap the Partners button", "try partner search". A plain statement
+# ("partner search is off", "the Partners button searches other stores") never matches.
+_PARTNER_CTA = re.compile(
+    r"\b(?:turn|switch)(?:ing)?\s+(?:on|it\s+on)\s+(?:the\s+|our\s+)?partners?\b"
+    r"|\b(?:turn|switch)(?:ing)?\s+(?:the\s+)?partners?(?:\s+(?:button|toggle|search))?\s+on\b"
+    r"|\b(?:tap|tapping|press|pressing|click|clicking|hit|hitting|enable|enabling|use|using|"
+    r"try|trying|select|toggle)\s+(?:on\s+)?(?:(?:the|our|a)\s+)?[\"'“‘]?partners?\b",
+    re.IGNORECASE,
+)
+_PARTNERS_NAMED = re.compile(r"\bpartners?\b", re.IGNORECASE)
+
+
+def claims_absence(text: str) -> bool:
+    """Whether `text` says the store doesn't carry something."""
+    return _ABSENCE.search(text) is not None
+
+
+def points_at_partner_button(text: str) -> bool:
+    """Whether `text` tells the shopper to use the Partners button or partner search."""
+    return _PARTNER_CTA.search(text) is not None
+
+
+def names_partners(text: str) -> bool:
+    """Whether `text` mentions partners (the shopper asking about them or the button)."""
+    return _PARTNERS_NAMED.search(text) is not None
+
+
 # --- checking, repairing, finalizing -----------------------------------------------------------
 
 
@@ -388,23 +442,43 @@ def marked_approximate(text: str, claim: NumberClaim) -> bool:
 class CheckResult:
     """`unverified` holds every figure that fails (finalize masks them all); the ones among them
     that only an approximate value supports, with no marker right before them, are also in
-    `unmarked_approximate`, for their own repair line."""
+    `unmarked_approximate`, for their own repair line. `absence_after_failed_search` and
+    `partner_prose_without_tag` are the two prose rules (module docstring): they ask for a
+    rewrite and change nothing in the text."""
 
     unverified: list[NumberClaim]
     bad_citations: list[str]
     unmarked_approximate: list[NumberClaim] = field(default_factory=list)
+    absence_after_failed_search: bool = False
+    partner_prose_without_tag: bool = False
 
     @property
     def ok(self) -> bool:
-        return not self.unverified and not self.bad_citations
+        return (
+            not self.unverified
+            and not self.bad_citations
+            and not self.absence_after_failed_search
+            and not self.partner_prose_without_tag
+        )
 
 
 def check_answer(
-    draft: DraftAnswer, pool: NumberPool, citable: Mapping[str, CitationCatalog]
+    draft: DraftAnswer,
+    pool: NumberPool,
+    citable: Mapping[str, CitationCatalog],
+    *,
+    search_failed: bool = False,
+    partners_suggestable: bool = False,
+    shopper_text: str = "",
 ) -> CheckResult:
     """The figures (in the text, then in the suggestion's reason) the pool does not support, and
     the cited IDs that are not citable this turn. A figure only an approximate value supports
-    passes when an approximation word or sign directly precedes it (module docstring)."""
+    passes when an approximation word or sign directly precedes it (module docstring).
+
+    `search_failed`: part of the store was left unsearched this turn (a "we don't carry" is then
+    flagged). `partners_suggestable`: partners are off and the button can be suggested (a call to
+    action with no `<suggest_partners>` tag is then flagged, unless `shopper_text`, the shopper's
+    latest message, itself mentions partners). Both flags default to off."""
     claims = number_claims(draft.text)
     if draft.suggest_reason:
         claims += number_claims(draft.suggest_reason, where="reason")
@@ -423,6 +497,13 @@ def check_answer(
         unverified=unverified,
         bad_citations=[product_id for product_id in draft.cited if product_id not in citable],
         unmarked_approximate=unmarked,
+        absence_after_failed_search=search_failed and claims_absence(draft.text),
+        partner_prose_without_tag=(
+            partners_suggestable
+            and draft.suggest_reason is None
+            and not names_partners(shopper_text)
+            and points_at_partner_button(draft.text)
+        ),
     )
 
 
@@ -463,6 +544,21 @@ def repair_note(result: CheckResult) -> str:
             "- These cited IDs did not come from this turn's tool results: "
             f"{', '.join(result.bad_citations)}. Fetch a product with `get_products` before "
             "citing it, or leave it out of <sources>."
+        )
+    if result.absence_after_failed_search:
+        lines.append(
+            "- Your answer says the store doesn't carry something, but a search this turn "
+            'returned an error, so part of the store was not searched. Do not say a flat "we '
+            'don\'t carry" (or "we don\'t have", "not in our catalog"): say that part of '
+            "the store couldn't be searched just now, and give what the searches that did run "
+            "found."
+        )
+    if result.partner_prose_without_tag:
+        lines.append(
+            "- Your answer tells the shopper to use the Partners button or partner search, with no "
+            "<suggest_partners> tag. The tag is the only way the suggestion reaches the button: "
+            "put the suggestion in a <suggest_partners> tag, and take the instruction out of the "
+            "text."
         )
     lines.append("Then write the whole answer again, in the same format.")
     return "\n".join(lines)

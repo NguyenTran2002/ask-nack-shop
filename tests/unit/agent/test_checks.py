@@ -494,3 +494,176 @@ def test_bare_values_are_classified_to_the_cent_or_their_written_precision():
     assert pool.classify(Decimal("33.3")) is None  # a rounded converted figure is not one
     assert pool.classify(Decimal("45")) == "exact" and pool.classify(Decimal("30.0")) == "exact"
     assert pool.classify(Decimal("12.34")) is None
+
+
+# --- the singular <source> tag -----------------------------------------------------------------
+
+
+def test_the_singular_source_tag_is_the_block_and_is_withheld():
+    d = parse_answer("It is $33.81.\n<source>B01MYTOKV8, fx-p1</source>")
+    assert d.text == "It is $33.81." and d.cited == ["B01MYTOKV8", "fx-p1"] and d.loose_cited == []
+    d = parse_answer("It is $33.81.\n<SOURCE>B01MYTOKV8</Source>\n<source>fx-p1")
+    assert d.text == "It is $33.81." and d.cited == ["B01MYTOKV8", "fx-p1"]
+
+
+def test_the_singular_tag_and_the_block_cite_together_once_each():
+    d = parse_answer("Hi.<source>B01MYTOKV8</source><sources>B01MYTOKV8, fx-p1</sources>")
+    assert d.text == "Hi." and d.cited == ["B01MYTOKV8", "fx-p1"]
+
+
+def test_the_singular_tag_is_held_to_the_same_strict_rule():
+    draft = parse_answer("It is $33.81.<source>B01MYTOKV8, B07KMVJJK7</source>")
+    pool = NumberPool()
+    pool.add_text('{"low": 33.81}')
+    result = check_answer(draft, pool, {"B01MYTOKV8": "project-2020"})
+    assert result.bad_citations == ["B07KMVJJK7"] and not result.ok
+    final = finalize(
+        draft, result, {"B01MYTOKV8": "project-2020"}, partners_on=False, cards={"B01MYTOKV8": CARD}
+    )
+    assert [c.product_id for c in final.citations] == ["B01MYTOKV8"]
+    assert final.dropped == ["B07KMVJJK7"] and "source" not in final.text.lower()
+
+
+def test_a_source_tag_next_to_a_suggestion_does_not_swallow_it():
+    d = parse_answer("No.<source>B01MYTOKV8<suggest_partners>More colors</suggest_partners>")
+    assert d.cited == ["B01MYTOKV8"] and d.suggest_reason == "More colors" and d.text == "No."
+
+
+# --- "we don't carry" after a failed search ----------------------------------------------------
+
+ABSENT = [
+    "We don't carry that.",
+    "Sorry, we do not carry hoverboards.",
+    "WE DON'T HAVE any of those.",
+    "We don’t sell it.",
+    "We don't currently stock them.",
+    "The store doesn't carry it.",
+    "That item is not in our catalog.",
+    "It isn't in our catalog.",
+    "That's not something we carry.",
+    "We don't have that.",
+    "We don't have any of those in stock.",
+]
+PRESENT = [
+    "We carry the Triple Eight helmet.",
+    "Here is what we have: a helmet.",
+    "We have a helmet in stock.",
+    "Part of the store couldn't be searched just now.",
+    "I didn't find it in the project catalog.",
+    "We don't have a size chart for it.",
+    "We don't have any photos of it.",
+    "We don't have information about the weight in the listing.",
+]
+
+
+def _absence(text: str, **kwargs):
+    return check_answer(DraftAnswer(text, [], None), NumberPool(), {}, **kwargs)
+
+
+@pytest.mark.parametrize("text", ABSENT)
+def test_an_absence_claim_after_a_failed_search_is_flagged(text):
+    result = _absence(text, search_failed=True)
+    assert result.absence_after_failed_search and not result.ok
+    assert result.unverified == [] and result.bad_citations == []
+
+
+@pytest.mark.parametrize("text", ABSENT)
+def test_an_absence_claim_when_every_search_ran_passes(text):
+    assert _absence(text, search_failed=False).ok and _absence(text).ok
+
+
+@pytest.mark.parametrize("text", PRESENT)
+def test_no_absence_claim_after_a_failed_search_passes(text):
+    assert _absence(text, search_failed=True).ok
+
+
+def test_the_absence_repair_note_says_part_of_the_store_was_not_searched():
+    note = repair_note(_absence("We don't carry that.", search_failed=True))
+    assert "couldn't be searched just now" in note and "whole answer" in note
+    assert "searches that did run" in note
+    assert "Partners" not in note and "calculate" not in note
+
+
+# --- the Partners button described with no tag -------------------------------------------------
+
+PROSE = [  # calls to action
+    "Tap the Partners button to see other stores.",
+    "You can turn on Partners to check other merchants.",
+    "Turn on the Partners toggle.",
+    "Switch on partner search and I'll look.",
+    "Try partner search for it.",
+    "Press Partners and I'll look.",
+    "Please click the Partners button.",
+    "Turn Partners on and ask again.",
+]
+NO_PROSE = [  # statements, and answers with no mention
+    "We carry the Triple Eight helmet.",
+    "Our partner program is not part of this answer.",
+    "The helmet ships from a partner of the manufacturer.",
+    "We don't carry it.",
+    "Partner search is off, so I looked only in our store.",
+    "The Partners button searches other stores, live, when you turn it on.",
+    "I can't search partners myself; that happens when you start it.",
+    "Partner search covers other merchants and shows their current prices.",
+]
+
+
+def _partner(text: str, reason: str | None = None, **kwargs):
+    draft = DraftAnswer(text, [], reason)
+    return check_answer(draft, NumberPool(), {}, **kwargs)
+
+
+@pytest.mark.parametrize("text", PROSE)
+def test_partner_prose_without_the_tag_is_flagged_while_partners_are_off(text):
+    result = _partner(text, partners_suggestable=True)
+    assert result.partner_prose_without_tag and not result.ok
+    assert result.unverified == [] and result.bad_citations == []
+
+
+@pytest.mark.parametrize("text", PROSE)
+def test_partner_prose_passes_with_the_tag_or_with_partners_on(text):
+    assert _partner(text, "Partners may have it", partners_suggestable=True).ok
+    assert _partner(text, "", partners_suggestable=True).ok  # a tag is a tag
+    assert _partner(text, partners_suggestable=False).ok  # partners on, or not wired
+    assert _partner(text).ok
+
+
+@pytest.mark.parametrize("text", NO_PROSE)
+def test_no_partner_prose_passes(text):
+    assert _partner(text, partners_suggestable=True).ok
+
+
+def test_the_partner_repair_note_asks_for_the_tag_and_to_drop_the_prose():
+    note = repair_note(_partner("Tap the Partners button.", partners_suggestable=True))
+    assert "<suggest_partners>" in note and "only way" in note
+    assert "take the instruction out" in note
+    assert "whole answer" in note and "couldn't be searched" not in note
+
+
+# --- the rules share the one repair round ------------------------------------------------------
+
+
+def test_one_note_carries_every_flag_and_the_text_is_left_alone():
+    draft = DraftAnswer(
+        "We don't carry that. Tap the Partners button. It is $34.00.", ["B07KMVJJK7"], None
+    )
+    result = check_answer(draft, NumberPool(), {}, search_failed=True, partners_suggestable=True)
+    assert result.absence_after_failed_search and result.partner_prose_without_tag
+    note = repair_note(result)
+    assert note.count("whole answer") == 1 and note.count("did not pass") == 1
+    for phrase in ("$34.00", "B07KMVJJK7", "couldn't be searched just now", "<suggest_partners>"):
+        assert phrase in note
+    # A failed repair keeps today's behaviour: finalize touches neither prose rule's text.
+    final = finalize(draft, result, {}, partners_on=False, cards={})
+    assert "We don't carry that. Tap the Partners button." in final.text
+
+
+def test_partner_prose_is_skipped_when_the_shopper_names_partners():
+    flagged = "Tap the Partners button to see other stores."
+    for asked in (
+        "What does the Partners button do?",
+        "can you check partners?",
+        "PARTNER search?",
+    ):
+        assert _partner(flagged, partners_suggestable=True, shopper_text=asked).ok
+    assert not _partner(flagged, partners_suggestable=True, shopper_text="Do you sell jetpacks?").ok

@@ -50,6 +50,7 @@ from uuid import uuid4
 
 import openai
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
+from pydantic import ValidationError
 
 from nackshop.agent.checks import DraftAnswer, check_answer, finalize, parse_answer, repair_note
 from nackshop.agent.evidence import TurnEvidence
@@ -61,6 +62,7 @@ from nackshop.agent.tools import (
     PARTNER_SEARCH_LABEL,
     JobTimedOut,
     ToolCall,
+    ToolOutcome,
     TurnContext,
     error_outcome,
     parse_arguments,
@@ -85,6 +87,7 @@ from nackshop.contracts.events import (
     ToolCallEvent,
     ToolResultEvent,
 )
+from nackshop.contracts.tools import FacetsToolInput, SearchToolInput
 from nackshop.ledger.metered import MeteredChatClient
 
 log = logging.getLogger(__name__)
@@ -99,6 +102,8 @@ PARTNER_LIMIT_TEXT = (
 )
 PARTNER_TIMEOUT_TEXT = "Partner search took too long. Please try again."
 REPAIR_LABEL = "Double-checking the numbers and sources"
+# The tools that search the store: a search that ran and failed leaves part of it unsearched (F44).
+_STORE_SEARCHES = frozenset({"search", "facets"})
 REPAIR_PREFIX = "Store check, not from the shopper: "
 PHOTO_ONLY_QUESTION = "Find products like the one in the shopper's photo."
 # The partner follow-up compares and explains: it never searches partners again or changes the
@@ -172,6 +177,7 @@ def run_turn(
         repairs_left = settings.answer_repairs
         sent_back: DraftAnswer | None = None  # the draft the last repair round sent back
         seen_ids: set[str] = set()
+        unsearched: set[str] = set()  # catalogs a search failed on, with no later success (F44)
         started = clock()
         suggestable = not ctx.state.partners_on and services.partners_wired
         for step in range(max_steps):
@@ -205,7 +211,9 @@ def run_turn(
                     )
                     yield ErrorEvent(code="internal", message=INTERNAL_ERROR)
                     return
-                yield from _tool_step(message, calls, ctx, evidence, step, convo, records)
+                yield from _tool_step(
+                    message, calls, ctx, evidence, step, convo, records, unsearched
+                )
                 continue
 
             # The final answer: a reply without tool calls, or any reply on the forced-final step.
@@ -216,7 +224,14 @@ def run_turn(
                 draft = sent_back
             if draft is None:
                 draft = DraftAnswer(text=gave_up_text, cited=[], suggest_reason=None)
-            result = check_answer(draft, evidence.pool, evidence.citable)
+            result = check_answer(
+                draft,
+                evidence.pool,
+                evidence.citable,
+                search_failed=bool(unsearched),
+                partners_suggestable=suggestable,
+                shopper_text=next((m.content for m in reversed(messages) if m.role == "user"), ""),
+            )
             if not result.ok and repairs_left > 0 and not last and not fallback:
                 repairs_left -= 1
                 sent_back = draft
@@ -226,6 +241,8 @@ def run_turn(
                         "step": step,
                         "claims": [claim.raw for claim in result.unverified],
                         "product_ids": result.bad_citations,
+                        "absence_after_failed_search": result.absence_after_failed_search,
+                        "partner_prose_without_tag": result.partner_prose_without_tag,
                     }
                 )
                 yield StepEvent(label=REPAIR_LABEL)
@@ -405,6 +422,7 @@ def _tool_step(
     step: int,
     convo: list[dict],
     records: list[dict],
+    unsearched: set[str],
 ) -> Iterator[Event]:
     """One tool step's events. Runs the calls, then adds each result, in call order, to the
     evidence and the conversation; an `ask_partners` report goes into `ctx.state` unless it would
@@ -433,6 +451,11 @@ def _tool_step(
                     }
                 )
         evidence.add(outcome, step)
+        if call.name in _STORE_SEARCHES:
+            if outcome.is_error:
+                unsearched.update(_failed_catalogs(call, outcome, ctx))
+            else:
+                unsearched.difference_update(outcome.searched)  # a later success clears it
         yield ToolResultEvent(
             call_id=call.id,
             name=call.name,
@@ -465,6 +488,23 @@ def _tool_step(
                     "reason": outcome.refused,
                 }
             )
+
+
+def _failed_catalogs(call: ToolCall, outcome: ToolOutcome, ctx: TurnContext) -> list[str]:
+    """The catalogs a store search that errored left unsearched: its `filters.catalogs`, when the
+    call was valid and really reached the store (the catalog was unavailable, it timed out, or
+    the service failed). None for a gate's refusal, or an error the model is told to fix (bad or
+    missing arguments, a photo search with no photo): the store was never in doubt."""
+    if outcome.refused:
+        return []
+    model = SearchToolInput if call.name == "search" else FacetsToolInput
+    try:
+        inp = model.model_validate(parse_arguments(call))
+    except ValidationError:
+        return []
+    if isinstance(inp, SearchToolInput) and inp.use_shopper_photo and not ctx.photo:
+        return []
+    return list(inp.filters.catalogs)
 
 
 def _call_timeout(settings: Settings, left_s: float) -> float:

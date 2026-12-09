@@ -5,6 +5,7 @@ cleanly."""
 
 import base64
 import json
+import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ import httpx
 import openai
 import pytest
 
+from nackshop.agent.atlas import RetrievalUnavailable
 from nackshop.agent.cart import add_to_cart, resolve_card
 from nackshop.agent.checks import UNVERIFIED_MARK
 from nackshop.agent.loop import (
@@ -364,6 +366,210 @@ def test_a_failed_repair_keeps_the_earlier_draft(last_reply):
     assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
     assert {"type": "masked", "claims": ["$34.00"]} in trace
     assert any(r["type"] == "repair_fallback" for r in trace)
+
+
+def extended_range_down(kit) -> None:
+    """The extended range's search raises, as the real retriever does while its index is down."""
+    real = kit.services.retriever.search
+
+    def search_(request):
+        if "extended-2023" in request.filters.catalogs:
+            raise RetrievalUnavailable("The extended range is unavailable right now.")
+        return real(request)
+
+    kit.services.retriever.search = search_
+
+
+EXTENDED = ("search", {"text": "jetpack", "filters": {"catalogs": ["extended-2023"]}})
+FLAT_ABSENCE = "We don't carry jetpacks.\n<sources>B01MYTOKV8</sources>"
+PARTIAL_ABSENCE = (
+    "Part of the store couldn't be searched just now. In the part that ran, the closest is a "
+    "helmet.\n<sources>B01MYTOKV8</sources>"
+)
+PARTNER_PROSE = "Nothing matched. Tap the Partners button to search other stores."
+PARTNER_TAGGED = (
+    "Nothing matched.\n<suggest_partners>Partner merchants may sell jetpacks.</suggest_partners>"
+)
+
+
+def test_a_flat_absence_after_a_failed_search_is_repaired():
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(tool_calls=[EXTENDED]),
+            ScriptedReply(content=FLAT_ABSENCE),
+            ScriptedReply(content=PARTIAL_ABSENCE),
+        ]
+    )
+    extended_range_down(kit)
+    events = run(kit, "Do you sell jetpacks?", trace=trace)
+    assert len(kit.llm.requests) == 4
+    note = kit.llm.requests[3]["messages"][-1]
+    assert note["role"] == "user" and "couldn't be searched just now" in note["content"]
+    assert text_of(events).startswith("Part of the store couldn't be searched just now")
+    [repair] = [r for r in trace if r["type"] == "repair"]
+    assert repair["absence_after_failed_search"] and not repair["partner_prose_without_tag"]
+
+
+def test_a_flat_absence_when_every_search_ran_is_not_repaired():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search("jetpack")]),
+            ScriptedReply(
+                tool_calls=[
+                    ("search", {"text": "jetpack", "filters": {"catalogs": ["extended-2023"]}})
+                ]
+            ),
+            ScriptedReply(content="We don't carry jetpacks."),
+        ]
+    )
+    events = run(kit, "Do you sell jetpacks?")
+    assert len(kit.llm.requests) == 3 and text_of(events) == "We don't carry jetpacks."
+
+
+def test_an_invalid_argument_error_is_not_a_failed_search():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("search", {"text": "", "filters": {}})]),  # needs text
+            ScriptedReply(tool_calls=[search("jetpack")]),
+            ScriptedReply(content="We don't carry jetpacks."),
+        ]
+    )
+    events = run(kit, "Do you sell jetpacks?")
+    assert len(kit.llm.requests) == 3 and text_of(events) == "We don't carry jetpacks."
+
+
+def test_a_photo_search_without_a_photo_is_not_a_failed_search():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("search", {"use_shopper_photo": True, "filters": {}})]),
+            ScriptedReply(content="We don't carry jetpacks."),
+        ]
+    )
+    events = run(kit, "Do you sell jetpacks?")
+    assert len(kit.llm.requests) == 2 and text_of(events) == "We don't carry jetpacks."
+
+
+def test_a_timeout_then_a_successful_search_of_the_catalog_is_not_a_failed_search():
+    release = threading.Event()
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(tool_calls=[EXTENDED]),  # times out
+            ScriptedReply(tool_calls=[EXTENDED]),  # runs
+            ScriptedReply(content="We don't carry jetpacks."),
+        ],
+        settings=make_settings(tool_timeout_s=0.05),
+    )
+    real = kit.services.retriever.search
+    calls = []
+
+    def search_(request):
+        if "extended-2023" in request.filters.catalogs:
+            calls.append(request)
+            if len(calls) == 1:
+                release.wait(0.5)
+        return real(request)
+
+    kit.services.retriever.search = search_
+    try:
+        events = run(kit, "Do you sell jetpacks?")
+    finally:
+        release.set()
+    assert len(calls) == 2 and len(kit.llm.requests) == 4
+    assert text_of(events) == "We don't carry jetpacks."
+
+
+def test_a_failure_of_one_catalog_survives_a_success_on_another():
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(tool_calls=[EXTENDED]),  # fails
+            ScriptedReply(tool_calls=[search("jetpack")]),  # project again: succeeds
+            ScriptedReply(content=FLAT_ABSENCE),
+            ScriptedReply(content=PARTIAL_ABSENCE),
+        ]
+    )
+    extended_range_down(kit)
+    run(kit, "Do you sell jetpacks?")
+    assert len(kit.llm.requests) == 5  # the extended range is still unsearched: repaired
+
+
+def test_an_order_rule_refusal_is_not_a_failed_search():
+    # A gate's refusal means the model searches again; only an error from a search that ran counts.
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[EXTENDED]),  # refused: the project catalog comes first
+            ScriptedReply(content="We don't carry jetpacks."),
+        ]
+    )
+    events = run(kit, "Do you sell jetpacks?")
+    assert len(kit.llm.requests) == 2 and text_of(events) == "We don't carry jetpacks."
+
+
+def test_partner_prose_without_the_tag_is_repaired_while_partners_are_off():
+    trace: list[dict] = []
+    kit = make_kit(
+        [ScriptedReply(content=PARTNER_PROSE), ScriptedReply(content=PARTNER_TAGGED)],
+        partner_search=fake_partner_search(),
+    )
+    events = run(kit, "Do you sell jetpacks?", trace=trace)
+    assert len(kit.llm.requests) == 2
+    note = kit.llm.requests[1]["messages"][-1]["content"]
+    assert "<suggest_partners>" in note and "only way" in note
+    assert text_of(events) == "Nothing matched."
+    assert of(events, "suggest_partners")[0].reason == "Partner merchants may sell jetpacks."
+    [repair] = [r for r in trace if r["type"] == "repair"]
+    assert repair["partner_prose_without_tag"] and not repair["absence_after_failed_search"]
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("What does the Partners button do?", "It searches other stores live."),
+        ("Why can't you search partners?", "Tap the Partners button to turn it on."),
+        ("helmets?", "Partner search is off, so I looked only in our store."),
+    ],
+)
+def test_partner_prose_that_is_not_a_call_to_action_or_answers_a_partner_question(question, answer):
+    kit = make_kit([ScriptedReply(content=answer)], partner_search=fake_partner_search())
+    events = run(kit, question)
+    assert len(kit.llm.requests) == 1 and text_of(events) == answer
+
+
+@pytest.mark.parametrize("mode", ["partners on", "partner search unwired"])
+def test_partner_prose_is_left_alone_when_no_suggestion_is_possible(mode):
+    on = mode == "partners on"
+    kit = make_kit(
+        [ScriptedReply(content=PARTNER_PROSE)], partner_search=fake_partner_search() if on else None
+    )
+    events = run(kit, "Do you sell jetpacks?", state=partners_on() if on else None)
+    assert len(kit.llm.requests) == 1 and text_of(events) == PARTNER_PROSE
+
+
+def test_the_new_rules_share_the_one_repair_round():
+    trace: list[dict] = []
+    both = "We don't carry jetpacks. Tap the Partners button.\n<sources>B01MYTOKV8</sources>"
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(tool_calls=[EXTENDED]),
+            ScriptedReply(content=both),
+            ScriptedReply(content=both),  # the repair fails: no second round
+        ],
+        partner_search=fake_partner_search(),
+    )
+    extended_range_down(kit)
+    events = run(kit, "Do you sell jetpacks?", trace=trace)
+    assert len(kit.llm.requests) == 4  # one repair round, no more
+    [repair] = [r for r in trace if r["type"] == "repair"]
+    assert repair["absence_after_failed_search"] and repair["partner_prose_without_tag"]
+    note = kit.llm.requests[3]["messages"][-1]["content"]
+    assert "couldn't be searched just now" in note and "<suggest_partners>" in note
+    # Today's behaviour after a failed repair: the second draft is finalized as it stands.
+    assert text_of(events) == "We don't carry jetpacks. Tap the Partners button."
+    assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
 
 
 def test_uncited_product_is_repaired_then_dropped():
