@@ -230,6 +230,30 @@ describe("Sheet", () => {
     expect(body().scrollTop).toBe(120);
   });
 
+  test("the cart's lines scroll in the body while its total and Place order stay under it; a changed cart starts at its top", async () => {
+    const onPlaceOrder = vi.fn();
+    const props = { tab: "cart", report: null, cart: scriptedCart(), onPlaceOrder } as const;
+    const { rerender } = render(<Page {...props} open />);
+    const body = () => document.querySelector(".sheet-panel:not([hidden]) .sheet-body") as HTMLElement;
+    expect(body().contains(screen.getByText(/^NACK filled this from your conversation/))).toBe(true);
+    expect(body().contains(screen.getByText("partner, today, from Ramp Life"))).toBe(true);
+    expect(body().contains(screen.getByText("Simulated total"))).toBe(false);
+    expect(body().contains(screen.getByRole("button", { name: "Place order" }))).toBe(false);
+
+    act(() => { body().scrollTop = 180; });
+    rerender(<Page {...props} open cart={scriptedCart()} />);
+    expect(body().scrollTop).toBe(0);
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Place order" }));
+    expect(onPlaceOrder).toHaveBeenCalledOnce();
+  });
+
+  test("a cart tab with no cart says the cart is empty, and Place order waits", () => {
+    render(<Page open tab="cart" report={null} cart={null} />);
+    expect(screen.getByText("Your cart is empty. Ask NACK to add something.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Place order" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   test("a tab change starts the new panel at its top, and focus left in the old panel moves to the new heading", () => {
     const both = { open: true, cart: scriptedCart() } as const;
     const { rerender } = render(<Page {...both} tab="partners" />);

@@ -6,7 +6,7 @@ from nackshop.agent.cards import ColorTable
 from nackshop.agent.services import MONGO_OPTIONS, NoKeyChatClient, build_services
 from nackshop.agent.state import ConversationState
 from nackshop.contracts.llm import ChatClient
-from nackshop.contracts.stub import is_stub
+from nackshop.contracts.stub import is_stub, stub
 from nackshop.ledger.store import InMemoryLedger, MongoLedger
 from nackshop.partners import subagent
 from nackshop.pricing import tool as pricing_tool
@@ -43,7 +43,14 @@ def test_real_seat_code_is_used_once_its_stub_marker_is_gone(monkeypatch):
     assert build_services(make_settings()).partner_catalog is None
 
 
-def test_a_stub_catalog_class_is_never_built():
+def test_a_stub_catalog_class_is_never_built(monkeypatch):
+    # Its own stub class, so the test holds once the Partners seat makes ShopifyCatalogClient real.
+    @stub
+    class StubCatalog:
+        def __init__(self, profile_url):
+            raise AssertionError("a stub catalog class must never be built")
+
+    monkeypatch.setattr(services_module, "ShopifyCatalogClient", StubCatalog)
     services = build_services(make_settings(partner_profile_url="https://example.test/profile"))
     assert services.partner_catalog is None
 

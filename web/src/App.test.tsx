@@ -124,6 +124,8 @@ describe("App", () => {
     await screen.findByRole("complementary", { name: "Your cart" }, { timeout: 4000 });
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Your cart was updated"));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Checkout" }));
+    // The cart is there: the Checkout pill wears the cart's ring.
+    expect(screen.getByRole("button", { name: "Checkout" }).hasAttribute("data-open")).toBe(true);
   });
 
   test("Checkout fills the cart; Place order shows the confirmation; Continue chatting starts fresh", async () => {

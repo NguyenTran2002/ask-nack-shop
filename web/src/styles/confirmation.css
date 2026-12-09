@@ -1,0 +1,73 @@
+/* The order confirmation (Confirmation.tsx): one large washi sheet, 440 px, laid on the bare page at -0.3°, with a
+   verdigris seal pressed at its top right and Continue chatting beneath it. Ported from the mockup: CSS 205–255 and
+   283–286, markup 467–488. No roll, no scroll, no slot: the sheet lands, its ink soaks in, the seal is pressed. */
+
+/* The receipt fills the stage and centers the sheet and the button. In a window too short for them it scrolls (with
+   no scrollbar) rather than cutting off the top: `safe` keeps the sheet's head reachable. */
+.receipt { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center;
+  justify-content: safe center; gap: 28px; padding: 24px 16px; overflow-y: auto; scrollbar-width: none; }
+.receipt::-webkit-scrollbar { display: none; }
+.receipt > * { flex: none; } /* the sheet and the button keep their size; the receipt scrolls instead of squashing them */
+.rc-wrap { transform-origin: 50% 60%; }
+.rc { width: min(440px, calc(100vw - 32px)); transform: rotate(-.3deg); }
+.rc-in { padding: 34px 40px 32px; }
+
+/* The seven blocks: Flow, the heading, "A simulated order", the order number and date, the lines, the total, the note. */
+.rc-brand { font: 600 15px/1 var(--serif); color: var(--ink2); }
+.rc-title { margin-top: 16px; font: 600 32px/1.1 var(--serif); }
+.rc-title:focus { outline: none; } /* focus lands here when the sheet appears: a place to start reading, not a control */
+.rc-sim { margin-top: 8px; font: 400 13px/1.4 var(--sans); color: var(--accent); }
+.rc-meta { margin-top: 22px; display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font: 400 12.5px/1.3 var(--sans); }
+.rc-meta dt { color: var(--ink3); }
+/* A line: the title (two lines at most) and its price, then where the price comes from (a partner's in verdigris). */
+.rc-items { margin-top: 20px; border-top: 1px solid var(--line); }
+.rc-items li { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding: 11px 0; border-bottom: 1px solid var(--line);
+  font: 500 14px/1.35 var(--serif); }
+.rc-item { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rc-price { white-space: nowrap; }
+.rc-items small { grid-column: 1; font: 400 11.5px/1.3 var(--sans); color: var(--ink3); }
+.rc-items small.partner { color: var(--accent); }
+.rc-total { margin-top: 16px; display: flex; justify-content: space-between; align-items: baseline; font: 400 13px/1 var(--sans); color: var(--ink2); }
+.rc-total b { font: 600 28px/1 var(--serif); color: var(--ink); }
+.rc-note { margin-top: 14px; font: 400 12px/1.55 var(--sans); color: var(--ink3); }
+
+/* The seal: a square of verdigris ink, "Flow / simulated" knocked out in the sheet's own tone, printed patchy through the
+   ink mask and multiplied into the washi like a real stamp. Its bloom, an ink ring, waits unseen beside it. */
+.seal { position: absolute; top: 30px; right: 34px; width: 76px; height: 76px; z-index: 2; display: grid; place-content: center; text-align: center;
+  border-radius: 7px; background: var(--accent); color: var(--sheet); transform: rotate(-5deg); opacity: .9;
+  -webkit-mask: var(--ink-mask); mask: var(--ink-mask); }
+.seal b { display: block; font: 600 22px/1 var(--serif); }
+.seal small { display: block; margin-top: 5px; font: 500 10px/1 var(--sans); letter-spacing: .04em; }
+.light .seal { mix-blend-mode: multiply; }
+.seal-bloom { position: absolute; top: 30px; right: 34px; width: 76px; height: 76px; border-radius: 9px; transform: rotate(-5deg); pointer-events: none;
+  box-shadow: 0 0 0 1px var(--accent), 0 0 12px 3px var(--accent-2); opacity: 0; }
+
+.continue { height: 44px; padding: 0 24px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--ink3); font: 500 14px/1 var(--sans);
+  letter-spacing: .02em; color: var(--ink); transition: background .3s; }
+.continue:hover:enabled { background: var(--accent-2); }
+.continue:disabled { cursor: default; }
+
+/* The landing, each time the confirmation appears (look spec, "The confirmation"): the sheet comes down from high above
+   the page and settles (1.15 s soak, from 50 ms); its seven blocks soak in from 400 ms, 60 ms apart; the seal is pressed
+   at 1.15 s (0.5 s press), the sheet gives under it (`dip`, 0.45 s soak, 1.28 s) and an ink ring blooms from it (0.9 s
+   soak, 1.3 s, filling forwards only so it never shows before the press); Continue chatting soaks in at 1.6 s. Each piece
+   moves by transform, opacity and filter alone, so nothing is laid out again while it plays. */
+.receipt .rc { animation: land 1.15s var(--soak) .05s both; }
+.receipt .rc-in > * { animation: soak .7s var(--soak) both; }
+.receipt .rc-in > :nth-child(1) { animation-delay: .4s; }
+.receipt .rc-in > :nth-child(2) { animation-delay: .46s; }
+.receipt .rc-in > :nth-child(3) { animation-delay: .52s; }
+.receipt .rc-in > :nth-child(4) { animation-delay: .58s; }
+.receipt .rc-in > :nth-child(5) { animation-delay: .64s; }
+.receipt .rc-in > :nth-child(6) { animation-delay: .7s; }
+.receipt .rc-in > :nth-child(7) { animation-delay: .76s; }
+.receipt .seal { animation: seal-press .5s var(--press) 1.15s both; }
+.receipt .seal-bloom { animation: seal-bloom .9s var(--soak) 1.3s forwards; }
+.receipt .rc-wrap { animation: dip .45s var(--soak) 1.28s both; }
+.receipt .continue { animation: soak .6s var(--soak) 1.6s both; }
+
+/* The return, phase 1 (0.7 s, the stage's `returning`): the sheet lifts away up and to the left, blurring as it rises
+   with a widening shadow, and Continue chatting fades (it is disabled meanwhile). Phase 2 is the Start page's own
+   ink-in (start.css), which plays as it mounts. */
+.receipt[data-leaving] .rc-wrap { animation: lift-away .7s var(--lift) both; }
+.receipt[data-leaving] .continue { animation: fade-ink .3s var(--lift) both; }

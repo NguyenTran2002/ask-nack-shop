@@ -1,0 +1,35 @@
+/* The take-over after Place order (the stage's `clearing`, 0.68 s): the conversation lifts off the page in layers while
+   the cart sheet drifts back out (its own 1.05 s soak, sheet.css), then the confirmation lands (confirmation.css). Ported
+   from the mockup: CSS 266–281, with the look spec's take-over table. Every piece leaves by transform, opacity and filter
+   alone (motion.css: `leave`, `fade-ink`, `sink`); the header fades by its own transition (base.css). */
+
+/* Nothing on the page answers a pointer while it clears. */
+.stage[data-stage="clearing"] { pointer-events: none; }
+
+/* Place order lives only in the open sheet, so the thread and the composer are always shifted left when the take-over
+   starts. Placing the order closes the sheet (`data-sheet` goes), but they keep their place while the sheet drifts out
+   and the conversation lifts off, instead of sliding back under it. */
+.stage[data-stage="clearing"] .thread, .stage[data-stage="clearing"] .composer { translate: var(--shift) 0; }
+
+/* The tags lift first, one after another (0, 50, 100 ms) in each turn's grid, any later ones with the third. */
+.stage[data-stage="clearing"] .tag { animation: leave .42s var(--lift) .1s both; }
+.stage[data-stage="clearing"] .cards > .tag:nth-child(1) { animation-delay: 0s; }
+.stage[data-stage="clearing"] .cards > .tag:nth-child(2) { animation-delay: .05s; }
+
+/* The answer and the folded steps fade back into the paper. "+N more" goes with the answer; NACK's partner suggestion and
+   the note of a failed turn are paper slips, and lift with the last tags. */
+.stage[data-stage="clearing"] .answer, .stage[data-stage="clearing"] .more-tags { animation: fade-ink .45s var(--lift) .1s both; }
+.stage[data-stage="clearing"] .steps { animation: fade-ink .4s var(--lift) .16s both; }
+.stage[data-stage="clearing"] .suggest, .stage[data-stage="clearing"] .failure { animation: leave .42s var(--lift) .1s both; }
+
+/* A paper piece rests on two drop-shadows (paper.css), and `leave` ends on a blur and one shadow: lists of different
+   filters don't interpolate, so the shadow and the blur would jump halfway through. While the page clears, the tags and
+   the suggestion rest on the two kinds of filter `leave` ends on (no blur, their soft shadow; the faint contact shadow
+   goes), so the blur grows and the shadow widens smoothly. */
+.stage[data-stage="clearing"] :is(.tag, .suggest) { filter: blur(0) drop-shadow(0 8px 18px rgba(var(--sh), var(--sh-2))); }
+
+/* Last, the shopper's slips and the stamps of pressed buttons lift off; the composer sinks below the page edge. The
+   `.turn` outranks thread.css's `.turn + .turn .q-slip` delay (a later slip lands .3 s late), whatever order the two
+   sheets load in, so every slip leaves at 200 ms and is gone before the thread unmounts at 680 ms. */
+.stage[data-stage="clearing"] .turn .q { animation: leave .45s var(--lift) .2s both; }
+.stage[data-stage="clearing"] .composer { animation: sink .5s var(--lift) .05s both; }
