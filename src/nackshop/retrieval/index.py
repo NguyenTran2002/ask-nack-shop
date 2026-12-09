@@ -17,9 +17,9 @@ from nackshop.retrieval.schema import (
     PRODUCTS,
     VECTOR_INDEX,
     VECTORS,
-    filter_fields,
+    keyword_mapping,
     product_document,
-    quantize,
+    vector_document,
 )
 
 TEXT_BATCH = 128  # documents per embedder call
@@ -111,19 +111,9 @@ def build_index(
         product_docs: list[dict[str, Any]] = []
         vector_docs: list[dict[str, Any]] = []
         photos: list[tuple[ProductRecord, ColorRecord | None, bytes]] = []
-        for record, color, document, vector in zip(
-            batch, colors_here, documents, text_vectors, strict=True
-        ):
-            product_docs.append(product_document(record, color, document))
-            vector_docs.append(
-                {
-                    "_id": f"{record.id}:text",
-                    "product_id": record.id,
-                    "kind": "text",
-                    "embedding": quantize(vector),
-                    **filter_fields(record, color),
-                }
-            )
+        for record, color, vector in zip(batch, colors_here, text_vectors, strict=True):
+            product_docs.append(product_document(record, color))
+            vector_docs.append(vector_document(record, color, "text", vector))
             photo = image_for(record.id)
             if photo:
                 photos.append((record, color, photo))
@@ -134,15 +124,7 @@ def build_index(
             image_vectors = embedder.embed_images([photo for _, _, photo in group])
             _check_vectors(image_vectors, len(group), dim, "photo")
             for (record, color, _), vector in zip(group, image_vectors, strict=True):
-                vector_docs.append(
-                    {
-                        "_id": f"{record.id}:image",
-                        "product_id": record.id,
-                        "kind": "image",
-                        "embedding": quantize(vector),
-                        **filter_fields(record, color),
-                    }
-                )
+                vector_docs.append(vector_document(record, color, "image", vector))
 
         for docs, collection in ((product_docs, products), (vector_docs, vectors)):
             for part in _chunks(docs, INSERT_BATCH):
@@ -154,11 +136,7 @@ def build_index(
             {
                 "mappings": {
                     "dynamic": False,
-                    "fields": {
-                        "title": {"type": "string"},
-                        "document": {"type": "string"},
-                        "brand": {"type": "string"},
-                    },
+                    "fields": keyword_mapping(),
                 }
             },
             name=KEYWORD_INDEX,

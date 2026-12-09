@@ -42,6 +42,7 @@ from nackshop.contracts.retrieval import (
     SearchFilters,
     SearchRequest,
 )
+from nackshop.retrieval import schema
 from nackshop.retrieval.schema import (
     KEYWORD_INDEX,
     PRICE_BANDS,
@@ -179,7 +180,7 @@ class AtlasRetriever:
             {
                 "$search": {
                     "index": KEYWORD_INDEX,
-                    "text": {"query": text, "path": ["title", "document"]},
+                    "text": {"query": text, "path": list(schema.KEYWORD_PATHS)},
                 }
             },
             {"$limit": KEYWORD_LIMIT},

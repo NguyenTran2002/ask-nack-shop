@@ -14,13 +14,14 @@ from nackshop.contracts.retrieval import Hit, SearchFilters
 from nackshop.retrieval.index import build_index
 from nackshop.retrieval.schema import (
     AGE_OPEN_MAX,
-    PATH_SEP,
+    category_key,
     category_prefixes,
     filter_fields,
     mongo_filter,
     price_band,
     product_document,
     quantize,
+    vector_document,
 )
 from nackshop.retrieval.search import _facet_value, _sort_key
 from nackshop.testing import FakeEmbedder
@@ -78,7 +79,15 @@ def test_quantize_ignores_scale_and_survives_a_zero_vector():
 
 def test_category_prefixes_list_every_level():
     assert category_prefixes([]) == []
-    assert category_prefixes(["A", "B"]) == ["A", f"A{PATH_SEP}B"]
+    assert category_prefixes(["A", "B"]) == [category_key(["A"]), category_key(["A", "B"])]
+
+
+def test_category_keys_are_stable_distinct_and_fit_a_signed_64_bit_integer():
+    paths = [["Toys"], ["Toys", "Puzzles"], ["Toys", "Games"], ["Toy", "sPuzzles"], ["A", "B"]]
+    keys = [category_key(path) for path in paths]
+
+    assert keys == [category_key(path) for path in paths]  # the same every time
+    assert len(set(keys)) == len(paths) and all(0 <= key < 2**63 for key in keys)
 
 
 def test_filter_fields_of_a_full_and_a_sparse_product():
@@ -87,7 +96,7 @@ def test_filter_fields_of_a_full_and_a_sparse_product():
     assert full["price_low"] == 5.99 and full["price_high"] == 24.71
     assert (full["age_min"], full["age_max"]) == (18, AGE_OPEN_MAX)  # "18 months and up"
     assert full["colors"] == ["red", "blue"]
-    assert full["category_prefixes"][-1] == PATH_SEP.join(RECORD.category_path)
+    assert full["category_prefixes"][-1] == category_key(RECORD.category_path)
     assert "rating" not in full  # 2020 products have none
 
     sparse = filter_fields(SPARSE, None)
@@ -100,13 +109,23 @@ def test_a_color_row_with_no_primary_gives_no_colors():
 
 def test_product_document_nests_the_record_and_flattens_the_color():
     color = _color("B0TESTFULL", "red")
-    doc = product_document(RECORD, color, simple_document(RECORD, color))
+    doc = product_document(RECORD, color)
 
     assert doc["_id"] == "B0TESTFULL"
     assert ProductRecord.model_validate(doc["record"]) == RECORD  # no _id to drop
     assert (doc["color_primary"], doc["color_secondary"]) == ("red", None)
-    assert doc["brand"] == "Maple Works" and doc["document"].startswith("Wooden Stacking Rings")
-    assert "brand" not in product_document(SPARSE, None, "Mystery Box")
+    assert doc["brand"] == "Maple Works"
+    assert "document" not in doc and "title" not in doc  # the text lives once, in `record`
+    assert "brand" not in product_document(SPARSE, None)
+
+
+def test_vector_document_carries_the_packed_vector_and_the_filter_fields_only():
+    doc = vector_document(RECORD, _color("B0TESTFULL", "red"), "image", [0.5, -1.0, 0.25])
+
+    assert doc["_id"] == "B0TESTFULL:image" and doc["product_id"] == "B0TESTFULL"
+    assert doc["embedding"].as_vector().data == [64, -127, 32]
+    assert "kind" not in doc and doc["colors"] == ["red"]
+    assert doc["category_prefixes"] == category_prefixes(RECORD.category_path)
 
 
 # --- filters ----------------------------------------------------------------------------------
@@ -135,7 +154,7 @@ def test_age_color_rating_and_category_filters():
     assert {"age_min": {"$lte": 24}} in clauses and {"age_max": {"$gte": 24}} in clauses
     assert {"colors": {"$in": ["red", "blue"]}} in clauses
     assert {"rating": {"$gte": 0}} in clauses  # a missing rating still fails
-    assert {"category_prefixes": f"Toys & Games{PATH_SEP}Puzzles"} in clauses
+    assert {"category_prefixes": category_key(["Toys & Games", "Puzzles"])} in clauses
 
 
 # --- sorts and facets -------------------------------------------------------------------------
