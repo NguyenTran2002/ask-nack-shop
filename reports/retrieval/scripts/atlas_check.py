@@ -33,10 +33,11 @@ from nackshop.config import Settings
 from nackshop.contracts.retrieval import SearchFilters, SearchRequest
 from nackshop.retrieval.evaluation import EvalQuery, Result, evaluate, table, tie_groups
 from nackshop.retrieval.index import build_index
-from nackshop.retrieval.search import AtlasRetriever
+from nackshop.retrieval.search import VOYAGE_512_FLOORS, AtlasRetriever
 
 CATALOG = "project-2020"
 TOP = 50  # the most `search` returns
+OOC_QUERIES = Path("data/heldout/text-queries-outofcatalog.jsonl")
 
 
 class CachedEmbedder:
@@ -61,6 +62,20 @@ class CachedEmbedder:
                 digest = hashlib.sha256((folder_of / f"{pid}.jpg").read_bytes()).hexdigest()
                 self._photos[digest] = vector
         self._queries = {queries[i]: v for i, v in zip(text_ids, text_vectors, strict=True)}
+        self.ooc_photos: dict[str, bytes] = {}  # out-of-catalog photos and queries (cutoff study)
+        self.ooc_texts: dict[str, str] = {}
+        if (folder / "ooc-photos.npz").exists():
+            ids, vectors = recall.load(folder, "ooc-photos")
+            for pid, vector in zip(ids, vectors, strict=True):
+                data = Path(f"data/images/extended/{pid}.jpg").read_bytes()
+                self.ooc_photos[pid] = data
+                self._photos[hashlib.sha256(data).hexdigest()] = vector
+            ooc_rows = [json.loads(x) for x in OOC_QUERIES.read_text().splitlines()]
+            ooc_text = {r["id"]: r["query"] for r in ooc_rows if r["shows_product"] and r["query"]}
+            ids, vectors = recall.load(folder, "ooc-textq")
+            for pid, vector in zip(ids, vectors, strict=True):
+                self._queries[ooc_text[pid]] = vector
+                self.ooc_texts[pid] = ooc_text[pid]
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return [self._docs[t].tolist() for t in texts]
@@ -92,6 +107,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--setup", default="voyage-512", choices=["voyage-512", "voyage-1024"])
     ap.add_argument("--keep", action="store_true", help="keep the scratch database afterwards")
+    ap.add_argument("--floors", action="store_true", help="also check VOYAGE_512_FLOORS (512 only)")
     args = ap.parse_args()
 
     records = build_project_records(pd.read_parquet("data/raw/2020/0000.parquet"))
@@ -159,6 +175,45 @@ def main() -> None:
                 f"{overlap:.3f}; median search {statistics.median(seconds) * 1000:.0f} ms"
             )
             print(f"{kind}: done", flush=True)
+
+        if args.floors:
+            floored = AtlasRetriever({CATALOG: db}, embedder, floors=VOYAGE_512_FLOORS)
+            print(f"\nwith VOYAGE_512_FLOORS {VOYAGE_512_FLOORS}:")
+            for kind, ties in (("photo", photo_ties), ("text", text_ties)):
+                ids = [q for q in exact_rankings(args.setup, kind) if q not in shared]
+                held = Path("data/heldout/project-2020")
+
+                def ask_out(key, kind=kind) -> list[str]:
+                    request = SearchRequest(
+                        text=embedder.ooc_texts[key] if kind == "text" else None,
+                        image=embedder.ooc_photos[key] if kind == "photo" else None,
+                        filters=filters,
+                        k=TOP,
+                    )
+                    return [hit.product_id for hit in floored.search(request)]
+
+                def ask_in(q, kind=kind, held=held) -> list[str]:
+                    request = SearchRequest(
+                        text=texts[q] if kind == "text" else None,
+                        image=(held / f"{q}.jpg").read_bytes() if kind == "photo" else None,
+                        filters=filters,
+                        k=TOP,
+                    )
+                    return [hit.product_id for hit in floored.search(request)]
+
+                found = {q: ask_in(q) for q in ids}
+                empty_in = sum(1 for q in ids if not found[q])
+                queries = [EvalQuery(id=q, target=q) for q in ids]
+                result = evaluate(queries, lambda x, r=found: r[x.id], ties)
+                outside = embedder.ooc_texts if kind == "text" else embedder.ooc_photos
+                shown = sum(1 for key in outside if ask_out(key))
+                print(
+                    f"{kind}: in catalog, {len(ids) - empty_in}/{len(ids)} queries still get "
+                    f"results, Recall@1/5/10 "
+                    f"{result.lenient.recall[1]:.3f}/{result.lenient.recall[5]:.3f}/"
+                    f"{result.lenient.recall[10]:.3f}; out of catalog, {len(outside) - shown}/"
+                    f"{len(outside)} queries get no results"
+                )
     finally:
         if not args.keep:
             client.drop_database(db.name)

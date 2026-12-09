@@ -8,6 +8,7 @@ Safe to stop and re-run: photos already in the file are skipped, so nothing is p
 Needs OPENROUTER_API_KEY in .env (never printed). Run from the repo root:
 
     uv run reports/retrieval/scripts/text_queries.py --limit 5        # a first look, a few cents
+    # other photos: --photos data/images/extended --ids ids.txt --out queries.jsonl
     caffeinate -i uv run reports/retrieval/scripts/text_queries.py > data/text-queries.log 2>&1 &
 
 `caffeinate -i` keeps a Mac awake while it runs. `--max-cost` (default $5) stops the run by itself.
@@ -34,6 +35,8 @@ def main() -> None:
     ap.add_argument("--max-cost", type=float, default=5.0, help="stop at this many dollars")
     ap.add_argument("--model", help="default: AGENT_MODEL from the settings")
     ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--photos", type=Path, default=HELDOUT, help="folder of <id>.jpg photos")
+    ap.add_argument("--ids", type=Path, help="a file of product IDs, one per line: only those")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 
@@ -47,7 +50,10 @@ def main() -> None:
         timeout=120,
         max_retries=0,  # retries are ours: bounded, with backoff, and counted
     )
-    photos = {path.stem: path for path in sorted(HELDOUT.glob("*.jpg"))}
+    photos = {path.stem: path for path in sorted(args.photos.glob("*.jpg"))}
+    if args.ids:
+        wanted = set(args.ids.read_text().split())
+        photos = {pid: path for pid, path in photos.items() if pid in wanted}
     if args.limit:
         photos = dict(list(photos.items())[: args.limit])
     model = args.model or settings.agent_model

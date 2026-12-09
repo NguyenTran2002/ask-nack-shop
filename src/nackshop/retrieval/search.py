@@ -7,8 +7,14 @@ Search design (the parts the contract leaves to this seat, F23):
   the product scores its best match. With both a text and a photo the two scores add. The filters
   go inside the vector search, so they narrow the candidates before ranking. Scores are cosine
   similarity mapped to (0, 1] by Atlas, so a hit's score is only comparable within one result.
-- **No relevance cutoff yet.** A search always returns the best `k` products it can find. Whether
-  to drop weak matches is decided from the Recall@k numbers, not guessed here.
+- **Relevance floor (optional).** With `floors` set, a search drops products that match too weakly
+  and may return nothing, so the agent can say the catalog has nothing that fits and move on to the
+  2023 range or a partner. Without `floors` a search always returns the best `k` it can find. A
+  floor depends on the embedder, its dimension and the document layout, so each is measured
+  (`reports/retrieval/cutoff.md`); `VOYAGE_512_FLOORS` is the one measured for production. A floor
+  is on Atlas's score for one query vector, (1 + cosine) / 2. With a text and a photo, a product
+  stays when its scores clear their floors on average (the margins `score - floor` sum to at
+  least zero).
 - **Sorts.** `relevance` takes the best `k`. `price_asc`, `price_desc` and `rating` first take the
   `POOL` most relevant products, then order that pool as F23 says (ties by product ID, missing
   values last) and keep `k`: the cheapest of the most relevant, never the cheapest in the store.
@@ -21,6 +27,7 @@ Search design (the parts the contract leaves to this seat, F23):
 
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from pymongo.collection import Collection
@@ -55,6 +62,22 @@ _BAND_NAMES = {float(lower): name for lower, name in PRICE_BANDS}
 _BAND_BOUNDARIES = [*(float(lower) for lower, _ in PRICE_BANDS), 1e15]
 
 
+@dataclass(frozen=True)
+class Floors:
+    """The lowest score a product may have to be returned, for a text query and for a photo query
+    (None: no floor for that kind)."""
+
+    text: float | None = None
+    photo: float | None = None
+
+
+# Measured on the 2020 catalog with Voyage `voyage-multimodal-3.5` at 512 dimensions and the
+# default document layout (`reports/retrieval/cutoff.md`): 99.7% of in-catalog queries keep a
+# result and Recall@10 falls by 0.2 to 0.3 points. Measure again if the model, the dimension or
+# the fields change.
+VOYAGE_512_FLOORS = Floors(text=0.72, photo=0.72)
+
+
 class AtlasRetriever:
     """The `Retriever` contract over the databases `build_index` loaded, one per catalog. Filters,
     sorts and facets follow F23 (`nackshop.testing.retriever.FixtureRetriever`); a search over
@@ -64,28 +87,35 @@ class AtlasRetriever:
     Acceptance test: tests/acceptance/retrieval/test_index_and_search.py (`make test-atlas`).
     """
 
-    def __init__(self, dbs: Mapping[Catalog, Database], embedder: Embedder):
+    def __init__(
+        self, dbs: Mapping[Catalog, Database], embedder: Embedder, *, floors: Floors | None = None
+    ):
         self._dbs: dict[Catalog, Database] = dict(dbs)
         self._embedder = embedder
+        self._floors = floors or Floors()
 
     # --- Retriever ---------------------------------------------------------------------------
 
     def search(self, request: SearchRequest) -> list[Hit]:
-        queries = []
+        queries: list[tuple[Any, float | None]] = []  # a query vector and its floor
         if request.text and request.text.strip():
-            queries.append(quantize(self._embedder.embed_query(request.text)))
+            queries.append((quantize(self._embedder.embed_query(request.text)), self._floors.text))
         if request.image:
-            queries.append(quantize(self._embedder.embed_images([request.image])[0]))
+            vector = self._embedder.embed_images([request.image])[0]
+            queries.append((quantize(vector), self._floors.photo))
         query_filter = mongo_filter(request.filters)
 
         scores: dict[tuple[Catalog, str], float] = {}
+        margins: dict[tuple[Catalog, str], float] = {}  # how far the scores clear their floors
         for catalog in self._catalogs(request.filters):
             vectors = self._dbs[catalog][VECTORS]
-            for query in queries:
+            for query, floor in queries:
                 for product_id, score in self._nearest(vectors, query, query_filter).items():
                     key = (catalog, product_id)
                     scores[key] = scores.get(key, 0.0) + score
-        pool = sorted(scores.items(), key=lambda item: (-item[1], item[0][1]))[:POOL]
+                    margins[key] = margins.get(key, 0.0) + (0.0 if floor is None else score - floor)
+        ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0][1]))
+        pool = [item for item in ranked if margins[item[0]] >= 0][:POOL]
 
         hits = self._hits(pool)
         hits.sort(key=lambda hit: _sort_key(hit, request.sort))
