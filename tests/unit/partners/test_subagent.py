@@ -43,6 +43,9 @@ def product(key="p", *, count=3, currency="USD", condition="new"):
     )
 
 
+TEXT = "Check the selected configuration before choosing."
+
+
 def call(name="search_catalog", **args):
     return ScriptedReply(tool_calls=[(name, args or {"query": "helmet"})])
 
@@ -137,6 +140,32 @@ def test_exploration_prompt_is_zero_shot_with_the_final_json_shape():
     assert '{"query_understood": "the product and constraints you understood",' in text
     assert '"text": "short qualitative summary", "partner_ids": ["observed ID"]}' in text
     assert text.endswith("say so without claiming the catalog has no such item.")
+
+
+def test_exploration_prompt_text_rules_match_the_filter_and_never_teach_verified():
+    # K3 fix pass: the text is short and free of price words, model numbers are copied from a
+    # title (the filter keeps those), and "verified amounts" no longer invites "verified" claims.
+    from nackshop.partners.prompts import PARTNER_PROMPT
+
+    text = " ".join(PARTNER_PROMPT.split())
+    assert (
+        "The text is one or two short sentences and never uses the words price, cost or cheap"
+        in text
+    )
+    assert (
+        "Write a model identifier only as a listing title writes it, letters and digits together "
+        "(a code like AB-123C), and never a standalone number; leave sizes, capacities and other "
+        "measurements out of the text."
+    ) in text
+    # The lead's ruling on number words: counts stay code-written (Principle 3), so the prompt
+    # forbids counting in digits or words, and the filter still replaces number words.
+    assert (
+        'Never count in the text, in digits or in words ("one", "two", "both", "several", '
+        '"a few", "all of them"): describe what the offers are like; code writes how many.'
+    ) in text
+    assert "code appends the amounts, comparison outcomes and limitations" in text
+    assert "verified amounts" not in text
+    assert 'A snapshot with "wrap_up": true means no tools remain' in text
 
 
 def test_protocol_preserves_records_history_and_supplied_client():
@@ -236,6 +265,130 @@ def test_model_numbers_labels_and_urls_are_not_signed_report_evidence(text):
     assert "Review the returned merchant listings" in report.text
 
 
+def titled(key, title):
+    item = product(key)
+    item.title = title
+    return item
+
+
+XM5_TITLE = "Sony WH-1000XM5 Wireless Noise Canceling Headphones, Black"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The WH-1000XM5 listings differ only in colour; check the condition.",
+        "Check the colour of the G502 listing before choosing.",
+    ],
+)
+def test_a_model_number_from_an_observed_title_reaches_the_shopper(text):
+    # K3 fix pass: model numbers come from data, so a token copied from an observed title stays.
+    items = [titled("xm5", XM5_TITLE), titled("mouse", "Logitech G502 HERO Gaming Mouse")]
+    searches = ScriptedReply(
+        tool_calls=[("search_catalog", {"query": q}) for q in ("WH-1000XM5", "G502")]
+    )
+    report, _, _, _ = run([searches, final("xm5", text=text)], products=items)
+    assert text in report.text and "Review the returned merchant listings" not in report.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The WH-1000XM6 is listed by another merchant.",  # in a catalog title never returned
+        "I found 2 listings of the WH-1000XM5.",  # a count is still a number the model wrote
+        "The WH-1000XM5 price differs between merchants.",  # price words stay banned
+        "The WH-1000XM5 is cheaper when used.",
+    ],
+)
+def test_other_digits_and_price_words_still_replace_the_text(text):
+    items = [titled("xm5", XM5_TITLE), titled("xm6", "Sony WH-1000XM6 Wireless Headphones")]
+    report, _, catalog, _ = run([call(query="WH-1000XM5"), final("xm5", text=text)], products=items)
+    assert [r["query"] for r in catalog.requests] == ["WH-1000XM5"]
+    assert [p.partner_id for p in report.records] == ["xm5"]  # the XM6 was never observed
+    assert text not in report.text and "Review the returned merchant listings" in report.text
+
+
+def test_a_title_no_snapshot_showed_is_no_model_number_source(monkeypatch):
+    # Review M7: the product is found and dropped within one step (not found on its detail read),
+    # so the model never saw its title, and the title can't vouch for the model's digits.
+    catalog = FakePartnerCatalog([titled("xm5", XM5_TITLE)])
+    monkeypatch.setattr(catalog, "get", lambda key: None)
+    text = "The WH-1000XM5 listings differ only in colour."
+    step = ScriptedReply(
+        tool_calls=[
+            ("search_catalog", {"query": "WH-1000XM5"}),
+            ("get_product", {"partner_id": "xm5"}),
+        ]
+    )
+    report, _, _, _ = run([step, final(text=text)], catalog=catalog)
+    assert not report.records and text not in report.text
+    assert "Review the returned merchant listings" in report.text
+
+
+def test_query_understood_keeps_a_model_number_from_an_observed_title():
+    draft = ScriptedReply(
+        content=json.dumps(
+            {
+                "query_understood": "The Sony WH-1000XM5 headphones in black",
+                "text": TEXT,
+                "partner_ids": ["xm5"],
+            }
+        )
+    )
+    report, _, _, _ = run([call(query="WH-1000XM5"), draft], products=[titled("xm5", XM5_TITLE)])
+    assert report.query_understood == "The Sony WH-1000XM5 headphones in black"
+    unseen, _, _, _ = run([call(query="helmet"), draft], products=[product()])
+    assert unseen.query_understood == "Find a black small helmet"  # no observed title holds it
+
+
+GOOD_FINAL = json.dumps(
+    {"query_understood": "a black small helmet", "text": TEXT, "partner_ids": ["p"]}
+)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "I searched the catalog and inspected the helmet.\n\n",
+        "Here is my report: ",
+        "Notes {not JSON at all} and then the report:\n",
+    ],
+)
+def test_prose_before_exactly_one_json_object_is_discarded(prose):
+    # K3: 16 of 55 final replies put prose before the JSON and lost the model's selection and text.
+    report, _, _, _ = run(
+        [call(), ScriptedReply(content=prose + GOOD_FINAL)], products=[product(), product("q")]
+    )
+    assert TEXT in report.text and "could not be validated" not in report.text
+    assert [p.partner_id for p in report.records] == ["p"]  # the model's selection holds
+    assert prose.strip()[:20] not in report.text
+    assert subagent.parse_final_reply(prose + GOOD_FINAL)["text"] == TEXT
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Report: " + GOOD_FINAL + "\n" + GOOD_FINAL,  # two objects
+        GOOD_FINAL + GOOD_FINAL,
+        'Draft: {"text": "an earlier draft"} final: ' + GOOD_FINAL,  # an object in the prose
+        GOOD_FINAL + " That is my report.",  # prose after the object
+        "```json\n" + GOOD_FINAL + "\n```",  # a code fence is not prose before the object
+        'Report: {"query_understood": "a", "text": "x", "partner_ids": [}',  # invalid object
+        'Report: {"query_understood": "a", "text": "x", "partner_ids": [], "price": 1}',
+        'Report: {"query_understood": "a", "query_understood": "b", "text": "x", '
+        '"partner_ids": []}',  # a duplicate key
+        "Report: []",
+        'Report: {"draft": ' + GOOD_FINAL,  # an unclosed wrapper around a valid report
+    ],
+)
+def test_two_objects_or_an_invalid_one_after_prose_still_fail(body):
+    report, llm, _, _ = run(
+        [call(), ScriptedReply(content=body)], products=[product(), product("q")]
+    )
+    assert len(llm.requests) == 2 and "could not be validated" in report.text
+    assert [p.partner_id for p in report.records] == ["p", "q"]  # every observed record
+
+
 def test_model_query_summary_cannot_introduce_a_new_price():
     draft = ScriptedReply(
         content=json.dumps(
@@ -253,11 +406,12 @@ def test_model_query_summary_cannot_introduce_a_new_price():
 
 def test_one_batch_cannot_exceed_catalog_budget():
     report, llm, catalog, _ = run(
-        [ScriptedReply(tool_calls=[("search_catalog", {"query": "helmet"})] * 10)],
+        [ScriptedReply(tool_calls=[("search_catalog", {"query": "helmet"})] * 10), final("p")],
         max_catalog_calls=2,
     )
-    assert report.catalog_calls == catalog.calls == 2 and len(llm.requests) == 1
+    assert report.catalog_calls == catalog.calls == 2 and len(llm.requests) == 2
     assert "catalog-call limit" in report.text
+    assert llm.requests[1]["tool_choice"] == "none"  # the wrap-up step
 
 
 def test_failed_attempts_count_and_exception_details_do_not_leak(monkeypatch):
@@ -269,8 +423,8 @@ def test_failed_attempts_count_and_exception_details_do_not_leak(monkeypatch):
         raise CatalogError("DO-NOT-EXPOSE-INTERNAL-ERROR")
 
     monkeypatch.setattr(catalog, "search", fail)
-    report, llm, _, _ = run([call(), call()], catalog=catalog, max_catalog_calls=2)
-    assert report.catalog_calls == len(attempts) == len(llm.requests) == 2
+    report, llm, _, _ = run([call(), call(), final()], catalog=catalog, max_catalog_calls=2)
+    assert report.catalog_calls == len(attempts) == 2 and len(llm.requests) == 3
     assert "DO-NOT-EXPOSE" not in report.text and "service request failed" in report.text
 
 
@@ -378,20 +532,112 @@ def test_a_failed_service_request_is_logged_with_its_error_type_only(monkeypatch
     assert "SECRET" not in caplog.text and "merchant.example" not in caplog.text
 
 
-def test_judge_consumes_step_and_no_extra_wrapup_call():
+def test_judge_consumes_a_tool_step_and_the_wrap_up_step_still_reports():
+    # Steps 1-3 explore, the judge takes step 4 (the last tool step), the wrap-up is step 5:
+    # five model steps in all, as `max_steps` allows, and the run ends with the model's reply.
     report, llm, _, judge = run(
-        [call(), call("get_product", partner_id="p"), comparison("p")], max_steps=4
+        [call(), call("get_product", partner_id="p"), comparison("p"), final("p", text=TEXT)],
+        max_steps=5,
     )
-    assert len(llm.requests) == 3 and len(judge.requests) == 1
+    assert len(llm.requests) == 4 and len(judge.requests) == 1
+    assert [r.get("tool_choice") for r in llm.requests] == [None, None, None, "none"]
     assert "model-step limit" in report.text and "median 20.00" in report.text
+    assert TEXT in report.text and "could not be validated" not in report.text
 
 
-def test_no_judge_when_last_model_step_spent():
+def test_the_judge_never_takes_the_wrap_up_step():
+    # The comparison asked on the last tool step is refused (the judge would need the reserved
+    # wrap-up step), and the wrap-up still writes the report.
     report, llm, _, judge = run(
-        [call(), call("get_product", partner_id="p"), comparison("p")], max_steps=3
+        [call(), call("get_product", partner_id="p"), comparison("p"), final("p", text=TEXT)],
+        max_steps=4,
     )
-    assert len(llm.requests) == 3 and not judge.requests
-    assert "No comparable-price statistics" in report.text
+    assert len(llm.requests) == 4 and not judge.requests
+    assert llm.requests[3]["tool_choice"] == "none"
+    assert "No comparable-price statistics" in report.text and TEXT in report.text
+
+
+def _wrap_up_snapshot(request):
+    return json.loads(request["messages"][-1]["content"])
+
+
+def test_spending_the_last_catalog_call_still_ends_with_the_models_report():
+    # K3: the eighth call was the last of several detail reads in one step, and the run ended
+    # with no reply. Now the next step is the wrap-up: no tools, the final JSON from what it saw.
+    report, llm, catalog, _ = run(
+        [
+            call(),
+            ScriptedReply(tool_calls=[("get_product", {"partner_id": "p"})] * 3),
+            final("p", text=TEXT),
+        ],
+        max_catalog_calls=3,
+    )
+    assert catalog.calls == report.catalog_calls == 3 and len(llm.requests) == 3
+    wrap_up = llm.requests[2]
+    assert wrap_up["tool_choice"] == "none" and wrap_up["tools"]  # declared, none callable
+    snapshot = _wrap_up_snapshot(wrap_up)
+    assert snapshot["wrap_up"] is True and snapshot["remaining_catalog_calls"] == 0
+    assert all(
+        "tool_choice" not in r and "wrap_up" not in _wrap_up_snapshot(r) for r in llm.requests[:2]
+    )
+    assert TEXT in report.text and "catalog-call limit" in report.text
+    assert [p.partner_id for p in report.records] == ["p"]
+
+
+def test_reaching_the_step_limit_still_ends_with_the_models_report_within_max_steps():
+    llm = ScriptedLLM([call(query=f"helmet {word}") for word in "abcde"] + [final("p", text=TEXT)])
+    report, _, catalog, _ = run(llm, max_catalog_calls=20)
+    assert len(llm.requests) == PartnerLimits().max_steps == 6  # five tool steps and the wrap-up
+    assert catalog.calls == 5 and llm.requests[5]["tool_choice"] == "none"
+    assert [_wrap_up_snapshot(r)["remaining_model_steps"] for r in llm.requests] == [
+        4,
+        3,
+        2,
+        1,
+        0,
+        0,
+    ]
+    assert TEXT in report.text and "model-step limit" in report.text
+
+
+def test_tool_calls_in_the_wrap_up_reply_are_not_run():
+    report, llm, catalog, _ = run(
+        [call(), call(), call(query="helmet black")], max_steps=3, max_catalog_calls=20
+    )
+    assert len(llm.requests) == 3 and catalog.calls == report.catalog_calls == 2
+    assert "did not write its report after the search limit" in report.text
+    assert "Review the returned merchant listings" in report.text
+
+
+def test_an_invalid_wrap_up_reply_falls_back_like_any_final_reply():
+    report, llm, _, _ = run([call(), ScriptedReply(content="not JSON")], max_steps=2)
+    assert len(llm.requests) == 2 and llm.requests[1]["tool_choice"] == "none"
+    assert "could not be validated" in report.text and [p.partner_id for p in report.records] == [
+        "p"
+    ]
+
+
+def test_a_one_step_run_has_no_wrap_up():
+    report, llm, catalog, _ = run([call()], max_steps=1)
+    assert len(llm.requests) == 1 and "tool_choice" not in llm.requests[0]
+    assert catalog.calls == 1 and "model-step limit" in report.text
+
+
+def test_no_wrap_up_once_the_run_time_is_spent(monkeypatch):
+    # The 60 s run bound (F42) holds: when the time is gone, the wrap-up's model call is never
+    # made, and the report says the time limit was reached.
+    names, bounded = [], subagent._bounded
+
+    def expiring(fn, deadline, name):
+        names.append(name)
+        if name == "partner-model" and "partner-catalog" in names:
+            raise subagent._RunExpired
+        return bounded(fn, deadline, name)
+
+    monkeypatch.setattr(subagent, "_bounded", expiring)
+    report, llm, catalog, _ = run([call()], max_catalog_calls=1)
+    assert len(llm.requests) == 1 and catalog.calls == 1
+    assert "time limit" in report.text and [p.partner_id for p in report.records] == ["p"]
 
 
 def test_usd_fx_and_separate_condition_stats_preserve_originals(monkeypatch):
@@ -686,6 +932,32 @@ def test_an_fx_outage_compares_native_usd_offers_and_counts_the_rest(monkeypatch
         "Lego 42 piece road set",
         "10 car track lane set",
         "Seagate 2 external hard drive",
+        # Product names with street-like words (review I2): court, place, way, square, trail,
+        # plaza and "ct" are not street types here, and a number earlier in the query never
+        # reaches a street word.
+        "Nike Zoom 2 hard court tennis shoes",
+        "AquaDance 7 setting 3 way shower head",
+        "Bushnell 24 MP trail camera",
+        "Lenox 5 piece place setting",
+        "Beats Solo 4 by Dr. Dre",
+        "fish oil 1000 mg 180 ct",
+        "Nature Made fish oil 1000 mg 180 ct",
+        "Huggies size 4 diapers 150 ct",
+        "Vitamin D3 5000 IU 360 ct",
+        "Bounty 2 ply paper towels 12 ct",
+        "Pampers Swaddlers size 1 198 ct",
+        "Asics Gel Resolution 9 hard court",
+        "Nike Vapor 11 clay court",
+        "Little Tikes 3 in 1 basketball court",
+        "Pyrex 8 x 8 square baking dish",
+        "Kirkland 4 pound trail mix",
+        "Milky Way galaxy projector",
+        "2 Milky Way bars",
+        "Delta 2 handle 3 way diverter",
+        "GE 50 100 150 3 way bulb",
+        "Hot Wheels 1 64 highway patrol",
+        "Duraflame 5000 BTU electric fire place insert",
+        "Monopoly 2 Boardwalk Park Place",
     ],
 )
 def test_product_queries_with_numbers_reach_the_catalog(query):
@@ -714,6 +986,21 @@ def test_product_queries_with_numbers_reach_the_catalog(query):
         "helmet 7 Car Lane",
         "helmet 2 Seat Road",
         "helmet 123 Main Street Chicago",
+        # The K3 fix pass: US street types that rarely name a product, spelled out and
+        # abbreviated, in the address shape (house number, one to three words, street type).
+        "helmet 742 Evergreen Terrace",
+        "helmet 40 Garden State Parkway",
+        "helmet 18 Old Post Highway",
+        "helmet 5 Main St",
+        "helmet 88 Park Ave.",
+        "helmet 4 Lake Shore Blvd",
+        "helmet 31 Elm Rd",
+        "helmet 7 Birch Ln",
+        "helmet 2 Vista Ter",
+        "helmet 10 Bay Pkwy",
+        "helmet 66 Route Hwy",
+        "742 Evergreen Terrace",
+        "12 Main St",
     ],
 )
 def test_street_addresses_still_never_reach_the_catalog(query):

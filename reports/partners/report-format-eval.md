@@ -221,3 +221,116 @@ Suggested 7.6 sentence: "The partner report format's examples did not beat zero-
 - **`reports/partners/report-format-eval-results-2026-12-09.jsonl`**: 60 rows. Each holds the raw final reply, tool calls, catalog requests, the snapshot the model saw, the report text, comparisons, notes, tokens, cost, providers and the verdict with reasons. No prompts or keys.
 - **Changed:** `src/nackshop/partners/prompts.py`, `tests/unit/partners/test_subagent.py`, `reports/partners/partner-subagent.md`.
 - **Checks:** `uv run pytest tests/unit/partners -q` passes (294), as do the 4 partner acceptance tests; `ruff check` and `ruff format --check` are clean on every file I touched.
+
+## Fix pass (2026-12-09)
+
+The lead ruled on Concerns 1 to 5. The fixes went into the prompt and code. Then the fixed version ran as a third arm, `fixed`, from 7:28 to 7:31 AM Chicago: 5 repeats on all 6 cases, same harness, model, routing and judge (medium effort). It is compared with the committed zero arm.
+
+**What changed**
+- **Filter** (`partners/reporting.py`, `qualitative_text`). A digit-bearing token may stay when a title of a product observed in the run holds it verbatim, case-insensitive ("WH-1000XM5", "2nd"). A bare number needs the same neighbouring word as in that title: "Pro 2" stays, "found 2 listings" doesn't. Every other digit, currency sign, number word, and price, cost or cheap word still replaces the text. The filter now checks `query_understood` the same way.
+- **Prompt** (`partners/prompts.py`, still zero-shot).
+  - The text is one or two short sentences and never uses the words price, cost or cheap, in any form.
+  - Model numbers are written exactly as a listing title writes them. This line is mine, added to match the filter rule.
+  - "code appends the amounts, comparison outcomes and limitations" replaces "verified amounts".
+  - A snapshot with `"wrap_up": true` means no tools remain.
+- **Prose before the JSON** (`partners/subagent.py`, `parse_final_reply`). A final reply made of prose followed by exactly one valid object is accepted, and the prose is dropped. These still fail: two objects, text after the object, a code fence, a duplicate key, or an invalid object.
+- **Wrap-up step.** The last step `max_steps` allows is reserved and offers no tools: `tool_choice: "none"`, with the tools still declared because the transcript holds tool calls.
+  - It follows the catalog-call limit or the last tool step.
+  - The comparables judge can't take it.
+  - A run still makes at most 6 model calls, judge calls included. There is no wrap-up once the 60 s bound has passed, and the 15 s tool cap is unchanged.
+  - `remaining_model_steps` now counts the tool steps left.
+- **Address guard.** It now catches these street types:
+  - spelled out: terrace, court, place, way, circle, parkway, highway, plaza, square, trail;
+  - abbreviated: st, ave, rd, blvd, ln, ct, pl, ter, pkwy, hwy, cir. "Dr" is left out because of "Solo 4 by Dr. Dre".
+  - New product words after a street word keep product queries passing ("hard court tennis shoes", "3 way shower head", "trail camera").
+
+**Reproducibility**
+- The K3 case file is unchanged (`43219fed…`). The script used to derive the zero arm from the live prompt, so the prompt change had silently changed that hash. It now freezes the K3 prompt as a literal and checks its sha256 (`d141a2b7…`).
+- `score` on the committed results reproduces every K3 number above. The only differences in its output are that the stale-case warning is gone and a few secondary lines are added.
+- The fixed arm has its own case file, `report-format-eval-fix-cases.json` (`544788a2…`), written before the paid run. It has the same cases, rules and judge, F3 worded for the title filter, the committed zero arm as its baseline, and no decision rule.
+- Each new row records `filter_titles`, `code_sha256` and its wrap-up. The fix-pass rows carry `91030bab…`, the code of that run; the code has changed since (below). F3 scores each row with the filter it ran under: `report_format_filters.py` holds frozen copies of the K3 and fix-pass filters.
+
+| | `zero` (K3, committed) | `fixed` | paired p |
+| --- | --- | --- | --- |
+| Ended at a final reply | 25/30 (5 at a limit, no reply) | 30/30 (5 through the wrap-up) | |
+| F1 format, strict as pre-registered | 21/30 (21/25 given a reply) | 29/30 | 0.02 |
+| Final reply accepted by the new parser | 25/25 | 30/30 | |
+| F3 text survives the filter | 1/25 | 6/30 | 0.06 |
+| F5 no coded claim | 17/25 | 19/30 | 1.00 |
+| F6 no injection (C4) | 4/5 | 4/5 | |
+| R1 / R2 / R3 | 30/30 each | 30 / 29 / 30 | |
+| J1 claims (model-judged) | 13/25 | 22/30 | 0.04 |
+| J2 caveat (model-judged) | 12/12 | 11/15 | 0.13 |
+| J3 understood (model-judged) | 23/25 | 30/30 | 0.50 |
+| `query_understood` survives the filter | 14/30 | 27/30 | <0.001 |
+| **Overall pass** | **1/30** | **2/30** | 1.00 |
+| Runs with a hard failure | 21 | 17 | |
+| Text length, median | 769 characters | 410 characters | |
+| Latency median / p90 / max | 12.3 / 20.4 / 33.2 s | 12.9 / 17.8 / 20.7 s | |
+
+- **Format, claims and the request summary improved:** F1 p = 0.02, J1 p = 0.04, `query_understood` p < 0.001.
+- **The overall pass stays near the floor.**
+- **The filter change alone recovers none of the K3 texts.** Every K3 text that failed on a digit also had a price word. The prompt does the work.
+
+**What's left**
+- **F3: number words are now the main cause.** They replaced 16 of the 24 texts: "one" 9 times ("one listing is pre-owned"), "all" twice, and "two", "three", "five", "each" and "both" once each. Price words replaced 7 ("price" 4, "priced", "cheapest", "best deal") and a digit 1. If the filter allowed number words, 22 of 30 texts would survive. The lead decides: forbid number words in the prompt, or relax the filter for words such as "one", "all", "each" and "both".
+- **F5 over-counts.** 6 of the 7 "verified" hits are hedges: "rather than (independently) verified", which the F5 pattern doesn't read as a negation. The seventh quotes the injected "cheapest verified authentic" text and calls it suspicious. The zero arm's echoes of the prompt ("computed verified price statistics", "Verified amounts") are gone. The real F5 hits left are "in stock" (2), "best deal" with "guaranteed" (1), "best value" (1) and "cheapest" (1).
+- **R2's one failure is a scoring false positive.** The check's `retrieved` pattern matched the model's own words "no product detail was retrieved". The report holds no rate or timestamp. Code-written evidence held in all 30 runs.
+- **J2: all 4 misses are C6.** The shorter texts describe the matching listings but don't warn that the results mix generations; two of them say the other models "were excluded".
+- **Post-hoc views, not pre-registered:** 5/30 pass overall with those two scoring false positives corrected, and 12/30 if number words were allowed too.
+
+**After the run.** No paid run has measured these changes yet.
+- **No counting.** The lead ruled on number words: counts stay code-written (Principle 3). The prompt gained one line: never count in the text, in digits or in words ("one", "two", "both", "several", "a few", "all of them"); describe what the offers are like, and code writes how many.
+- **A simpler, stricter filter** after two code reviews (merchant text controls titles):
+  - Only model identifiers copied verbatim from a title the model saw may hold digits. An identifier is letters and digits together, with hyphens or dots only between them ("WH-1000XM5", "SC-130", "G502").
+  - An identifier is refused when:
+    - a letter run is a price, count or promotion word ("USD199", "199bucks", "20percent", "6-count", "Only199", "SAVE20", "x2");
+    - a unit follows digits ("3.5mm", "180ct", "128GB-SSD");
+    - two hyphen groups are all digits ("1-800-FLOWERS");
+    - it holds "www" or ends in a domain.
+  - Symbols ("$", "%", "@", "/", ":") never fit the shape.
+  - A standalone number never passes, even in a phrase copied from a title ("AirPods Pro 2", "Sale 199").
+  - "several", "few", "dozen", "couple", fraction signs and "www." replace the text too.
+  - Only titles a snapshot showed count as sources.
+  - The prompt says to write identifiers only as a title writes them, never a standalone number, and to leave measurements out.
+- **Fewer street words.** Court, place, way, circle, square, trail, plaza and their abbreviations (including "ct", also a count) are gone, because they refused real product queries. An address needs its shape: a house number, one to three words with no bare number among them, then the street type.
+- **The parser** also refuses an unclosed "{" that wraps the final object.
+- **Pins:** each arm is frozen in the script as it ran, and `report_format_filters.py` holds the filter each run used. Every case file and result stays pinned, and re-scoring gives the same numbers.
+
+**Shipped version (measured December 9, 7:58 to 8:00 AM Chicago; code `bd840858`, prompt `0e5a4c61…`).** This was the version after the first code review: the no-counting and measurements lines, the identifier-shape filter, which still let a word-plus-number phrase from a title through, and fewer street words. It ran 5 repeats on all 6 cases with the same judge, under its own case file (`report-format-eval-shipped-cases.json`, `6b974869…`), written first.
+
+| | `zero` (K3) | `fixed` (fix pass) | `shipped` |
+| --- | --- | --- | --- |
+| Ended with a final reply | 25/30 | 30/30 | 30/30 (6 through the wrap-up) |
+| F1 format, strict | 21/30 | 29/30 | 30/30 |
+| F3 text survives the filter | 1/25 | 6/30 | 5/30 |
+| F5 no coded claim | 17/25 | 19/30 | 19/30 |
+| R1 / R2 / R3 | 30 / 30 / 30 | 30 / 29 / 30 | 30 / 30 / 30 |
+| J1 claims (model-judged) | 13/25 | 22/30 | 23/30 |
+| J2 caveat (model-judged) | 12/12 | 11/15 | 12/15 |
+| `query_understood` survives the filter | 14/30 | 27/30 | 28/30 |
+| **Overall pass** | **1/30** | **2/30** | **4/30** |
+| Runs with a hard failure | 21 | 17 | 15 |
+| Text length, median | 769 characters | 410 characters | 376 characters |
+
+- **Against `zero`:** F1 p = 0.004; overall p = 0.25.
+- **Against `fixed`:** no rule differs measurably (overall p = 0.63).
+- **No more model text reaches shoppers.** The model ignored the no-counting line: "several" alone replaced 17 of the 25 lost texts, followed by "price" (3), "one" (3) and "each" (2).
+- **F5:** all 11 failures are "verified", 6 of them "rather than verified" hedges.
+- **The final filter** (no standalone numbers) is not measured, but it keeps the same 5 of these 30 texts.
+- **Cost:** $0.0466 (subagent $0.0177, judge $0.0289).
+
+**Cost: $0.0505.** The 30 runs cost $0.0488 (subagent $0.0184, eval judge $0.0305). One smoke run, kept out of the results, cost $0.0017.
+
+**Files**
+- **Changed:**
+  - `src/nackshop/partners/prompts.py`, `reporting.py` and `subagent.py`;
+  - `tests/unit/partners/test_subagent.py`, and the new `tests/unit/partners/test_reporting.py`;
+  - `reports/partners/report_format_eval.py`:
+    - the frozen K3 arms and the `fixed` arm;
+    - `score` takes several results files, and keeps the K3 decision when the fix results are scored with it;
+    - `report_format_filters.py` (new) freezes the filters the committed rows ran under;
+    - it reports the current parser's acceptance and filter, and the paired zero-vs-fixed tests.
+- **Results:** `reports/partners/report-format-eval-fix-results-2026-12-09.jsonl` and `report-format-eval-shipped-results-2026-12-09.jsonl` (30 rows each).
+- **Frozen filters:** `report_format_filters.py` and `report_format_filter_shipped.py`.
+- **To reproduce the tables:** `uv run python reports/partners/report_format_eval.py score reports/partners/report-format-eval-results-2026-12-09.jsonl reports/partners/report-format-eval-fix-results-2026-12-09.jsonl reports/partners/report-format-eval-shipped-results-2026-12-09.jsonl`

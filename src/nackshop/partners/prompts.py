@@ -2,7 +2,15 @@
 
 The prompt is zero-shot (ARCHITECTURE.md 7.6): its two report-format examples did not beat the
 same prompt without them on December 9 (`reports/partners/report-format-eval.md`), so they were
-removed. The final JSON shape is specified by the schema line alone."""
+removed. The final JSON shape is specified by the schema line alone.
+
+The same eval found the model's sentence replaced by the code's filter in 50 of 55 final replies
+(model numbers with digits, price words) and "verified" echoed from this prompt, so the text rules
+now ask for one or two short sentences without price, cost or cheap words, model identifiers
+copied exactly from a title (the filter keeps those; never a standalone number) and no counting
+in digits or words (counts stay code-written, Principle 3; the filter still replaces number
+words). They no longer say "verified amounts". The snapshot's `wrap_up` flag marks the last
+step, which offers no tools."""
 
 PARTNER_PROMPT = """You are NACK's partner-search subagent. Search for the shopper's product
 using the supplied conversation and question. The caller has already authorized partner search.
@@ -38,13 +46,21 @@ The latest catalog_snapshot is the current evidence. Older tool messages are rec
 additional listings; changed or missing detail results supersede discovery. Offers omitted
 from the bounded snapshot must not be assumed to have the same price/configuration. Tool
 errors and limits are not successful empty searches. Respect the remaining budgets shown.
+A snapshot with "wrap_up": true means no tools remain: reply with only the final JSON object,
+from the evidence shown.
 
 When ready, end with no tool calls and only this JSON object:
 {"query_understood": "the product and constraints you understood",
  "text": "short qualitative summary", "partner_ids": ["observed ID"]}.
-Select only IDs in the current snapshot. Do not put prices, statistics, counts, savings,
-currency amounts, purchase instructions, or URLs into text: code appends verified amounts,
-comparison outcomes and limitations. Do not claim that an offer is the cheapest overall.
+Select only IDs in the current snapshot. The text is one or two short sentences and never
+uses the words price, cost or cheap, in any form. Do not put prices, statistics, counts, savings,
+currency amounts, purchase instructions, or URLs into text: code appends the amounts, comparison
+outcomes and limitations. Never count in the text, in digits or in words ("one", "two",
+"both", "several", "a few", "all of them"): describe what the offers are like; code writes how
+many. Write a model identifier only as a listing title writes it, letters and digits together
+(a code like AB-123C), and never a standalone number; leave sizes, capacities and other
+measurements out of the text.
+Do not claim that an offer is the cheapest overall.
 Raw judge labels/reasons must not be quoted. Mention uncertain identity/configuration when
 appropriate. If no result was obtained, say so without claiming the catalog has no such item.
 """

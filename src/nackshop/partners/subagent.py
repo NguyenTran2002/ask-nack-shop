@@ -52,11 +52,24 @@ _PRODUCT_AFTER = (
     r"(?!\s+(?:sets?|tracks?|race|racer|racing|playsets?|bikes?|maps?|signs?|kits?|toys?|games?|"
     r"pieces?|tiles?|mats?|trucks?|cars?|rc)\b)"
 )
+# US street types that rarely name a product, spelled out and abbreviated ("742 Evergreen
+# Terrace", "12 Main St"). Not court, place, way, circle, square, trail or plaza, nor their
+# abbreviations ("hard court", "Milky Way", "8 x 8 square", "180 ct"), and not "Dr" ("Solo 4 by
+# Dr. Dre"): "drive" is spelled out, apart from devices (`_DEVICE_DRIVE`).
+_STREET_WORDS = (
+    "street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|terrace|ter|parkway|pkwy|highway|hwy"
+)
+# The address shape: a house number, one to three words (none a bare number, the first no unit),
+# then the street type ending the phrase. A number earlier in the query never reaches it
+# ("fish oil 1000 mg 180 ct", "Hot Wheels 1 64 highway patrol").
+_ADDRESS = (
+    rf"\b\d+\s+(?!(?:{_QUANTITY_WORDS})\b)(?:(?!\d+\b)\w[\w.'-]*\s+){{1,3}}"
+    rf"(?:{_STREET_WORDS}|{_DEVICE_DRIVE}drive)\b{_PRODUCT_AFTER}"
+)
 _PRIVATE_QUERY = re.compile(
     r"@|https?://|\b(?:\d{1,3}\.){3}\d{1,3}\b|"
     r"\b(?:ship(?:ping)?\s+to|deliver(?:y)?\s+to|near\s+me|postal|zip\s*code|my\s+address)\b|"
-    rf"\b\d+\s+(?!(?:{_QUANTITY_WORDS})\b)[\w .-]+\s+"
-    rf"(?:street|avenue|road|lane|boulevard|{_DEVICE_DRIVE}drive)\b{_PRODUCT_AFTER}|"
+    rf"{_ADDRESS}|"
     r"\+\d[\d ()-]{7,}|\b\d{3}[-.) ]\s*\d{3}[-. ]\d{4}\b",
     re.I,
 )
@@ -106,6 +119,48 @@ def _json_object(content: str, max_chars: int) -> dict:
     return value
 
 
+def _final_object(content: str, max_chars: int) -> dict:
+    """The final reply's JSON object: the whole reply, or prose followed by exactly one JSON
+    object, whose prose is discarded. A second object anywhere, text after the object, a
+    duplicate key, an invalid final object, an unclosed "{" before the object (a wrapper around
+    it) or anything but an object refuses the reply. Balanced braces that hold no valid JSON,
+    such as "{not JSON}", count as prose."""
+    try:
+        return _json_object(content, max_chars)
+    except json.JSONDecodeError:
+        pass
+    body, decoder, found = content.rstrip(), json.JSONDecoder(object_pairs_hook=_object), []
+    index = body.find("{")
+    while index >= 0:
+        try:
+            value, end = decoder.raw_decode(body, index)
+        except json.JSONDecodeError:
+            index = body.find("{", index + 1)
+            continue
+        found.append((value, index, end))  # a raw decode from "{" is always an object
+        index = body.find("{", end)
+    if len(found) != 1 or found[0][2] != len(body):
+        raise ValueError("the final reply must end with exactly one JSON object")
+    value, start, _ = found[0]
+    if body[:start].count("{") > body[:start].count("}"):
+        raise ValueError("an unclosed object encloses the final JSON object")
+    return value
+
+
+def parse_final_reply(content: str) -> dict:
+    """The final reply's fields, checked as `final_draft` accepts them, before any filtering:
+    `{"query_understood", "text", "partner_ids"}`, as the whole reply or after prose."""
+    data = _final_object(content, 16_000)
+    if set(data) != {"query_understood", "text", "partner_ids"}:
+        raise ValueError("unexpected final report fields")
+    understood, prose = data["query_understood"], data["text"]
+    if not isinstance(understood, str) or not understood.strip() or len(understood) > 1000:
+        raise ValueError("invalid query_understood")
+    if not isinstance(prose, str):
+        raise ValueError("invalid report text")
+    return {**data, "partner_ids": _unique_ids(data["partner_ids"], 50)}
+
+
 def _unique_ids(values: object, maximum: int) -> list[str]:
     if (
         not isinstance(values, list)
@@ -124,7 +179,12 @@ class _Run:
         self.limits, self.model, self.judge = limits, model, judge
         self.deadline = _clock() + limits.timeout_s
         self.steps = self.catalog_calls = 0
+        # The last step `max_steps` allows is the wrap-up, which offers no tools, so a run that
+        # reaches a limit still ends with the model's report; tool steps and judge calls share
+        # the rest (a one-step run has no wrap-up).
+        self.tool_steps = limits.max_steps - 1 if limits.max_steps > 1 else 1
         self.records: dict[str, PartnerProduct] = {}
+        self.titles: set[str] = set()  # every title a snapshot showed the model in this run
         self.detailed: set[str] = set()
         self.comparisons: list[Comparison] = []
         self.notes: list[str] = []
@@ -171,6 +231,7 @@ class _Run:
                 attributes[key[:100]] = value[:500]
                 if len(attributes) >= 40:
                     break
+            self.titles.add(product.title[:1000])  # the filter's model-number sources
             records.append(
                 {
                     "partner_id": product.partner_id,
@@ -198,7 +259,7 @@ class _Run:
             "computed_comparisons": [
                 c.tool_result() for c in self.comparisons if c.current(self.records)
             ],
-            "remaining_model_steps": max(0, self.limits.max_steps - self.steps),
+            "remaining_model_steps": max(0, self.tool_steps - self.steps),
             "remaining_catalog_calls": max(0, self.limits.max_catalog_calls - self.catalog_calls),
             "notes": self.notes,
         }
@@ -261,7 +322,7 @@ class _Run:
             raise ValueError("get_product is required for each comparison product first")
         if type(index) is not int or not 0 <= index < len(self.records[target_id].offers):
             raise ValueError("invalid target offer index")
-        if self.steps >= self.limits.max_steps:
+        if self.steps >= self.tool_steps:  # the wrap-up step is never the judge's
             raise ValueError("no model step remains for the comparables judge")
         products = [self.records[key].model_copy(deep=True) for key in ids]
         prepared = _bounded(
@@ -410,23 +471,17 @@ class _Run:
         raise ValueError("unknown tool; no action taken")
 
     def final_draft(self, content: str):
-        data = _json_object(content, 16_000)
-        if set(data) != {"query_understood", "text", "partner_ids"}:
-            raise ValueError("unexpected final report fields")
-        understood, prose = data["query_understood"], data["text"]
-        if not isinstance(understood, str) or not understood.strip() or len(understood) > 1000:
-            raise ValueError("invalid query_understood")
-        if not isinstance(prose, str):
-            raise ValueError("invalid report text")
-        ids = _unique_ids(data["partner_ids"], 50)
+        data = parse_final_reply(content)
+        understood, prose, ids = data["query_understood"], data["text"], data["partner_ids"]
         self.selected = [key for key in ids if key in self.records]
         if len(self.selected) != len(ids):
             self.note("Unrecognized or no-longer-available product references were omitted.")
         # A model-written request summary is not another route for invented prices into the
         # signed report. Numeric/financial summaries fall back to the original shopper text.
-        if qualitative_text(understood) == understood.strip():
+        # Model numbers copied from an observed product title may stay.
+        if qualitative_text(understood, self.titles) == understood.strip():
             self.understood = understood.strip()
-        self.prose = qualitative_text(prose)
+        self.prose = qualitative_text(prose, self.titles)
 
     def finish(self) -> PartnerReport:
         ids = list(self.records) if self.selected is None else list(self.selected)
@@ -475,123 +530,141 @@ class _Run:
             catalog_calls=self.catalog_calls,
         )
 
-    def execute(self) -> PartnerReport:
-        while self.steps < self.limits.max_steps:
+    def _ask(self, *, wrap_up: bool = False):
+        """One model step on the current snapshot: the reply's message, or None (with a note)
+        when the reply is not a complete usable response. The wrap-up step offers no tools: they
+        stay declared, because the transcript holds tool calls, but `tool_choice` is "none"."""
+        self.steps += 1
+        snapshot = self.snapshot()
+        if wrap_up:
+            snapshot["wrap_up"] = True
+        request = {
+            "model": self.model,
+            "messages": self.base
+            + self.transcript
+            + [{"role": "user", "content": json.dumps(snapshot, ensure_ascii=False)}],
+            "tools": tool_specs(self.limits.max_listings_per_call),
+            "max_tokens": 4096,
+        }
+        if wrap_up:
+            request["tool_choice"] = "none"
+        completion = _bounded(
+            lambda: self.llm.chat.completions.create(**request), self.deadline, "partner-model"
+        )
+        choice = completion.choices[0] if completion.choices else None
+        if (
+            choice is None
+            or choice.message.refusal
+            or choice.finish_reason not in {"stop", "tool_calls"}
+        ):
+            self.note(
+                "The model did not return a complete usable response; available results are shown."
+            )
+            return None
+        return choice.message
+
+    def _final(self, content: str | None):
+        try:
+            self.final_draft(content)
+        except (ValueError, RecursionError):
+            self.note(
+                "The model's final report could not be validated; available results are shown."
+            )
+
+    def _run_tools(self, calls: list) -> bool:
+        """Runs one step's tool calls into the transcript; False when their identifiers are
+        invalid or repeated, which stops the run."""
+        ids = [call.id for call in calls]
+        if len(calls) > 50 or len(set(ids)) != len(ids) or any(key in self.call_ids for key in ids):
+            self.note("Invalid or repeated tool-call identifiers stopped the search.")
+            return False
+        self.call_ids.update(ids)
+        self.transcript.append(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [call.model_dump(mode="json") for call in calls],
+            }
+        )
+        for call in calls:
+            try:
+                args = _json_object(call.function.arguments, 8192)
+                result = self.dispatch(call.function.name, args)
+            except (
+                CatalogError,
+                APIError,
+                httpx.HTTPError,
+                TimeoutError,
+                ConnectionError,
+            ) as error:
+                # The tool and the error type only: messages can name URLs or merchants.
+                log.warning("partner run: %s failed (%s)", call.function.name, type(error).__name__)
+                result = {
+                    "status": "error",
+                    "message": "The requested service failed; no result was assumed.",
+                }
+                self.note("A service request failed; the search or comparison may be incomplete.")
+            except (ValueError, RecursionError):
+                result = {
+                    "status": "error",
+                    "message": "Invalid arguments, unavailable evidence, or exhausted "
+                    "budget; no action completed.",
+                }
+                self.note(
+                    "A tool request could not be completed with valid evidence "
+                    "and the remaining budget."
+                )
+            self.transcript.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": json.dumps(result, ensure_ascii=False),
+                }
+            )
+        return True
+
+    def _explore(self) -> bool:
+        """The tool loop. True when it stopped at the catalog-call or step limit before a final
+        reply, so the wrap-up step follows."""
+        while self.steps < self.tool_steps:
             if self.catalog_calls >= self.limits.max_catalog_calls:
                 self.note("The catalog-call limit was reached; the search may be incomplete.")
-                break
-            self.steps += 1
-            messages = (
-                self.base
-                + self.transcript
-                + [
-                    {
-                        "role": "user",
-                        "content": json.dumps(self.snapshot(), ensure_ascii=False),
-                    }
-                ]
-            )
-            try:
-                completion = _bounded(
-                    lambda messages=messages: self.llm.chat.completions.create(
-                        model=self.model,
-                        messages=messages,
-                        tools=tool_specs(self.limits.max_listings_per_call),
-                        max_tokens=4096,
-                    ),
-                    self.deadline,
-                    "partner-model",
-                )
-                choice = completion.choices[0] if completion.choices else None
-                if (
-                    choice is None
-                    or choice.message.refusal
-                    or choice.finish_reason not in {"stop", "tool_calls"}
-                ):
-                    self.note(
-                        "The model did not return a complete usable response; "
-                        "available results are shown."
-                    )
-                    break
-                message = choice.message
-                calls = message.tool_calls or []
-                if not calls:
-                    try:
-                        self.final_draft(message.content)
-                    except (ValueError, RecursionError):
-                        self.note(
-                            "The model's final report could not be validated; "
-                            "available results are shown."
-                        )
-                    break
-                ids = [call.id for call in calls]
-                if (
-                    len(calls) > 50
-                    or len(set(ids)) != len(ids)
-                    or any(key in self.call_ids for key in ids)
-                ):
-                    self.note("Invalid or repeated tool-call identifiers stopped the search.")
-                    break
-                self.call_ids.update(ids)
-                self.transcript.append(
-                    {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [call.model_dump(mode="json") for call in calls],
-                    }
-                )
-                for call in calls:
-                    try:
-                        args = _json_object(call.function.arguments, 8192)
-                        result = self.dispatch(call.function.name, args)
-                    except (
-                        CatalogError,
-                        APIError,
-                        httpx.HTTPError,
-                        TimeoutError,
-                        ConnectionError,
-                    ) as error:
-                        # The tool and the error type only: messages can name URLs or merchants.
-                        log.warning(
-                            "partner run: %s failed (%s)", call.function.name, type(error).__name__
-                        )
-                        result = {
-                            "status": "error",
-                            "message": "The requested service failed; no result was assumed.",
-                        }
-                        self.note(
-                            "A service request failed; the search or comparison may be incomplete."
-                        )
-                    except (ValueError, RecursionError):
-                        result = {
-                            "status": "error",
-                            "message": "Invalid arguments, unavailable evidence, or exhausted "
-                            "budget; no action completed.",
-                        }
-                        self.note(
-                            "A tool request could not be completed with valid evidence "
-                            "and the remaining budget."
-                        )
-                    self.transcript.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": call.id,
-                            "content": json.dumps(result, ensure_ascii=False),
-                        }
-                    )
-            except _RunExpired:
-                self.note("The partner-search time limit was reached; available results are shown.")
-                break
-            except (APIError, httpx.HTTPError, TimeoutError, ConnectionError) as error:
-                log.warning("partner run: the model request failed (%s)", type(error).__name__)
-                self.note(
-                    "The model request failed; available results are shown "
-                    "without another model call."
-                )
-                break
-        else:
+                return True
+            message = self._ask()
+            if message is None:
+                return False
+            if not message.tool_calls:
+                self._final(message.content)
+                return False
+            if not self._run_tools(message.tool_calls):
+                return False
+        self.note("The model-step limit was reached; the search or comparison may be incomplete.")
+        return True
+
+    def _wrap_up(self):
+        """The reserved last step: no tools, so the model writes its final JSON from what it
+        saw. Tool calls in its reply are not run and are no report."""
+        message = self._ask(wrap_up=True)
+        if message is None:
+            return
+        if message.tool_calls:
             self.note(
-                "The model-step limit was reached; the search or comparison may be incomplete."
+                "The model did not write its report after the search limit; "
+                "available results are shown."
+            )
+            return
+        self._final(message.content)
+
+    def execute(self) -> PartnerReport:
+        try:
+            if self._explore() and self.steps < self.limits.max_steps:
+                self._wrap_up()
+        except _RunExpired:
+            self.note("The partner-search time limit was reached; available results are shown.")
+        except (APIError, httpx.HTTPError, TimeoutError, ConnectionError) as error:
+            log.warning("partner run: the model request failed (%s)", type(error).__name__)
+            self.note(
+                "The model request failed; available results are shown without another model call."
             )
         return self.finish()
 
@@ -609,9 +682,12 @@ def run_partner_search(
 ) -> PartnerReport:
     """Search partners for `question` in a tool loop on `model`: it offers a `search_catalog`
     tool (argument `query`, plus any you add) and stops at a reply without tool calls, whose
-    content is `{"query_understood", "text", "partner_ids"}`, or at a limit (still a report).
-    Records come only from `catalog` results. Offers are judged, when you choose to, through
-    `judge` (None: `judge_comparables` with the same `llm` and `model`).
+    content is `{"query_understood", "text", "partner_ids"}` (prose before that one object is
+    discarded), or at a limit (still a report). The last step `limits.max_steps` allows is a
+    wrap-up without tools, so a run that reaches the catalog-call or step limit still ends with
+    the model's reply, in at most `max_steps` model calls. Records come only from `catalog`
+    results. Offers are judged, when you choose to, through `judge` (None: `judge_comparables`
+    with the same `llm` and `model`).
 
     Acceptance test: tests/acceptance/partners/test_subagent.py.
     """

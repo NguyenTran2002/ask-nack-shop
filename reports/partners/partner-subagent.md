@@ -77,7 +77,8 @@ text still require live-model evaluation. No buyer fields are added to catalog o
 
 - The supplied `max_steps` counts exploration requests and each comparison judge invocation.
   The supplied `max_catalog_calls` counts attempted search/get calls, including failures and
-  timeouts. No extra model wrap-up or automatic retry occurs after an exhausted budget.
+  timeouts. The last step `max_steps` allows is a wrap-up without tools, so a run that
+  reaches a limit still ends with the model's report; no automatic retry occurs.
 - `max_listings_per_call` bounds stored product groups, offer rows in each current model
   snapshot, and judge candidates (never above 50). Tool replies are receipts; the latest
   snapshot replaces previous product evidence instead of accumulating old offer payloads.
