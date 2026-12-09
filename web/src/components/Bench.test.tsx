@@ -233,9 +233,9 @@ describe("the bench", () => {
   test("ask_partners shows its request as a slip and its summary", () => {
     render(<Bench steps={stepsOf(play(askPartnersTurn(), 4))} />);
     expect(row(0).querySelector(".t-slip")!.textContent).toBe("a blue kids helmet");
-    // After a request slip, three merchants fit the row, then "+N".
-    expect(all(row(0), ".shop:not(.ghost)").map((s) => s.textContent)).toEqual(["Skate Supply Co", "Second Lap Sports", "Ramp Life"]);
-    expect(row(0).querySelector(".t-more")!.textContent).toBe("+2");
+    // After a request slip, two merchants fit the row beside the caption, then "+N".
+    expect(all(row(0), ".shop:not(.ghost)").map((s) => s.textContent)).toEqual(["Skate Supply Co", "Second Lap Sports"]);
+    expect(row(0).querySelector(".t-more")!.textContent).toBe("+3");
     expect(note(row(0))).toBe("3 partner products found");
   });
 

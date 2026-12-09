@@ -1,14 +1,22 @@
-// What NACK did for an answer, folded into "N steps" once it is done: open, each step's label, and for a tool call
-// the call itself and its result in small monospace (the transparent layer). Never cost or tokens.
+// What NACK did for an answer, folded into "N steps" once it is done. Open, each step in its words (its label), and under
+// them the very piece the bench drew for it while NACK worked (StepVisual.tsx), at rest: a record, not a replay. A step
+// the bench drew nothing for (a repair round) is its words alone. Never cost or tokens.
 import { useId, useState, type CSSProperties } from "react";
-import { formatArgs, stepLabel, stepsCount } from "../format";
+import { stepLabel, stepsCount } from "../format";
 import type { Step } from "../state/conversation";
+import { drawnIndex, resultWords } from "../tools";
+import { StepVisual } from "./StepVisual";
 
-export interface StepsProps { steps: Step[]; initiallyOpen?: boolean }
+export interface StepsProps {
+  steps: Step[]; initiallyOpen?: boolean;
+  /** The shopper's photo for this turn (its slip's preview), for a search by photo, as the bench showed it. */
+  photo?: string;
+}
 
-export function Steps({ steps, initiallyOpen = false }: StepsProps) {
+export function Steps({ steps, initiallyOpen = false, photo }: StepsProps) {
   const [open, setOpen] = useState(initiallyOpen);
   const bodyId = useId();
+  const drawn = drawnIndex(steps); // the bench's own rule and index for each row (tools.ts)
   return (
     <div className={open ? "steps open" : "steps"}>
       <button type="button" className="steps-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
@@ -20,13 +28,18 @@ export function Steps({ steps, initiallyOpen = false }: StepsProps) {
       {/* Folded, the list is still laid out (its row animates from 0fr), so `inert` keeps it from readers and focus. */}
       <div className="steps-body" id={bodyId} inert={!open}>
         <ol className="steps-list">
-          {steps.map((step, i) => (
-            <li key={i} style={{ "--i": i } as CSSProperties}>
-              <span className="s-label">{stepLabel(step.label)}</span>
-              {step.tool && <code className="s-call">{formatArgs(step.tool, step.args ?? {})}</code>}
-              {step.tool && step.summary && <span className="s-result">→{"\u00a0"}{step.summary}</span>}
-            </li>
-          ))}
+          {steps.map((step, i) => {
+            // The row draws its result for the eye; readers get it here in words, after the step's own (a calculation as
+            // its figures and result, as drawn).
+            const result = resultWords(step);
+            return (
+              <li key={i} style={{ "--i": i } as CSSProperties}>
+                <span className="s-label">{stepLabel(step.label)}</span>
+                {result && <span className="visually-hidden">: {result}</span>}
+                {drawn[i] !== null && <StepVisual step={step} index={drawn[i]!} photo={photo} settled />}
+              </li>
+            );
+          })}
         </ol>
       </div>
     </div>

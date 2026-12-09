@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
-  COLOR_PROVENANCE, COLOR_SWATCH, colorNote, conditionLabel, formatArgs, formatMoney, linePrice, lineSource,
+  COLOR_PROVENANCE, COLOR_SWATCH, colorNote, conditionLabel, formatMoney, linePrice, lineSource,
   priceText, priceYear, rangeLabel, safeHref, stepLabel, stepsCount, totalNote, visibleCards, workingLabel,
 } from "./format";
 import type { CartLine, Color, ProductCard } from "./api/types";
@@ -71,22 +71,6 @@ describe("format", () => {
   test("stepsCount", () => {
     expect(stepsCount(1)).toBe("1 step");
     expect(stepsCount(4)).toBe("4 steps");
-  });
-
-  test("formatArgs writes a compact call and cuts long ones", () => {
-    expect(formatArgs("search", { text: "skateboard helmet", filters: { price_max: 40 } }))
-      .toBe('search(text: "skateboard helmet", filters: {"price_max":40})');
-    expect(formatArgs("load_page", {})).toBe("load_page()");
-    const long = formatArgs("search", { text: "x".repeat(500) });
-    expect(long.length).toBeLessThanOrEqual(160);
-    expect(long.endsWith("…")).toBe(true);
-    // a cut that would land between the halves of a surrogate pair drops the whole pair
-    for (const pad of [0, 1]) {
-      const emoji = formatArgs("s", { t: "a".repeat(140 + pad) + "😀".repeat(20) });
-      expect(emoji.length).toBeLessThanOrEqual(160);
-      expect(emoji).not.toMatch(/[\uD800-\uDBFF]…$/);
-      expect(emoji).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
-    }
   });
 
   test("visibleCards shows six and counts the rest", () => {

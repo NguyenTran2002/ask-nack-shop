@@ -17,6 +17,9 @@ export interface Step {
   /** and for a cart call, its product's line in the cart it changed (null: no line for it), the line as it was before
    *  the change when the change took it out (`lineGone`). */
   line?: CartLine | null; lineGone?: boolean;
+  /** A call made together with its neighbour: the step started while the call before it was still running (the live API
+   *  sends all of a model step's calls at once, then their results). Every step of such a batch is marked. */
+  together?: boolean;
 }
 /** The conversation as it was when a turn was sent: what a failed turn puts back. The token and the partners flag go back
  *  with the report and cart, since the API may send `state` before failing, and the next request's token must be the one
@@ -81,6 +84,14 @@ function fail(conv: Conversation, turn: Turn, error: { code: UiErrorCode; messag
   return empty && next.sheet.open ? { ...next, sheet: { ...next.sheet, open: false } } : next;
 }
 
+/** Add a step: one that starts while the call before it is still running is a call made together with it, so both are
+ *  marked `together` (the bench words every row of a batch, Bench.tsx). */
+function addStep(steps: Step[], next: Step): Step[] {
+  const last = steps.at(-1);
+  if (!last || last.callId === undefined || last.done) return [...steps, next];
+  return [...steps.slice(0, -1), { ...last, together: true }, { ...next, together: true }];
+}
+
 /** Change the last step `pick` chooses, if there is one. */
 function changeLast(steps: Step[], pick: (s: Step) => boolean, fn: (s: Step) => Step): Step[] {
   let at = -1;
@@ -110,14 +121,14 @@ const byNack = (tab: SheetTab, conv: Conversation): Pick<Conversation, "sheet" |
 function applyEvent(conv: Conversation, turn: Turn, event: ApiEvent): Conversation {
   switch (event.type) {
     case "step":
-      return change(conv, turn.id, (t) => ({ ...t, steps: [...t.steps, { label: event.label, done: false }] }));
+      return change(conv, turn.id, (t) => ({ ...t, steps: addStep(t.steps, { label: event.label, done: false }) }));
     case "tool_call":
       return change(conv, turn.id, (t) => {
         const last = t.steps.at(-1);
         const call = { callId: event.call_id, tool: event.name, args: event.arguments };
         return last && last.callId === undefined
           ? { ...t, steps: [...t.steps.slice(0, -1), { ...last, ...call }] }
-          : { ...t, steps: [...t.steps, { label: event.name, ...call, done: false }] };
+          : { ...t, steps: addStep(t.steps, { label: event.name, ...call, done: false }) };
       });
     case "tool_result":
       return change(conv, turn.id, (t) => ({

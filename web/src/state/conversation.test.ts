@@ -58,10 +58,35 @@ describe("the reducer", () => {
       { type: "tool_result", call_id: "b", name: "price_stats", summary: "3 comparable listings", product_ids: [] },
       { type: "tool_result", call_id: "a", name: "search", summary: "2 products found", product_ids: [] },
     ]);
+    // B started while A was still running: calls made together, both marked.
     expect(c.turns[0].steps).toEqual([
-      { label: "A", callId: "a", tool: "search", args: { text: "x" }, summary: "2 products found", done: true },
-      { label: "B", callId: "b", tool: "price_stats", args: { product_id: "P" }, summary: "3 comparable listings", done: true },
+      { label: "A", callId: "a", tool: "search", args: { text: "x" }, summary: "2 products found", done: true, together: true },
+      { label: "B", callId: "b", tool: "price_stats", args: { product_id: "P" }, summary: "3 comparable listings", done: true, together: true },
     ]);
+  });
+
+  test("calls made together are marked; a step after the calls before it have answered, or after a step without a call, is not", () => {
+    const c = play(sent, "t1", [
+      { type: "step", label: "A" },
+      { type: "tool_call", call_id: "a", name: "search", arguments: {} },
+      { type: "tool_result", call_id: "a", name: "search", summary: "2 products found", product_ids: [] },
+      { type: "step", label: "B" },                                   // one call at a time: A had answered
+      { type: "tool_call", call_id: "b", name: "get_products", arguments: {} },
+      { type: "step", label: "C" },                                   // made together with B
+      { type: "tool_call", call_id: "c", name: "price_stats", arguments: {} },
+      { type: "step", label: "D" },                                   // and with C
+      { type: "tool_call", call_id: "d", name: "price_stats", arguments: {} },
+      { type: "tool_result", call_id: "b", name: "get_products", summary: "1 listing read", product_ids: [] },
+      { type: "tool_result", call_id: "c", name: "price_stats", summary: "3 comparable listings", product_ids: [] },
+      { type: "tool_result", call_id: "d", name: "price_stats", summary: "3 comparable listings", product_ids: [] },
+      { type: "step", label: "Double-checking the numbers and sources" },
+    ]);
+    expect(c.turns[0].steps.map((s) => [s.label, s.together ?? false])).toEqual([
+      ["A", false], ["B", true], ["C", true], ["D", true], ["Double-checking the numbers and sources", false],
+    ]);
+    // The Partners button's search has no call to wait on: a step after it is not part of a batch.
+    const p = play(send(initialConversation, "p", "partners"), "p", [{ type: "step", label: "Searching partner merchants" }, { type: "step", label: "X" }]);
+    expect(p.turns[0].steps.map((s) => s.together ?? false)).toEqual([false, false]);
   });
 
   test("a tool call with no open step pushes a step labelled with the tool name", () => {

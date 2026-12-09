@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { Step } from "./state/conversation";
 import {
-  benchSteps, calcFigures, calcResult, convertFigures, convertResult, facetSlip, merchantsOf, searchSlip, summaryCount, toolKind,
+  benchSteps, calcFigures, calcResult, convertFigures, convertResult, drawn, drawnIndex, facetSlip, merchantsOf, resultWords, searchSlip,
+  summaryCount, toolKind,
 } from "./tools";
 
 const tool = (name: string, over: Partial<Step> = {}): Step => ({ label: name, callId: name, tool: name, args: {}, done: false, ...over });
@@ -26,6 +27,17 @@ describe("toolKind", () => {
       tool("search"), tool("calculate"),
     ];
     expect(benchSteps(steps).map((s) => s.tool ?? s.label)).toEqual(["Searching partner merchants", "search", "calculate"]);
+  });
+
+  test("one rule for which steps get a row: drawnIndex gives each drawn step its place in benchSteps, the rest null", () => {
+    const steps: Step[] = [
+      { label: "Double-checking the numbers and sources", done: true },
+      tool("search"), { label: "Searching partner merchants", done: true }, { label: "Repair", done: true }, tool("lookup_weather"),
+    ];
+    const index = drawnIndex(steps);
+    expect(index).toEqual([null, 0, 1, null, 2]);
+    expect(steps.filter(drawn)).toEqual(benchSteps(steps));
+    expect(steps.map((s, i) => (index[i] === null ? null : benchSteps(steps)[index[i]!]))).toEqual(steps.map((s) => (drawn(s) ? s : null)));
   });
 });
 
@@ -100,5 +112,16 @@ describe("slips", () => {
     const record = (merchants: string[]) => ({ partner_id: "p", title: "t", image_url: null, offers: merchants.map(offer), attributes: {}, source: "shopify" as const });
     const report = { query_understood: "", text: "", created_at: "", catalog_calls: 0, records: [record(["A", "B"]), record(["B", "C"]), record([])] };
     expect(merchantsOf(report)).toEqual(["A", "B", "C"]);
+  });
+});
+
+describe("resultWords", () => {
+  test("a calculation reads as its figures and result; anything else, a refused calculation too, as its summary", () => {
+    expect(resultWords(tool("calculate", { args: { op: "difference", values: [41.92, 33.81] }, summary: "Result: 8.11" }))).toBe("41.92 − 33.81 = 8.11");
+    expect(resultWords(tool("calculate", { args: { op: "mean", values: [12, 15, 18] }, summary: "Result: 15" }))).toBe("mean of 12, 15, 18 = 15");
+    expect(resultWords(tool("calculate", { args: { op: "ratio", values: [3, 0] }, summary: "ratio cannot divide by zero" }))).toBe("ratio cannot divide by zero");
+    expect(resultWords(tool("convert_units", { summary: "22 in = 55.88 cm" }))).toBe("22 in = 55.88 cm");
+    expect(resultWords(tool("search", { summary: "6 products found" }))).toBe("6 products found");
+    expect(resultWords({ label: "Double-checking the numbers and sources", done: true })).toBeUndefined();
   });
 });

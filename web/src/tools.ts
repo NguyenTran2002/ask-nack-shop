@@ -26,7 +26,18 @@ export function toolKind(step: Step): ToolKind | null {
   return Object.hasOwn(KINDS, step.tool) ? KINDS[step.tool] : "other";
 }
 
-export const benchSteps = (steps: Step[]): Step[] => steps.filter((s) => toolKind(s) !== null);
+/** Whether a step gets a row of pieces, on the bench and in the opened steps alike: one with a visual. */
+export const drawn = (step: Step): boolean => toolKind(step) !== null;
+
+/** The steps the bench draws, in order: each one's place here is its row's index (its tilt and torn edges). */
+export const benchSteps = (steps: Step[]): Step[] => steps.filter(drawn);
+
+/** Each step's place among the drawn ones (its index in `benchSteps`), or null for a step drawn with words alone: the
+ *  opened steps give each row the index the bench gave it, so a step keeps its tilt and torn edges. */
+export function drawnIndex(steps: Step[]): (number | null)[] {
+  let next = 0;
+  return steps.map((s) => (drawn(s) ? next++ : null));
+}
 
 /** The count a summary starts with ("6 products found" → 6, "No products found" → 0), or null when it starts with none
  *  (a result, a refusal written for the model). */
@@ -115,4 +126,19 @@ export function convertResult(summary: string | undefined): string | null {
 /** The merchants a partner report found, once each, in the report's order. */
 export function merchantsOf(report: PartnerReport): string[] {
   return [...new Set(report.records.flatMap((r) => r.offers.map((o) => o.merchant)))];
+}
+
+/** A calculation's figures as one line of text: "41.92 − 33.81", "mean of 12, 15, 18" (a comma hugs the number before). */
+const figuresText = (figures: Figure[]): string => figures.map((f, i) => (i === 0 || f.kind === "s" ? f.text : ` ${f.text}`)).join("");
+
+/** A step's result in words for readers, where the page draws it for the eye (the opened steps): a calculation as its
+ *  figures and result ("41.92 − 33.81 = 8.11"), as drawn, rather than its bare summary ("Result: 8.11"); anything else
+ *  (a refused calculation included) as its summary. */
+export function resultWords(step: Step): string | undefined {
+  if (step.tool === "calculate") {
+    const figures = calcFigures(step.args ?? {});
+    const result = calcResult(step.summary);
+    if (figures && result !== null) return `${figuresText(figures)} = ${result}`;
+  }
+  return step.summary;
 }

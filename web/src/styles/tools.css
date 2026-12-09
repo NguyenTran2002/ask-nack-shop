@@ -1,10 +1,11 @@
-/* The bench (Bench.tsx): while NACK works, each tool call lays its own piece on the page under the working line, a
+/* A step's pieces (StepVisual.tsx), on the bench (Bench.tsx) while NACK works and at rest in the opened steps (Steps.tsx)
+   once the answer is in. While NACK works, each tool call lays its own piece on the page under the working line, a
    smaller rehearsal of the answer's tags (about a fifth of their scale). Rows are 60 px tall, 14 px apart (a 74 px
    pitch), at most four (282 px); their pieces start where the working line's words do (25 px). Nothing reaches the
    answer's 21 px, and the heaviest text is exactly the tag's price (19 px Mincho 600). Full ink only for slip text and
    results; everything else ink2 or ink3; the one accent only on the drops, the thread, the seeking and visiting drops and
-   "2023 range". Every motion here moves transform and opacity only (aside from the soak's blur on small text and the
-   fill of a 7 px drop), with the look spec's easings; paper keeps a still shadow no deeper than the paper's, and
+   "2023 range". Every motion here moves transform and opacity only (aside from the soak's blur on small text, the halo
+   of words inking in, and the fill of a 7 px drop), with the look spec's easings; paper keeps a still shadow no deeper than the paper's, and
    nothing blends while it moves. Every loop runs on the compositor: a still screen with all of them running repaints
    nothing. */
 
@@ -12,9 +13,14 @@
    Its height follows its rows up to four; past four, the list slides up inside it. */
 .bench { --pitch: 74px; position: relative; height: calc(var(--rows) * var(--pitch) - 14px); margin-top: 16px; }
 .bench-list { transform: translateY(calc(var(--off) * var(--pitch) * -1)); transition: transform .8s var(--soak); }
-.tool { position: relative; display: flex; align-items: center; gap: 14px; height: 60px; padding-left: 25px; white-space: nowrap; }
-.tool + .tool { margin-top: 14px; }
-.tool.gone { opacity: 0; transition: opacity .35s var(--soak); }
+/* A row of pieces, wherever it is drawn; the bench indents it to the working line's words and strings it on its thread. */
+.tool { position: relative; display: flex; align-items: center; gap: 14px; height: 60px; white-space: nowrap; }
+.bench .tool { padding-left: 25px; }
+.bench .tool + .tool { margin-top: calc(var(--pitch) - 60px); } /* 14 px; narrow windows widen the pitch (narrow.css) */
+.bench .tool.gone { opacity: 0; transition: opacity .35s var(--soak); }
+/* The Partners button's search opens its turn, words and row together: on a later turn both wait the .3 s the slip waits
+   for the scroll (thread.css), so the row never shows before its words. */
+.turn + .turn .bench:not(.leaving) .tool[data-opening] { animation: appear .5s var(--soak) .3s backwards; }
 
 /* Past four rows the old rows slip up and fade out under the bench's top edge (a 12 px mask), never through the working
    line. The view reaches past the bench at the sides and below (negative margins, matching padding), so only its top
@@ -31,19 +37,21 @@
 /* The thread, exactly the open steps list's: each row hangs on a 7 px drop of verdigris, strung by a hairline at .35 to
    the drop above it (the first to the working line's own). A row still running has a hollow drop; a finished one is
    filled. The thread draws down to each new drop as its row arrives. */
-.tool::before { content: ""; position: absolute; left: 3px; top: 26.5px; width: 7px; height: 7px; border-radius: 48% 52% 50% 50%;
+.bench .tool::before { content: ""; position: absolute; left: 3px; top: 26.5px; width: 7px; height: 7px; border-radius: 48% 52% 50% 50%;
   background-color: var(--paper); box-shadow: inset 0 0 0 1px var(--accent); transition: background-color .6s var(--soak);
   animation: soak .6s var(--soak) backwards; }
-.tool[data-state="done"]::before { background-color: var(--accent); }
-.tool::after { content: ""; position: absolute; left: 6px; bottom: calc(100% - 23.5px); width: 1px; height: 61px; background: var(--accent);
+.bench .tool[data-state="done"]::before { background-color: var(--accent); }
+.bench .tool::after { content: ""; position: absolute; left: 6px; bottom: calc(100% - 23.5px); width: 1px; height: calc(var(--pitch) - 13px); background: var(--accent);
   opacity: .35; transform-origin: top; animation: draw-down .6s var(--soak) backwards; }
-.tool:first-child::after { height: 47.5px; }
+.bench .tool:first-child::after { height: 47.5px; }
 
-/* The words a result came back with, after its pieces have landed: up to two lines in whatever room the row's pieces
-   leave (a row is 60 px tall), then an ellipsis. "+N" for what a row has no room to draw. */
+/* The words a result came back with: up to two lines in whatever room the row's pieces leave (a row is 60 px tall), then
+   an ellipsis. They come with the result's pieces, legible in the frame the first piece starts to land (`ink-in`: words
+   from their first frame, a halo settling into them), never waiting for the pieces to finish. "+N" for what a row has no
+   room to draw. */
 .t-note { min-width: 0; max-width: 280px; overflow: hidden; white-space: normal; text-wrap: pretty; display: -webkit-box;
   -webkit-box-orient: vertical; -webkit-line-clamp: 2; font: 400 13px/1.3 var(--sans); color: var(--ink2);
-  animation: soak .6s var(--soak) var(--note-delay, 0ms) backwards; }
+  animation: ink-in 1.1s var(--soak) backwards; }
 .t-more { flex: none; align-self: center; margin-left: 2px; font: 500 12.5px/1 var(--sans); color: var(--ink3);
   animation: soak .6s var(--soak) .45s backwards; }
 
@@ -134,6 +142,12 @@
 .shop.ghost.still { animation: settle-rest .9s var(--soak) calc(var(--k) * 80ms) backwards; }
 .hop { position: absolute; left: 24px; top: -11px; width: 8px; height: 8px; border-radius: 48% 52% 50% 50%; background: var(--accent);
   animation: soak .6s var(--soak) .3s backwards, hop 3s var(--soak) .6s infinite; }
+/* A crowded partner row (a long request and long merchant names): on the bench, whose rows keep one line, the slips give
+   way with their own ellipses before the caption does, so its words are never cut; the opened steps wrap the caption
+   under the slips instead (thread.css). */
+.tool[data-kind="partners"] .t-slip, .tool[data-kind="partners"] .shops { flex: 0 1 auto; min-width: 72px; }
+.tool[data-kind="partners"] .shop { flex: 0 1 auto; min-width: 40px; }
+.tool[data-kind="partners"] .t-note { flex: none; }
 
 /* A cart call: a cart slip (46 × 46), and the product's line on a slip of one fixed size (300 × 50) in both states:
    blank paper until the cart comes back, then the line's photo in a white mount (as the question's), its title, and the
@@ -158,7 +172,7 @@
 .ls-photo img[data-loaded] { animation: appear .6s var(--soak) backwards; }
 .ls-photo .photo-missing { width: 100%; height: 100%; }
 .ls-photo .photo-missing svg { width: 18px; height: 18px; }
-.ls-text { min-width: 0; display: flex; flex-direction: column; gap: 5px; animation: soak .7s var(--soak) .1s backwards; }
+.ls-text { min-width: 0; display: flex; flex-direction: column; gap: 5px; animation: ink-in 1.1s var(--soak) backwards; } /* words with the photo */
 .ls-title { overflow: hidden; text-overflow: ellipsis; font: 500 14px/1.25 var(--serif); color: var(--ink); }
 .ls-meta { white-space: nowrap; line-height: 1; }
 .ls-qty { margin-right: 3px; font: 400 12px/1 var(--sans); color: var(--ink3); }
@@ -176,3 +190,8 @@
 
 /* A price comparison's product: the same tag, landing with its ruler. */
 .mini.subject { animation: settle-rest .9s var(--soak) backwards; }
+
+/* The opened steps' record (Steps.tsx, `settled`): every piece where the bench left it. Nothing lands, inks in or turns
+   again, and no waiting loop runs, so opening the steps reads a record rather than replaying the work; the list's own
+   unrolling (thread.css) is the only motion. */
+.tool.settled *, .tool.settled *::before, .tool.settled *::after { animation: none !important; transition: none !important; }

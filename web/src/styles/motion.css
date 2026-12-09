@@ -4,8 +4,10 @@
 
 /* ink and paper settling */
 @keyframes soak { from { opacity: 0; filter: blur(5px); } to { opacity: 1; filter: blur(0); } }
-/* a new step label in the working line: an ink halo that darkens into text */
-@keyframes ink-in { from { color: transparent; text-shadow: 0 0 7px rgba(var(--sh), 0); } 30% { color: transparent; text-shadow: 0 0 5px var(--ink3); } to { color: var(--ink2); text-shadow: 0 0 0 transparent; } }
+/* a step's words as they arrive (the working line's label, a result's caption on the bench): legible in their first
+   frame, a lighter ink in a soft halo that settles into the element's own ink, so the words are never later than the
+   piece they describe (no `to` keyframe: it ends on the element's own color and no shadow) */
+@keyframes ink-in { from { color: var(--ink3); text-shadow: 0 0 5px rgba(var(--sh), .5); } }
 /* the working line's ink drop: rings spreading into the paper */
 @keyframes bleed { 0% { transform: scale(.8); opacity: .45; } 100% { transform: scale(3.6); opacity: 0; } }
 
@@ -38,8 +40,8 @@
 /* a tag or a note laid under the answer: `settle`, but it comes to rest at the piece's own angle (no `to` keyframe,
    so it ends on the element's own transform) */
 @keyframes settle-rest { from { opacity: 0; transform: translateY(16px) rotate(2.2deg); } }
-/* `ink-in` to the element's own ink (no `to` keyframe): a price or a total that changed inks in again, ending in its
-   own color rather than the working line's */
+/* a halo that darkens into the element's own ink (no `to` keyframe): a price or a total that changed inks in again, the
+   figure clearing for a beat first so the change is seen (not a step's words: those use `ink-in`, legible at once) */
 @keyframes ink-in-rest { from { color: transparent; text-shadow: 0 0 7px rgba(var(--sh), 0); } 30% { color: transparent; text-shadow: 0 0 5px var(--ink3); } }
 /* `soak` to the element's own opacity (no `to` keyframe): a control that appears disabled inks in to its dimmed state */
 @keyframes soak-rest { from { opacity: 0; filter: blur(5px); } }

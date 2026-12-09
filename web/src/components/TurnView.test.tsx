@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Step, Turn } from "../state/conversation";
+import { animationsOn, keyframes, rules } from "../test/cascade";
 import { setReducedMotion } from "../test/setup";
 import { Thread, type ThreadProps } from "./Thread";
 import { FOLD_ANSWER_MS, FOLD_MS, TurnView, type TurnViewProps } from "./TurnView";
@@ -31,6 +32,7 @@ function view(t: Turn, over: Partial<TurnViewProps> = {}) {
 }
 const thread = (turns: Turn[], over: Partial<ThreadProps> = {}) => <Thread turns={turns} {...handlers()} {...over} />;
 
+const SHEETS = rules("motion.css", "tools.css", "thread.css");
 const status = () => screen.getByRole("status");
 /** The working line as it is drawn (the line itself is hidden from readers; the thread's status region speaks for it). */
 const line = () => document.querySelector(".ticker") as HTMLElement;
@@ -105,12 +107,57 @@ describe("TurnView", () => {
     const list = document.getElementById(toggle.getAttribute("aria-controls")!)!;
     const [first, second] = within(list).getAllByRole("listitem");
     expect(within(first).getByText('Searching the store for "skateboard helmet"')).toBeTruthy();
-    expect(within(first).getByText('search(text: "skateboard helmet")')).toBeTruthy();
-    expect(within(first).getByText("→ 6 products found")).toBeTruthy();
+    // Under its words, the piece the bench drew for it, at rest and for the eye only (its query slip, its caption).
+    const row = first.querySelector<HTMLElement>(".tool.settled")!;
+    expect([row.dataset.kind, row.getAttribute("aria-hidden")]).toEqual(["search", "true"]);
+    expect(row.querySelector(".t-slip")!.textContent).toBe("skateboard helmet");
+    expect(row.querySelector(".t-note")!.textContent).toBe("6 products found");
     // A finished step reads without its working ellipsis.
     expect(within(second).getByText("Comparing prices")).toBeTruthy();
-    expect(within(second).getByText('price_stats(product_id: "B01MYTOKV8")')).toBeTruthy();
-    expect(within(second).getByText("→ 3 comparable listings")).toBeTruthy();
+    expect(second.querySelector<HTMLElement>(".tool")!.dataset.kind).toBe("prices");
+    // No call written out in monospace any more.
+    expect(list.querySelector("code")).toBeNull();
+    expect(list.textContent).not.toMatch(/search\(|price_stats\(/);
+  });
+
+  test("a turn's photo reaches its opened steps, so a search by photo shows it on its slip as the bench did", () => {
+    const byPhoto: Step = { label: "Searching by your photo", callId: "c1", tool: "search", args: { use_shopper_photo: true },
+      summary: "4 products found", productIds: ["A", "B", "C", "D"], done: true };
+    render(view(turn({ status: "done", steps: [byPhoto], answer: "Two fit.", photo: { preview: "blob:cubby", data: "x" } }), { stepsOpen: true }));
+    expect(document.querySelector(".steps .t-slip img")!.getAttribute("src")).toBe("blob:cubby");
+  });
+
+  test("a step's words reach the working line in the same render as its piece on the bench, legible at once", () => {
+    // The live API sends a step's `step` and `tool_call` back to back. Two guards: the label comes in the same render as
+    // the row (no dwell timer or deferred label in the components), and the only animation any of the page's rules give
+    // the label is ink-in, legible from its first frame, with no delay (jsdom runs no animation, so the stylesheets are
+    // matched against the rendered label: test/cascade.ts). Before, ink-in held the words transparent for 330 ms.
+    const { rerender } = render(view(turn({ steps: [] })));
+    expect(document.querySelector(".bench")).toBeNull();
+    rerender(view(turn({ steps: [{ ...SEARCH, summary: undefined, done: false }] })));
+    expect(lineText().textContent).toBe('Searching the store for "skateboard helmet"…');
+    expect(document.querySelectorAll(".bench .tool")).toHaveLength(1);
+    expect(animationsOn(lineText(), SHEETS)).toEqual([".tick-text.swap { animation: ink-in 1.1s var(--soak) both }"]);
+    expect(keyframes("motion.css", "ink-in")).not.toMatch(/transparent|opacity|blur|\d+%/);
+  });
+
+  test("on a later turn the opening words wait unseen for the scroll, then come in legible, and the Partners row waits with them", () => {
+    const first = turn({ status: "done", steps: [SEARCH], answer: "Two fit." });
+    const partners = turn({ id: "t2", kind: "partners", text: "", steps: [{ label: "Searching partner merchants", done: false }] });
+    render(<>{view(first, { latest: false })}<TurnView turn={partners} index={1} latest {...handlers()} /></>);
+    const second = document.querySelectorAll(".turn")[1];
+    const words = second.querySelector(".tick-text")!;
+    expect(words.textContent).toBe("Searching partner merchants…");
+    // Hidden for the wait (a legible start would show them before their stamp), then legible at once.
+    expect(animationsOn(words, SHEETS)).toEqual([
+      ".tick-text.swap { animation: ink-in 1.1s var(--soak) both }",
+      ".turn + .turn .tick-text.swap.opening { animation: appear 1ms .3s backwards, ink-in 1.1s var(--soak) .3s both }",
+    ]);
+    // The row says the same words: it waits as long, and only then fades in, never before them.
+    expect(animationsOn(second.querySelector(".bench .tool")!, SHEETS))
+      .toEqual([".turn + .turn .bench:not(.leaving) .tool[data-opening] { animation: appear .5s var(--soak) .3s backwards }"]);
+    expect(animationsOn(second.querySelector(".tick-mark")!, SHEETS))
+      .toEqual([".tick-mark { animation: soak .6s var(--soak) backwards }", ".turn + .turn .tick-mark { animation-delay: .3s }"]);
   });
 
   test("a finished turn without steps shows neither a working line nor a steps toggle", () => {

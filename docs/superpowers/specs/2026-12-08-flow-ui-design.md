@@ -99,8 +99,12 @@ keyboard shortcut) lists the recorded replays.
   store for wooden cubbies…", "Comparing 6 prices…") with a small animation. Step labels come from
   `step` events, written by code per tool call.
 - When the answer lands, the line folds into "N steps", which opens on click into the step list:
-  each step's label, and under it the tool name, its arguments and the result summary in small
-  monospace (the transparent-tech layer). Never cost or tokens.
+  each step's label, and under it the very piece the bench drew for that step while NACK worked
+  (the update below), at rest: the query slip and found tags, the hand of cards, the ruler, the
+  figures, the merchants, the cart line, with the result's words beside or under them. A step the
+  bench draws nothing for (a repair round) is its label alone. The tech stays visible through
+  those labels and pieces rather than as tool names and arguments in monospace (Nguyen, December
+  9, F52); the result's words stay text for screen readers. Never cost or tokens.
 - The **answer** is the focal point: Markdown prose, then the cited products as **paper tags**
   (photo, title, price with listing year, quiet labels), in citation order, at most six with
   "+N more".

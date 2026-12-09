@@ -132,7 +132,7 @@ export function TurnView({
       {(working || folding || bench || held) && (
         <div className="work" data-held={held || undefined}>
           {working && <WorkingLine turn={turn} />}
-          {folding && <Steps steps={turn.steps} initiallyOpen={stepsOpen} />}
+          {folding && <Steps steps={turn.steps} initiallyOpen={stepsOpen} photo={turn.photo?.preview} />}
           {bench && <Bench steps={turn.steps} photo={turn.photo?.preview} leaving={!benchShown} />}
         </div>
       )}

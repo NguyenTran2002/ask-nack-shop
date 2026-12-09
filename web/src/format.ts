@@ -57,19 +57,6 @@ export function stepsCount(n: number): string {
   return n === 1 ? "1 step" : `${n} steps`;
 }
 
-const ARGS_MAX = 160;
-
-/** `name(key: <JSON>, …)`, at most 160 characters, cut with an ellipsis. */
-export function formatArgs(name: string, args: Record<string, unknown>): string {
-  const body = Object.entries(args).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join(", ");
-  const text = `${name}(${body})`;
-  if (text.length <= ARGS_MAX) return text;
-  let cut = ARGS_MAX - 1;
-  // Never cut between the halves of a surrogate pair (an emoji): drop the lone high half.
-  if (/[\uD800-\uDBFF]/.test(text[cut - 1]) && /[\uDC00-\uDFFF]/.test(text[cut])) cut -= 1;
-  return `${text.slice(0, cut)}…`;
-}
-
 export function visibleCards<T>(cards: T[], max = 6): { shown: T[]; more: number } {
   return { shown: cards.slice(0, max), more: Math.max(0, cards.length - max) };
 }

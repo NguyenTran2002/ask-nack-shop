@@ -1,7 +1,8 @@
 // The working line: while NACK works, one quiet line under the question says what it is doing, the latest step's
 // label (or, before the first step, what a turn of this kind starts with), beside a drop of ink that keeps bleeding
-// into the paper. Each new label inks in (thread.css, `.tick-text.swap`); calm, it just swaps. The line is drawn
-// for the eye only: the thread's status region (Thread.tsx) reads the same words aloud.
+// into the paper. Each new label inks in legible from its first frame (thread.css, `.tick-text.swap`), so it is never
+// later than its step's piece on the bench, which comes in the same render; calm, it just swaps. The line is drawn for
+// the eye only: the thread's status region (Thread.tsx) reads the same words aloud.
 import { workingLabel } from "../format";
 import { useCalm } from "../hooks/useCalm";
 import type { Turn } from "../state/conversation";

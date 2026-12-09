@@ -85,8 +85,8 @@ Easings: **soak** `cubic-bezier(.16,1,.3,1)` (expo out: ink and paper settling);
 
 | Name | What moves | Duration, easing, delay |
 |---|---|---|
-| `soak` | opacity 0 to 1, blur 5 px to 0 | the answer 1.2 s soak; step rows 0.9 s soak, staggered 80 ms |
-| `ink-in` | a step label in the working line goes from an ink halo (transparent text, 5 px text-shadow) to ink | 1.1 s soak, at each step change |
+| `soak` | opacity 0 to 1, blur 5 px to 0 | the answer 1.2 s soak; opened step rows 0.9 s soak, staggered 80 ms (a row that carries the bench's pieces fades by opacity alone, `appear`: December 9) |
+| `ink-in` | a step's words (the working line's label, a bench row's caption) are legible from their first frame: a lighter ink (ink3) in a soft 5 px halo settles into the element's own ink, so they never come later than the piece they describe (December 9, F53) | 1.1 s soak, at each step change and as a row's caption arrives; no delay |
 | `bleed` | the working line's ink drop: two rings scale 0.8 to 3.6 while fading 0.45 to 0 | 2.6 s soak, infinite, rings 1.3 s apart |
 | tag lift (hover) | translateY -6 px, rotate -1°; the shadow deepens to `0 18px 26px` at .17 | 0.7 s soak (transition) |
 | sheet drift | the cart or partners sheet enters from `translateX(100% + 60px) rotate(5deg)`, pivoting at its top right; the thread slides left by half the sheet width plus 10 px | 1.05 s soak; thread 0.8 s soak |
