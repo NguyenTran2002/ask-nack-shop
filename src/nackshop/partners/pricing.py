@@ -10,6 +10,7 @@ from decimal import Decimal, DecimalException, localcontext
 from nackshop.contracts.partners import PartnerOffer, PartnerProduct
 from nackshop.contracts.pricing import Listing
 from nackshop.partners.fx import FrankfurterClient, FxRate
+from nackshop.partners.normalize import comparison_title
 
 
 @dataclass(frozen=True)
@@ -99,7 +100,7 @@ def prepare_partner_listings(
     snapshot = fx.get_rates(currencies) if fx is not None else None
     entries, excluded = [], []
     for product in products:
-        for offer in product.offers:
+        for offer_index, offer in enumerate(product.offers):
             amount = Decimal(str(offer.price))
             rate = None
             reason = None
@@ -124,11 +125,20 @@ def prepare_partner_listings(
                 continue
             listing = Listing(
                 listing_id=_listing_id(product, offer),
-                title=product.title,
+                title=comparison_title(product, offer_index),
                 price=price,
                 source="partner",
                 listed_year=None,
-                condition_hint=offer.condition if offer.condition != "unknown" else None,
+                condition_hint=(
+                    offer.condition
+                    + (
+                        " (Shopify-inferred condition)"
+                        if "condition" in offer.inferred_fields
+                        else ""
+                    )
+                    if offer.condition != "unknown"
+                    else None
+                ),
                 url=offer.url,
             )
             entries.append(ConvertedListing(listing, offer.currency, amount, usd, rate))

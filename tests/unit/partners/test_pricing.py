@@ -73,7 +73,9 @@ def test_conversion_direction_original_records_and_exact_provenance():
     assert eur.fx_rate.rate_date.isoformat() == "2026-12-08" and eur.fx_rate.fetched_at == NOW
     assert prepared.entries[0].fx_rate is None
     assert all(item.source == "partner" and item.listed_year is None for item in prepared.listings)
-    assert all(item.condition_hint == "new" for item in prepared.listings)
+    assert all(
+        item.condition_hint == "new (Shopify-inferred condition)" for item in prepared.listings
+    )
     assert prepared.listings[1].url == original.offers[1].url
     assert len(calls) == 1 and not prepared.excluded
 
@@ -191,7 +193,8 @@ def test_conditions_survive_conversion_and_are_still_filtered_by_the_judge_label
     )
     prepared = prepare_partner_listings([original], client)
     listings = prepared.listings
-    assert listings[-2].condition_hint == "used" and listings[-1].condition_hint is None
+    assert listings[-2].condition_hint == "used (Shopify-inferred condition)"
+    assert listings[-1].condition_hint is None
     labels = (
         judgments(listings[:3])
         + judgments([listings[-2]], "same_used")
