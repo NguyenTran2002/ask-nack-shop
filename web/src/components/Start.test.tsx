@@ -15,16 +15,16 @@ describe("Start", () => {
     expect(screen.getByText("A store where you don’t lift a finger")).toBeTruthy();
     expect(screen.getByText("Ask NACK about anything we sell. A photo works too.")).toBeTruthy();
     expect(slips().map((b) => b.textContent)).toEqual([
-      "Is this cubby a good price?",
-      "A wooden train set under $40",
-      "Which kids’ table wipes clean?",
+      "Do you carry this?",
+      "What’s a fair price for a Triple Eight Sweatsaver helmet?",
+      "A 1000-piece puzzle under $20",
     ]);
   });
 
   test("clicking an example slip calls onExample with it", async () => {
     const onExample = vi.fn();
     render(<Start examples={EXAMPLES} onExample={onExample} />);
-    await userEvent.setup().click(screen.getByRole("button", { name: "A wooden train set under $40" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "What’s a fair price for a Triple Eight Sweatsaver helmet?" }));
     expect(onExample).toHaveBeenCalledTimes(1);
     expect(onExample).toHaveBeenCalledWith(EXAMPLES[1]);
   });
@@ -32,16 +32,16 @@ describe("Start", () => {
   test("the photo example shows its thumbnail", () => {
     render(<Start examples={EXAMPLES} onExample={vi.fn()} />);
     const [photoSlip, plain] = slips();
-    expect(photoSlip.querySelector("img")?.getAttribute("src")).toMatch(/examples\/cubby\.jpg$/);
+    expect(photoSlip.querySelector("img")?.getAttribute("src")).toMatch(/examples\/horse\.jpg$/);
     expect(plain.querySelector("img")).toBeNull();
     // The thumbnail is decoration: the slip's name is its question alone.
-    expect(screen.getByRole("button", { name: "Is this cubby a good price?" })).toBe(photoSlip);
+    expect(screen.getByRole("button", { name: "Do you carry this?" })).toBe(photoSlip);
   });
 
   test("a thumbnail that fails to load is hidden", () => {
     render(<Start examples={EXAMPLES} onExample={vi.fn()} />);
     fireEvent.error(slips()[0].querySelector("img")!);
     expect(slips()[0].querySelector("img")).toBeNull();
-    expect(slips()[0].textContent).toBe("Is this cubby a good price?");
+    expect(slips()[0].textContent).toBe("Do you carry this?");
   });
 });

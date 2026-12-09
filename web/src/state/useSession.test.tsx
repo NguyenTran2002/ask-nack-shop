@@ -334,8 +334,8 @@ describe("photos in the composer", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { fake, s } = setup();
     await act(() => s().sendExample(EXAMPLES[0]));
-    expect(String(fetchMock.mock.calls[0][0])).toMatch(/examples\/cubby\.jpg$/);
-    expect(fake.requests[0].body.messages).toEqual([{ role: "user", content: "Is this cubby a good price?" }]);
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/examples\/horse\.jpg$/);
+    expect(fake.requests[0].body.messages).toEqual([{ role: "user", content: "Do you carry this?" }]);
     expect(fake.requests[0].body.photo).toBe("DATA" + n);
     expect(s().stage).toBe("chat");
   });
@@ -346,7 +346,7 @@ describe("photos in the composer", () => {
     const { fake, s } = setup();
     await act(() => s().sendExample(EXAMPLES[1]));
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(fake.requests[0].body.messages[0].content).toBe("A wooden train set under $40");
+    expect(fake.requests[0].body.messages[0].content).toBe("What’s a fair price for a Triple Eight Sweatsaver helmet?");
   });
 
   test("sendExample with a photo that will not load sends nothing and says so", async () => {

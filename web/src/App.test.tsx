@@ -213,8 +213,8 @@ describe("App", () => {
     mount();
     expect(screen.getByRole("heading", { name: "Flow" })).toBeTruthy();
     const u = user();
-    await u.click(screen.getByRole("button", { name: /A wooden train set under \$40/ }));
-    expect(await screen.findByText("A wooden train set under $40")).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: /A 1000-piece puzzle under \$20/ }));
+    expect(await screen.findByText("A 1000-piece puzzle under $20")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Flow" })).toBeNull();
     // The example's slip is gone with the Start page: focus is in the message box, not lost.
     const box = screen.getByRole("textbox", { name: "Message NACK" });
