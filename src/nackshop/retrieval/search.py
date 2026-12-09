@@ -57,7 +57,6 @@ from nackshop.retrieval.schema import (
 POOL = 100  # products a sorted search orders before keeping `k`
 VECTOR_LIMIT = 2 * POOL  # a product has up to two vectors
 NUM_CANDIDATES = 2000  # nearest-neighbour candidates Atlas examines per vector query
-KEYWORD_LIMIT = 10_000  # most products a facet's text can match
 
 _BAND_NAMES = {float(lower): name for lower, name in PRICE_BANDS}
 _BAND_BOUNDARIES = [*(float(lower) for lower, _ in PRICE_BANDS), 1e15]
@@ -128,12 +127,11 @@ class AtlasRetriever:
         counts: Counter[str] = Counter()
         for catalog in self._catalogs(request.filters):
             products = self._dbs[catalog][PRODUCTS]
-            clauses = [query_filter] if query_filter else []
-            if text:
-                clauses.append({"_id": {"$in": self._keyword_ids(products, text)}})
-            match: dict[str, Any] = {"$and": clauses} if len(clauses) > 1 else (clauses or [{}])[0]
             prefix = request.filters.category_prefix or []
-            pipeline = [{"$match": match}, *_facet_stages(request.field, len(prefix))]
+            pipeline = [
+                *self._matching_stages(text, query_filter),
+                *_facet_stages(request.field, len(prefix)),
+            ]
             for row in products.aggregate(pipeline):
                 counts[_facet_value(request.field, row["_id"])] += row["count"]
         ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
@@ -175,18 +173,23 @@ class AtlasRetriever:
         return best
 
     @staticmethod
-    def _keyword_ids(products: Collection, text: str) -> list[str]:
-        pipeline = [
-            {
-                "$search": {
-                    "index": KEYWORD_INDEX,
-                    "text": {"query": text, "path": list(schema.KEYWORD_PATHS)},
+    def _matching_stages(text: str, query_filter: dict) -> list[dict[str, Any]]:
+        """The first pipeline stages of a facet count: the products that match `text` by keyword
+        (any of its words, in the title, category path or brand), then the filters. One pipeline
+        with no limit, so the counts cover every match however many there are."""
+        stages: list[dict[str, Any]] = []
+        if text:
+            stages.append(
+                {
+                    "$search": {
+                        "index": KEYWORD_INDEX,
+                        "text": {"query": text, "path": list(schema.KEYWORD_PATHS)},
+                    }
                 }
-            },
-            {"$limit": KEYWORD_LIMIT},
-            {"$project": {"_id": 1}},
-        ]
-        return [row["_id"] for row in products.aggregate(pipeline)]
+            )
+        if query_filter:
+            stages.append({"$match": query_filter})
+        return stages
 
     def _hits(self, pool: list[tuple[tuple[Catalog, str], float]]) -> list[Hit]:
         """Hits for the (catalog, product ID) pairs in `pool`, from the `products` collections."""
