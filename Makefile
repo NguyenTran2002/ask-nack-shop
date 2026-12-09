@@ -1,6 +1,6 @@
 # Every Python command runs through uv. `make help` lists the targets.
 .DEFAULT_GOAL := help
-.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023 ask api web-dev web-test web-build
+.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023 ask api web-dev web-test web-build deploy-check deploy-api deploy-web
 
 help:  ## List targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -76,3 +76,17 @@ web-test:  ## Web unit tests (Vitest), the texture check, then the offline tests
 
 web-build:  ## Type-check and build the web UI into web/dist
 	cd web && npm ci && npm run build
+
+# Cloud Run (docs/deploy.md, docker/deploy.py): the lead's trigger only. deploy.env is git-ignored;
+# its values are never printed, and gcloud runs with its logging off. DRY_RUN=1 prints the gcloud
+# commands and runs none.
+DEPLOY_ENV ?= deploy.env
+
+deploy-check:  ## Check deploy.env: names, values present, RETRIEVER=atlas; prints no values [DEPLOY_ENV=path]
+	@uv run python docker/deploy.py check --env-file "$(DEPLOY_ENV)"
+
+deploy-api:  ## Build and deploy the API to Cloud Run, first (a clean main == origin/main) [DRY_RUN=1]
+	@uv run python docker/deploy.py api --env-file "$(DEPLOY_ENV)" $(if $(DRY_RUN),--dry-run)
+
+deploy-web:  ## Build and deploy the web UI, then let the API accept its origin [DRY_RUN=1]
+	@uv run python docker/deploy.py web --env-file "$(DEPLOY_ENV)" $(if $(DRY_RUN),--dry-run)

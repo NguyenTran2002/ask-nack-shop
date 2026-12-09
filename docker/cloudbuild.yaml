@@ -1,0 +1,15 @@
+# One image build for `make deploy-api` and `make deploy-web`; docker/deploy.py fills in the
+# substitutions. `gcloud builds submit --tag` builds only a root Dockerfile and takes no build
+# arguments, hence this file. The source is `git archive HEAD` of the paths the Dockerfiles copy.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=${_DOCKERFILE}
+      - --tag=${_IMAGE}
+      - --build-arg=VITE_API_URL=${_VITE_API_URL}
+      - .
+images:
+  - ${_IMAGE}
+substitutions:
+  _VITE_API_URL: ""
