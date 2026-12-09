@@ -130,6 +130,26 @@ vector per product, before index overhead), and halves the free-tier storage and
 needs. So the build should use 512. The one case not tested is long, detailed text queries, which
 is where more dimensions could matter.
 
+## Atlas agrees with the exact numbers
+
+The tables above rank every product by exact cosine in memory. The real retriever stores 8-bit
+vectors and searches approximately, so `atlas_check.py` built the 2020 catalog with `build_index`
+into a scratch database on local Atlas (Voyage 512, cached vectors, no cost; 10,001 products,
+19,963 vectors, 39 products without a photo) and ran the same queries through
+`AtlasRetriever.search`. Both sides are scored on their top 50, the most `search` returns.
+
+| `both` index, lenient, unique photos | n | Recall@1 | Recall@5 | Recall@10 | MRR (top 50) |
+| --- | --- | --- | --- | --- | --- |
+| Photo queries, exact | 916 | 0.702 | 0.825 | 0.864 | 0.760 |
+| Photo queries, Atlas | 916 | 0.702 | 0.825 | 0.864 | 0.760 |
+| Text queries, exact | 876 | 0.557 | 0.763 | 0.813 | 0.650 |
+| Text queries, Atlas | 876 | 0.557 | 0.763 | 0.813 | 0.651 |
+
+Atlas gives the same Recall@1/5/10, and an MRR within 0.001. Its top result is the same product (or
+a tied one) as the exact ranking's for 913 of 916 photo queries and 868 of 876 text queries, and
+the top 10 overlap by 99.4%. A search took a median of 11 ms. The 8-bit vectors and the approximate
+search cost nothing measurable here, so the index and the search are doing what they should.
+
 ## Cost
 
 - Voyage 1,024: about 2.3B pixels and 1.2M text tokens for the catalog (the run that crashed once,
@@ -144,8 +164,8 @@ is where more dimensions could matter.
 
 - **Real shopper photos** (the 2023 review file) and **real shopper text**; **the 2023 catalog**.
 - **Field choices** for the document (Cecilia's field study) and the **relevance cutoff**.
-- Exact cosine over all products, not Atlas's approximate search; the two should be compared once
-  the 2020 index is built with real embeddings.
+- Atlas on the 2023 catalog (75,000 products, so about 150,000 vectors): the check below covers the
+  2020 catalog only.
 - A query that mixes a photo and text (the retriever adds the two scores).
 
 ## Reproduce
@@ -157,6 +177,7 @@ uv run reports/retrieval/scripts/embed_clip.py                 # CLIP, local
 uv run reports/retrieval/scripts/text_queries.py               # OpenRouter; reads OPENROUTER_API_KEY
 uv run --group clip reports/retrieval/scripts/embed_text_queries.py   # Voyage queries and CLIP
 uv run reports/retrieval/scripts/recall.py --out tables.md     # no key, no network
+make up && uv run reports/retrieval/scripts/atlas_check.py     # local Atlas agrees with recall.py
 ```
 
 Held-out photos: `reports/retrieval/scripts/heldout_photos.py` (seeded). Vectors and the generated
