@@ -24,12 +24,22 @@ export default function App({ transport, initial }: { transport?: Transport; ini
   const chatting = shown === "chat" || shown === "clearing";
   const sheetOpen = conv.sheet.open;
 
+  // Escape closes the sheet, whoever opened it, and puts the shopper back in the message box.
   useEffect(() => {
     if (!sheetOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && session.closeSheet();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return; // an Escape that ends an IME composition is the input method's
+      inputRef.current?.focus({ preventScroll: true });
+      session.closeSheet();
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [sheetOpen, session.closeSheet]);
+
+  // A sheet NACK opened or changed doesn't take focus, so the thread's status region says so.
+  const notice = conv.sheetNews > 0
+    ? { key: conv.sheetNews, text: conv.sheet.tab === "partners" ? "Partner offers are open" : "Your cart was updated" }
+    : null;
 
   const previous = useRef(shown);
   useEffect(() => {
@@ -57,6 +67,7 @@ export default function App({ transport, initial }: { transport?: Transport; ini
           onEdit={edit}
           onRestart={session.restart}
           onSearchPartners={session.pressPartners}
+          notice={notice}
         />
       )}
       {(shown === "start" || chatting) && (
@@ -90,6 +101,8 @@ export default function App({ transport, initial }: { transport?: Transport; ini
         onTab={session.openSheet}
         onClose={session.closeSheet}
         onPlaceOrder={session.placeOrder}
+        fallbackFocus={inputRef}
+        openedBy={conv.sheetBy}
       />
       {(shown === "receipt" || shown === "returning") && order && (
         <Confirmation order={order} leaving={shown === "returning"} onContinue={session.continueChatting} />

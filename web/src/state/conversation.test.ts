@@ -117,6 +117,21 @@ describe("the reducer", () => {
     expect(b.report).not.toBeNull();
   });
 
+  test("a sheet NACK opens or changes is marked as NACK's and counted as news; one the shopper opens is theirs", () => {
+    expect(initialConversation.sheetNews).toBe(0);
+    const report = evs(partnersTurn()).find((e) => e.type === "partner_report")!;
+    const carts = evs(checkoutTurn()).filter((e) => e.type === "cart");
+    const a = play(sent, "t1", [report]);
+    expect([a.sheetBy, a.sheetNews, a.sheet.tab]).toEqual(["nack", 1, "partners"]);
+    const b = play(a, "t1", carts);
+    expect([b.sheetBy, b.sheetNews, b.sheet.tab]).toEqual(["nack", 3, "cart"]);
+    // The shopper closes it, then opens a tab: theirs, and no news.
+    const closed = reduce(b, { type: "sheet", open: false });
+    const reopened = reduce(closed, { type: "sheet", open: true, tab: "partners" });
+    expect([reopened.sheetBy, reopened.sheetNews, reopened.sheet]).toEqual(["shopper", 3, { open: true, tab: "partners" }]);
+    expect(reduce(reopened, { type: "reset" }).sheetNews).toBe(0);
+  });
+
   test("an error event ends the turn with its code and leaves the state token unchanged", () => {
     const withState = play(sent, "t1", evs(helmetTurn()));
     const c = send(withState, "t2", "text", "again");

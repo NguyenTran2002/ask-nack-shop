@@ -1,8 +1,10 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import App from "./App";
-import { HELMET_Q, makeScriptedTransport } from "./demo/scripted";
+import type { StreamOutcome, Transport } from "./api/client";
+import { playEvents, type TimedEvent } from "./api/player";
+import { checkoutTurn, HELMET_Q, makeScriptedTransport, partnersTurn } from "./demo/scripted";
 import { setReducedMotion } from "./test/setup";
 
 const user = () => userEvent.setup();
@@ -51,19 +53,77 @@ describe("App", () => {
     expect(await screen.findByRole("button", { name: "Checkout" }, { timeout: 4000 })).toBeTruthy();
   });
 
-  test("Partners opens the partner offers sheet and Escape closes it", async () => {
+  test("Partners opens the partner offers sheet without taking focus; Escape closes it and returns focus to the message box", async () => {
     mount();
     const u = await askHelmet();
     // A hidden node has no accessible name, so the closed sheet is found by role alone.
     expect(screen.getByRole("complementary", { hidden: true }).getAttribute("aria-hidden")).toBe("true");
-    await u.click(screen.getByRole("button", { name: "Partners" }));
+    const pill = screen.getByRole("button", { name: "Partners" });
+    await u.click(pill);
     const sheet = await screen.findByRole("complementary", { name: "Partner offers" }, { timeout: 4000 });
     expect(sheet.hasAttribute("aria-hidden")).toBe(false);
-    await screen.findByText(/Ramp Life: \$39\.95/, undefined, { timeout: 4000 });
+    expect(within(sheet).getByRole("link", { name: "Ramp Life, opens in a new tab" })).toBeTruthy();
+    // The thread and composer make room for it. NACK opened it, so the shopper keeps their place, and Tab reaches it.
+    expect(screen.getByRole("main").getAttribute("data-sheet")).toBe("partners");
+    expect(document.activeElement).toBe(pill);
+    await waitFor(() => expect((screen.getByRole("button", { name: "Checkout" }).getAttribute("aria-disabled"))).toBeNull(), { timeout: 4000 });
+    await u.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Checkout" }));
+    await u.tab();
+    expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Close partner offers" }));
+
+    // An Escape that ends an IME composition belongs to the input method, not the sheet.
+    fireEvent.keyDown(document.activeElement!, { key: "Escape", isComposing: true });
+    expect(sheet.hasAttribute("aria-hidden")).toBe(false);
     await u.keyboard("{Escape}");
     const closed = screen.getByRole("complementary", { hidden: true });
     expect(closed.getAttribute("aria-hidden")).toBe("true");
     expect(closed.hasAttribute("inert")).toBe(true);
+    expect(screen.getByRole("main").hasAttribute("data-sheet")).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message NACK" }));
+  });
+
+  test("a sheet the shopper reopens with a pill takes focus; Escape returns it to the message box", async () => {
+    mount();
+    const u = await askHelmet();
+    await u.click(screen.getByRole("button", { name: "Partners" }));
+    await screen.findByRole("complementary", { name: "Partner offers" }, { timeout: 4000 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Partners" }).getAttribute("aria-disabled")).toBeNull(), { timeout: 4000 });
+    await u.keyboard("{Escape}");
+
+    // The report is still current, so Partners opens it again: the shopper's own click.
+    await u.click(screen.getByRole("button", { name: "Partners" }));
+    const sheet = screen.getByRole("complementary", { name: "Partner offers" });
+    expect(document.activeElement).toBe(within(sheet).getByRole("heading", { level: 2, name: "Partner offers" }));
+    await u.keyboard("{Escape}");
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message NACK" }));
+  });
+
+  test("when NACK opens or changes a sheet, the status region says so", async () => {
+    // Partners and Checkout turns that stop after their first sheet event, so the news is the last thing said.
+    const scripted = makeScriptedTransport({ speed: 1000 });
+    const holdAfter = (events: TimedEvent[], type: string) => events.slice(0, events.findIndex((e) => e.event.type === type) + 1);
+    const transport: Transport = (req, onEvent, signal) => {
+      const kind = req.body.messages.at(-1)?.kind;
+      if (kind !== "partners" && kind !== "checkout") return scripted(req, onEvent, signal);
+      const events = kind === "partners" ? holdAfter(partnersTurn(), "partner_report") : holdAfter(checkoutTurn(), "cart");
+      return playEvents(events, onEvent, signal, { speed: 1000 })
+        .then(() => new Promise<StreamOutcome>((resolve) => signal.addEventListener("abort", () => resolve("aborted"), { once: true })));
+    };
+
+    const first = render(<App transport={transport} />);
+    let u = await askHelmet();
+    await u.click(screen.getByRole("button", { name: "Partners" }));
+    await screen.findByRole("complementary", { name: "Partner offers" }, { timeout: 4000 });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Partner offers are open"));
+    first.unmount();
+
+    render(<App transport={transport} />);
+    u = await askHelmet();
+    await u.click(screen.getByRole("button", { name: "Checkout" }));
+    await screen.findByRole("complementary", { name: "Your cart" }, { timeout: 4000 });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Your cart was updated"));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Checkout" }));
   });
 
   test("Checkout fills the cart; Place order shows the confirmation; Continue chatting starts fresh", async () => {
