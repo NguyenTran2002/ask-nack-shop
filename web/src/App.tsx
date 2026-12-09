@@ -39,6 +39,10 @@ export default function App({ transport, initial }: { transport?: Transport; ini
 
   const partnersReady = useMemo(() => conv.turns.some((t) => t.kind === "text" && t.status === "done"), [conv.turns]);
 
+  // Retry and Edit message take their button away with the note, so focus goes back to the message box.
+  const retry = (id: string) => { session.retry(id); inputRef.current?.focus(); };
+  const edit = (id: string) => { session.edit(id); inputRef.current?.focus(); };
+
   return (
     <main className="stage light" data-stage={shown} data-sheet={sheetOpen ? conv.sheet.tab : undefined}>
       <div className="desk" aria-hidden="true" />
@@ -49,8 +53,8 @@ export default function App({ transport, initial }: { transport?: Transport; ini
           turns={conv.turns}
           partnersOn={conv.partnersOn}
           stepsOpen={stepsOpen}
-          onRetry={session.retry}
-          onEdit={session.edit}
+          onRetry={retry}
+          onEdit={edit}
           onRestart={session.restart}
           onSearchPartners={session.pressPartners}
         />

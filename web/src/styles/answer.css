@@ -1,0 +1,78 @@
+/* NACK's answer and what lies under it: the prose set straight onto the page, the grid of tags (each tag's own look is
+   tag.css), "+N more", the partner suggestion, and the note of a turn that failed. Ported from the mockup (CSS 117–121;
+   markup 385–388); the notes follow its vocabulary (a washi slip like the question's, the pill of `.continue`). */
+
+/* The answer: the largest text on the screen, in a calm Mincho, under a quiet "NACK". It soaks in once, as it first
+   appears. Markdown keeps that voice: lists at the same size with the steps' verdigris drops for bullets, tables in
+   small sans between hairlines. */
+.answer { margin: 16px 0 0; overflow-wrap: break-word; animation: soak 1.2s var(--soak) backwards; }
+.answer .who { margin-bottom: 12px; }
+.answer p, .answer li { font: 400 21px/1.75 var(--serif); text-wrap: pretty; }
+.answer p, .answer ul, .answer ol, .answer blockquote, .answer hr { max-width: 650px; }
+.answer strong, .answer b { font-weight: 700; }
+.answer em { font-style: normal; font-weight: 600; } /* Mincho has no italic: emphasis by weight, never a faked slant */
+.answer > * + * { margin-top: 16px; }
+.answer > .who + * { margin-top: 0; }
+
+.answer li { position: relative; padding-left: 1.2em; }
+.answer li + li, .answer li > ul, .answer li > ol { margin-top: 4px; }
+.answer ul > li::before { content: ""; position: absolute; left: 2px; top: calc(.875em - 3.5px); width: 7px; height: 7px;
+  border-radius: 48% 52% 50% 50%; background: var(--accent); }
+.answer ol { counter-reset: md-item; }
+.answer ol > li { counter-increment: md-item; }
+.answer ol > li::before { content: counter(md-item) "."; position: absolute; left: 0; color: var(--accent); font-weight: 500;
+  font-variant-numeric: tabular-nums; }
+
+.answer h1, .answer h2, .answer h3, .answer h4, .answer h5, .answer h6 { font: 600 19px/1.5 var(--serif); }
+.answer > * + :is(h1, h2, h3, h4, h5, h6) { margin-top: 24px; }
+.answer blockquote { padding-left: 16px; border-left: 2px solid var(--line); color: var(--ink2); }
+.answer hr { border: 0; border-top: 1px solid var(--line); }
+.answer code { padding: 1px 5px; border-radius: 4px; background: rgba(var(--sh), .06); font: 400 .78em/1 var(--mono); }
+.answer pre { padding: 12px 14px; border-radius: 4px; background: rgba(var(--sh), .05); overflow-x: auto; font: 400 13px/1.6 var(--mono); }
+.answer pre code { padding: 0; background: none; font: inherit; }
+
+.md-table { max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+.answer table { border-collapse: collapse; font: 400 14px/1.45 var(--sans); }
+.answer th, .answer td { padding: 8px 20px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.answer th:last-child, .answer td:last-child { padding-right: 0; }
+.answer thead th { color: var(--ink2); font-weight: 500; }
+
+/* Everything under the question once NACK answers (TurnView's Reply). If the stream failed after the words arrived, they
+   stay, dimmed: they never joined the conversation, and the note below says so. */
+.reply { transition: opacity .6s var(--soak); }
+.reply.stale { opacity: .45; }
+
+/* The grid of tags: three to a row, in citation order (tag.css). */
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 28px; }
+
+/* "+N more": a quiet line of ink under the tags, where the rest wait; it inks in after the last tag lands. */
+.more-tags { display: inline-flex; align-items: baseline; gap: 1px; margin: 20px 0 0 2px; padding: 5px 0; font: 500 13px/1 var(--sans);
+  letter-spacing: .02em; color: var(--ink2); animation: soak .6s var(--soak) var(--land-delay, 0ms) backwards; }
+.more-tags:hover { color: var(--ink); }
+.more-plus { color: var(--accent); }
+
+/* NACK's partner suggestion: a small slip laid under the tags, tipped the other way, last to land. "Search partners"
+   is a quiet verdigris line with an arrow toward the Partners pill. */
+.suggest { width: fit-content; max-width: 100%; margin-top: 28px; padding: 11px 18px 12px; transform: rotate(.3deg);
+  scroll-margin-bottom: 18px; animation: settle-rest .9s var(--soak) var(--land-delay, 0ms) backwards; }
+.suggest-text { font: 400 13.5px/1.55 var(--sans); color: var(--ink2); }
+.suggest-go { display: inline-flex; align-items: center; gap: 5px; margin-left: 3px; font-weight: 500; color: var(--accent); white-space: nowrap;
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); transition: text-decoration-color .3s; }
+.suggest-go:hover { text-decoration-color: currentColor; }
+.suggest-go:focus-visible { border-radius: 3px; outline-offset: 2px; }
+.suggest-go svg { flex: none; translate: 0 1px; }
+
+/* A turn that failed: under NACK's quiet label, as an answer would be, a washi slip with the plain words in Mincho and the
+   one thing to do as a pill (the confirmation's Continue chatting, CSS 230–232), sitting in the slip as the composer's
+   pills sit in theirs. Under dimmed words (a stream that broke), the label is already above them. */
+.failure { margin-top: 20px; animation: settle-rest .9s var(--soak) backwards; }
+.failure > .who { margin-bottom: 12px; }
+.reply + .failure > .who { display: none; }
+.note { display: flex; align-items: center; gap: 22px; width: fit-content; max-width: 100%; padding: 10px 10px 10px 20px;
+  transform: rotate(-.25deg); }
+.note:not(:has(.note-action)) { padding: 13px 20px; }
+.note-text { font: 400 16px/1.5 var(--serif); color: var(--ink); text-wrap: pretty; }
+.note-action { flex: none; height: 44px; padding: 0 24px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--ink3);
+  font: 500 14px/1 var(--sans); letter-spacing: .02em; color: var(--ink); transition: background .3s; }
+.note-action:hover { background: var(--accent-2); }

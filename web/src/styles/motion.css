@@ -35,6 +35,15 @@
 @keyframes settle { from { opacity: 0; transform: translateY(16px) rotate(2.2deg); } to { opacity: 1; transform: none; } }
 @keyframes rise { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
 
+/* a tag or a note laid under the answer: `settle`, but it comes to rest at the piece's own angle (no `to` keyframe,
+   so it ends on the element's own transform) */
+@keyframes settle-rest { from { opacity: 0; transform: translateY(16px) rotate(2.2deg); } }
+/* `soak` to the element's own opacity (no `to` keyframe): a control that appears disabled inks in to its dimmed state */
+@keyframes soak-rest { from { opacity: 0; filter: blur(5px); } }
+/* `soak` for a paper piece: the blur follows its two drop shadows, so the filter interpolates and the shadow stays */
+@keyframes paper-soak { from { opacity: 0;
+  filter: drop-shadow(0 1px .5px rgba(var(--sh), var(--sh-1))) drop-shadow(0 8px 18px rgba(var(--sh), var(--sh-2))) blur(5px); } }
+
 /* Motion off: the system's reduced motion or the page's `rm` class run everything in 1 ms (so end states and
    animationend still happen); `still` (screenshots) stops it outright. */
 @media (prefers-reduced-motion: reduce) {

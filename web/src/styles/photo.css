@@ -1,0 +1,6 @@
+/* A product photo that is missing or failed to load (ProductPhoto.tsx): a square of washi only a breath deeper than the
+   paper it lies on, torn like the piece around it (it inherits that piece's --deckle), with a small frame drawn faintly
+   in quiet ink. A gap in the print, not a broken image. */
+.photo-missing { display: grid; place-items: center; width: 100%; height: 100%; color: var(--ink3); clip-path: var(--deckle, none);
+  background: var(--fib-s), linear-gradient(rgba(var(--sh), .028), rgba(var(--sh), .028)), var(--sheet); }
+.photo-missing svg { opacity: .6; }

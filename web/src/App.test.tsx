@@ -92,12 +92,27 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
+  test("Retry and Edit message hand focus back to the message box, so the keyboard is never stranded", async () => {
+    mount();
+    const box = screen.getByRole("textbox", { name: "Message NACK" });
+    const u = await askHelmet();
+    await ask("!rate_limited");
+    await u.click(await screen.findByRole("button", { name: "Retry" }, { timeout: 4000 }));
+    expect(document.activeElement).toBe(box);
+
+    await screen.findByRole("button", { name: "Retry" }, { timeout: 4000 }); // the scripted retry fails the same way
+    await u.type(box, "!too_long{Enter}");
+    await u.click(await screen.findByRole("button", { name: "Edit message" }, { timeout: 4000 }));
+    expect(document.activeElement).toBe(box);
+    expect((box as HTMLInputElement).value).toBe("!too_long");
+  });
+
   test("a failed first question that the shopper edits away returns to the Start page", async () => {
     mount();
     const u = await ask("!too_long");
     await screen.findByText(/too long for NACK/, undefined, { timeout: 4000 });
     expect(screen.queryByRole("heading", { name: "Flow" })).toBeNull();
-    await u.click(screen.getByRole("button", { name: "Edit" }));
+    await u.click(screen.getByRole("button", { name: "Edit message" }));
     expect(await screen.findByRole("heading", { name: "Flow" })).toBeTruthy();
     expect((screen.getByRole("textbox", { name: "Message NACK" }) as HTMLInputElement).value).toBe("!too_long");
     expect(screen.getByRole("main").getAttribute("data-stage")).toBe("start");
