@@ -60,7 +60,8 @@ export function facetSlip(args: Record<string, unknown>): string | null {
   return text(args.text) ?? field;
 }
 
-export interface Figure { kind: "n" | "o"; text: string }
+/** A number (`n`), an operator or word (`o`), or a separator that hugs the number before it (`s`, the comma). */
+export interface Figure { kind: "n" | "o" | "s"; text: string }
 
 const SIGNS: Record<string, string> = { sum: "+", difference: "−", product: "×", ratio: "÷" };
 const OP_WORDS: Record<string, string> = {
@@ -70,7 +71,8 @@ const OP_WORDS: Record<string, string> = {
 const MAX_VALUES = 5;
 
 /** A calculation as the call wrote it: its values with the op's sign between them ("41.92 − 33.81"), or the op named before
- *  them ("mean of 12, 15, 18"), at most five values; null when the call isn't a known op on numbers. */
+ *  them ("mean of 12, 15, 18"), at most five values; null when the call isn't a known op on numbers. Each value is the
+ *  shortest text that is exactly that number (`String`), so the page never rounds a value into another one. */
 export function calcFigures(args: Record<string, unknown>): Figure[] | null {
   const { op, values } = args;
   if (typeof op !== "string" || !Array.isArray(values) || values.length === 0) return null;
@@ -80,11 +82,12 @@ export function calcFigures(args: Record<string, unknown>): Figure[] | null {
   if (sign === null && word === null) return null;
   const shown = (values as number[]).slice(0, MAX_VALUES).map((v): Figure => ({ kind: "n", text: String(v) }));
   const out: Figure[] = word ? [{ kind: "o", text: word }] : [];
+  const between: Figure = sign ? { kind: "o", text: sign } : { kind: "s", text: "," };
   shown.forEach((f, i) => {
-    if (i > 0) out.push({ kind: "o", text: sign ?? "," });
+    if (i > 0) out.push(between);
     out.push(f);
   });
-  if (values.length > MAX_VALUES) out.push({ kind: "o", text: sign ?? "," }, { kind: "o", text: "…" });
+  if (values.length > MAX_VALUES) out.push(between, { kind: "o", text: "…" });
   return out;
 }
 

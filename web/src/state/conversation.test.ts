@@ -251,6 +251,34 @@ describe("the reducer", () => {
     expect(mid.turns[0].steps[1].line).toBeUndefined();
   });
 
+  test("a removal that leaves the line keeps the line as it is now, not taken out", () => {
+    const checkout = play(send(initialConversation, "k1", "checkout"), "k1", evs(checkoutTurn()));
+    const two = play(send(checkout, "t2", "text", "Make it two"), "t2", evs(cartChangeTurn()));
+    const one = { ...two.cart!, lines: two.cart!.lines.map((l) => (l.card.product_id === "B01MYTOKV8" ? { ...l, quantity: 1 } : l)) };
+    const c = play(send(two, "t3", "text", "Just one"), "t3", [
+      { type: "step", label: "Removing from your cart" },
+      { type: "tool_call", call_id: "r1", name: "cart_remove", arguments: { product_id: "B01MYTOKV8", quantity: 1 } },
+      { type: "tool_result", call_id: "r1", name: "cart_remove", summary: "Removed one", product_ids: ["B01MYTOKV8", "fx-p2"] },
+      { type: "cart", cart: one },
+    ]);
+    expect(c.turns[2].steps[0].line).toMatchObject({ quantity: 1, card: { product_id: "B01MYTOKV8" } });
+    expect(c.turns[2].steps[0].lineGone ?? false).toBe(false);
+  });
+
+  test("a removal that leaves the line keeps the line as it is now, not taken out", () => {
+    const checkout = play(send(initialConversation, "k1", "checkout"), "k1", evs(checkoutTurn()));
+    const two = play(send(checkout, "t2", "text", "Make it two"), "t2", evs(cartChangeTurn()));
+    const one = { ...two.cart!, lines: two.cart!.lines.map((l) => (l.card.product_id === "B01MYTOKV8" ? { ...l, quantity: 1 } : l)) };
+    const c = play(send(two, "t3", "text", "Just one"), "t3", [
+      { type: "step", label: "Removing from your cart" },
+      { type: "tool_call", call_id: "r1", name: "cart_remove", arguments: { product_id: "B01MYTOKV8", quantity: 1 } },
+      { type: "tool_result", call_id: "r1", name: "cart_remove", summary: "Removed one", product_ids: ["B01MYTOKV8", "fx-p2"] },
+      { type: "cart", cart: one },
+    ]);
+    expect(c.turns[2].steps[0].line).toMatchObject({ quantity: 1, card: { product_id: "B01MYTOKV8" } });
+    expect(c.turns[2].steps[0].lineGone ?? false).toBe(false);
+  });
+
   test("a removal keeps the line it took out, from the cart before the change", () => {
     const checkout = play(send(initialConversation, "k1", "checkout"), "k1", evs(checkoutTurn()));
     const c = play(send(checkout, "t2", "text", "Take the partner one out of my cart"), "t2", evs(cartCheckTurn()));

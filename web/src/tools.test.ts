@@ -49,9 +49,14 @@ describe("figures come only from the call and its summary", () => {
     expect(calcFigures({ op: "product", values: [2, 4] })?.map((f) => f.text).join(" ")).toBe("2 × 4");
     expect(calcFigures({ op: "ratio", values: [9, 3] })?.map((f) => f.text).join(" ")).toBe("9 ÷ 3");
     expect(calcFigures({ op: "mean", values: [12, 15, 18] })?.map((f) => f.text).join(" ")).toBe("mean of 12 , 15 , 18");
+    // The comma is a separator that hugs the number before it, not an operator with space on both sides.
+    expect(calcFigures({ op: "mean", values: [12, 15] })?.map((f) => f.kind)).toEqual(["o", "n", "s", "n"]);
     expect(calcFigures({ op: "percent_of", values: [6, 40] })?.map((f) => f.text).join(" ")).toBe("percent of 6 , 40");
     // Long lists stop at five values.
     expect(calcFigures({ op: "sum", values: [1, 2, 3, 4, 5, 6, 7] })?.map((f) => f.text).join(" ")).toBe("1 + 2 + 3 + 4 + 5 + …");
+    // A value is the call's own: the shortest text that is exactly that number, never rounded by the page.
+    expect(calcFigures({ op: "difference", values: [33.810000000000002, 1] })?.[0].text).toBe("33.81"); // the same double as 33.81
+    expect(calcFigures({ op: "sum", values: [0.30000000000000004, 1] })?.[0].text).toBe("0.30000000000000004");
     // Anything that isn't an op and numbers draws nothing.
     expect(calcFigures({ op: "difference", values: ["a", 2] })).toBeNull();
     expect(calcFigures({ raw: "{op: sum" })).toBeNull();

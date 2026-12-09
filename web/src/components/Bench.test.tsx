@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { TimedEvent } from "../api/player";
 import type { MessageKind } from "../api/types";
 import {
-  askPartnersTurn, cartCheckTurn, checkoutTurn, colorsTurn, compareTurn, extendedTurn, figuresTurn, helmetTurn, partnersTurn, photoTurn,
+  askPartnersTurn, cartChangeTurn, cartCheckTurn, checkoutTurn, colorsTurn, compareTurn, extendedTurn, figuresTurn, helmetTurn, partnersTurn, photoTurn,
 } from "../demo/scripted";
 import { initialConversation, reduce, type Conversation, type Step } from "../state/conversation";
 import { Bench } from "./Bench";
@@ -56,7 +56,9 @@ describe("the bench", () => {
     expect(search.dataset.state).toBe("done");
     expect(all(search, ".mini.ghost")).toHaveLength(0);
     const tags = all(search, ".t-found .mini");
-    expect(tags).toHaveLength(6);
+    // At most five tags, then "+N".
+    expect(tags).toHaveLength(5);
+    expect(search.querySelector(".t-more")!.textContent).toBe("+1");
     // Never invented: the tags carry no title, price or photo, since no card has arrived yet.
     expect(tags.every((t) => t.textContent === "" && !t.querySelector("img"))).toBe(true);
     expect(note(search)).toBe("6 products found");
@@ -82,8 +84,8 @@ describe("the bench", () => {
     const step: Step = { label: "s", callId: "c", tool: "search", args: { text: "x" }, summary: "14 products found", done: true,
       productIds: Array.from({ length: 14 }, (_, i) => `P${i}`) };
     render(<Bench steps={[step]} />);
-    expect(all(row(0), ".t-found .mini")).toHaveLength(10);
-    expect(row(0).querySelector(".t-more")!.textContent).toBe("+4");
+    expect(all(row(0), ".t-found .mini")).toHaveLength(5);
+    expect(row(0).querySelector(".t-more")!.textContent).toBe("+9");
   });
 
   test("reading listings turns one card per listing asked for, and marks the ones read", () => {
@@ -179,9 +181,34 @@ describe("the bench", () => {
     expect(partners.querySelector(".hop")).toBeNull();
   });
 
+  test("a refused partner search stops visiting: its storefronts rest and the drop is gone", () => {
+    const refused: Step = { label: "Searching partner merchants", callId: "p", tool: "ask_partners", args: { request: "a helmet" },
+      summary: "Partner search is off. Only the shopper can turn it on, with the Partners button.", done: true };
+    render(<Bench steps={[refused]} />);
+    expect(row(0).dataset.state).toBe("done");
+    expect(all(row(0), ".shop.ghost")).toHaveLength(3);
+    expect(all(row(0), ".shop.ghost.still")).toHaveLength(3);
+    expect(row(0).querySelector(".hop")).toBeNull();
+    expect(note(row(0))).toMatch(/^Partner search is off/);
+  });
+
+  test("past their caps, the tally and the scale say how many more", () => {
+    const facets: Step = { label: "f", callId: "f", tool: "facets", args: { field: "brand" }, summary: "31 values found", done: true };
+    const prices: Step = { label: "p", callId: "p", tool: "price_stats", args: { product_id: "A" }, summary: "15 comparable listings",
+      productIds: Array.from({ length: 15 }, (_, i) => `P${i}`), done: true };
+    render(<Bench steps={[facets, prices]} />);
+    expect(all(row(0), ".stroke")).toHaveLength(25);
+    expect(row(0).querySelector(".t-more")!.textContent).toBe("+6");
+    expect(all(row(1), ".scale-dot")).toHaveLength(12);
+    expect(row(1).querySelector(".t-more")!.textContent).toBe("+3");
+  });
+
   test("ask_partners shows its request as a slip and its summary", () => {
     render(<Bench steps={stepsOf(play(askPartnersTurn(), 4))} />);
     expect(row(0).querySelector(".t-slip")!.textContent).toBe("a blue kids helmet");
+    // After a request slip, three merchants fit the row, then "+N".
+    expect(all(row(0), ".shop:not(.ghost)").map((s) => s.textContent)).toEqual(["Skate Supply Co", "Second Lap Sports", "Ramp Life"]);
+    expect(row(0).querySelector(".t-more")!.textContent).toBe("+2");
     expect(note(row(0))).toBe("3 partner products found");
   });
 
@@ -199,9 +226,12 @@ describe("the bench", () => {
     const line = first.querySelector(".line-slip")!;
     expect(line.classList.contains("blank")).toBe(false);
     expect(line.querySelector(".line-title")!.textContent).toBe("Triple Eight Sweatsaver Liner Skateboarding Helmet, Zest Rubber, Small");
-    expect(line.querySelector(".line-meta")!.textContent).toBe("× 1 · $33.81 2020 listing");
+    // The tag's price and year pair: "× 1", the price, its listing year.
+    expect(line.querySelector(".line-meta")!.textContent).toBe("× 1 $33.81 2020 listing");
+    expect(line.querySelector(".line-price")!.textContent).toBe("$33.81");
+    expect(line.classList.contains("out")).toBe(false);
     expect(line.querySelector("img")!.getAttribute("src")).toBe("https://images-na.ssl-images-amazon.com/images/I/41NMWCDiVtL.jpg");
-    expect(second.querySelector(".line-meta")!.textContent).toBe("× 1 · $39.95 today");
+    expect(second.querySelector(".line-meta")!.textContent).toBe("× 1 $39.95 today");
   });
 
   test("removing a line slides it out; checking the cart shows its summary", () => {
@@ -211,6 +241,23 @@ describe("the bench", () => {
     expect(view.querySelector(".line-slip")).toBeNull();
     expect(note(view)).toBe("2 products in the cart; cart total $73.76");
     expect(remove.querySelector(".line-slip.gone .line-title")!.textContent).toBe("Triple Eight Sweatsaver Helmet - Black Rubber (Small)");
+  });
+
+  test("a removal that leaves the line slides it out of the cart with what is left, never in like an add", () => {
+    const checkout = play(checkoutTurn(), undefined, "checkout");
+    const two = play(cartChangeTurn(), undefined, "text", checkout); // the Zest one is now × 2
+    const one = { ...two.cart!, lines: two.cart!.lines.map((l) => (l.card.product_id === "B01MYTOKV8" ? { ...l, quantity: 1 } : l)) };
+    const removed = play([
+      { t: 300, event: { type: "step", label: "Removing from your cart" } },
+      { t: 600, event: { type: "tool_call", call_id: "r1", name: "cart_remove", arguments: { product_id: "B01MYTOKV8", quantity: 1 } } },
+      { t: 900, event: { type: "tool_result", call_id: "r1", name: "cart_remove", summary: "Removed one", product_ids: ["B01MYTOKV8", "fx-p2"] } },
+      { t: 900, event: { type: "cart", cart: one } },
+    ], undefined, "text", two);
+    render(<Bench steps={stepsOf(removed)} />);
+    const line = row(0).querySelector(".line-slip")!;
+    expect(line.classList.contains("out")).toBe(true);
+    expect(line.classList.contains("gone")).toBe(false); // still in the cart: not struck through
+    expect(line.querySelector(".line-meta")!.textContent).toBe("× 1 $33.81 2020 listing");
   });
 
   test("a cart call refused without a line keeps its blank slip and shows the reason", () => {
@@ -235,8 +282,11 @@ describe("the bench", () => {
     const { rerender } = render(<Bench steps={steps.slice(0, 3)} />);
     const bench = document.querySelector<HTMLElement>(".bench")!;
     expect([bench.style.getPropertyValue("--rows"), bench.style.getPropertyValue("--off")]).toEqual(["3", "0"]);
+    expect(bench.dataset.over).toBeUndefined();
     rerender(<Bench steps={steps} />);
     expect([bench.style.getPropertyValue("--rows"), bench.style.getPropertyValue("--off")]).toEqual(["4", "2"]);
+    // Overflowing, the old rows fade out under the bench's top edge (a mask), not through the working line.
+    expect(bench.dataset.over).toBe("true");
     expect(rows().map((r) => r.classList.contains("gone"))).toEqual([true, true, false, false, false, false]);
   });
 
