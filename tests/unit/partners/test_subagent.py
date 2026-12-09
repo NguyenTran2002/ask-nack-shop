@@ -2,6 +2,7 @@
 
 import copy
 import json
+import logging
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -320,6 +321,47 @@ def test_default_judge_uses_same_metered_client_and_model():
     assert "3 distinct offers; lowest 10.00, median 20.00, highest 30.00" in report.text
     assert "PRIVATE" not in report.text and "same_new" not in report.text
     assert "PRIVATE" not in json.dumps(inner.requests[4])
+
+
+def test_a_judge_that_gives_no_usable_answer_is_logged_without_merchant_text(caplog):
+    inner = ScriptedLLM(
+        [
+            call(),
+            call("get_product", partner_id="p"),
+            comparison("p"),
+            ScriptedReply(content="PRIVATE-MERCHANT-TEXT is not json"),
+            final("p"),
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger="nackshop"):
+        report = subagent.run_partner_search(
+            [],
+            "helmet",
+            None,
+            inner,
+            FakePartnerCatalog([product()]),
+            PartnerLimits(),
+            model="test/partner",
+        )
+    assert "Couldn't compare prices right now" in report.text
+    [record] = [r for r in caplog.records if r.name == "nackshop.partners.subagent"]
+    assert record.levelno == logging.WARNING
+    assert "judge gave no usable answer (invalid_reply)" in record.getMessage()
+    assert "PRIVATE-MERCHANT-TEXT" not in caplog.text and "Shop p-" not in caplog.text
+
+
+def test_a_failed_service_request_is_logged_with_its_error_type_only(monkeypatch, caplog):
+    catalog = FakePartnerCatalog([product()])
+
+    def fail(*args, **kwargs):
+        raise CatalogError("https://user:SECRET@merchant.example/x")
+
+    monkeypatch.setattr(catalog, "search", fail)
+    with caplog.at_level(logging.WARNING, logger="nackshop"):
+        run([call(), final("p")], catalog=catalog)
+    [record] = [r for r in caplog.records if r.name == "nackshop.partners.subagent"]
+    assert "search_catalog failed (CatalogError)" in record.getMessage()
+    assert "SECRET" not in caplog.text and "merchant.example" not in caplog.text
 
 
 def test_judge_consumes_step_and_no_extra_wrapup_call():

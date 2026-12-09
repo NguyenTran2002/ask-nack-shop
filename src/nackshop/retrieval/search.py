@@ -26,6 +26,7 @@ Search design (the parts the contract leaves to this seat, F23):
   names and model numbers is for the evaluation to decide.
 """
 
+import logging
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -54,6 +55,8 @@ from nackshop.retrieval.schema import (
     mongo_filter,
     quantize,
 )
+
+log = logging.getLogger(__name__)
 
 POOL = 100  # products a sorted search orders before keeping `k`
 VECTOR_LIMIT = 2 * POOL  # a product has up to two vectors
@@ -205,7 +208,8 @@ class AtlasRetriever:
         return stages
 
     def _hits(self, pool: list[tuple[tuple[Catalog, str], float]]) -> list[Hit]:
-        """Hits for the (catalog, product ID) pairs in `pool`, from the `products` collections."""
+        """Hits for the (catalog, product ID) pairs in `pool`, from the `products` collections. A
+        product whose document is missing (the index is being rebuilt) is skipped with a warning."""
         wanted: dict[Catalog, list[str]] = {}
         for (catalog, product_id), _ in pool:
             wanted.setdefault(catalog, []).append(product_id)
@@ -216,7 +220,10 @@ class AtlasRetriever:
                 docs[(catalog, doc["_id"])] = doc
         hits = []
         for key, score in pool:
-            doc = docs[key]
+            doc = docs.get(key)
+            if doc is None:  # a vector whose product document is gone, as in a rebuild
+                log.warning("search: product %s has a vector but no document; skipped", key[1])
+                continue
             record = ProductRecord.model_validate(doc["record"])
             hits.append(
                 Hit(

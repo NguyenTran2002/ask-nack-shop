@@ -2,6 +2,7 @@
 ARCHITECTURE.md 7.4)."""
 
 import json
+import logging
 import re
 import time
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from nackshop.partners.reporting import Comparison, qualitative_text
 from nackshop.pricing.judge import run_judge
 from nackshop.pricing.stats import compute_price_stats
 
+log = logging.getLogger(__name__)
 _clock = time.monotonic
 _FX_CLIENT = FrankfurterClient()  # Lazy, thread-safe reference-rate cache; no import-time HTTP.
 # Report bounds (F42): five runs at both bounds plus a full cart stay inside the signed state's
@@ -327,6 +329,11 @@ class _Run:
                 model=self.model,
                 timeout_s=max(0.1, self.deadline - _clock()),
             )
+            if run.failure is not None:
+                log.warning(
+                    "partner comparison: the comparables judge gave no usable answer (%s)",
+                    run.failure,
+                )
             return _JUDGE_FAILED if run.failure is not None else run.judgments
 
         judged = _bounded(judge_call, self.deadline, "partner-judge")
@@ -537,7 +544,17 @@ class _Run:
                     try:
                         args = _json_object(call.function.arguments, 8192)
                         result = self.dispatch(call.function.name, args)
-                    except (CatalogError, APIError, httpx.HTTPError, TimeoutError, ConnectionError):
+                    except (
+                        CatalogError,
+                        APIError,
+                        httpx.HTTPError,
+                        TimeoutError,
+                        ConnectionError,
+                    ) as error:
+                        # The tool and the error type only: messages can name URLs or merchants.
+                        log.warning(
+                            "partner run: %s failed (%s)", call.function.name, type(error).__name__
+                        )
                         result = {
                             "status": "error",
                             "message": "The requested service failed; no result was assumed.",
@@ -565,7 +582,8 @@ class _Run:
             except _RunExpired:
                 self.note("The partner-search time limit was reached; available results are shown.")
                 break
-            except (APIError, httpx.HTTPError, TimeoutError, ConnectionError):
+            except (APIError, httpx.HTTPError, TimeoutError, ConnectionError) as error:
+                log.warning("partner run: the model request failed (%s)", type(error).__name__)
                 self.note(
                     "The model request failed; available results are shown "
                     "without another model call."

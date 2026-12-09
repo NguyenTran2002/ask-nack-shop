@@ -4,6 +4,9 @@ import base64
 import copy
 import io
 import json
+import logging
+import threading
+import time
 
 import httpx
 import pytest
@@ -326,7 +329,7 @@ def test_detail_never_returns_another_product_and_never_substitutes_search():
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("status", [301, 302, 401, 403, 429, 500, 503])
+@pytest.mark.parametrize("status", [301, 302, 401, 403, 500, 503])
 def test_http_failures_and_redirects_raise_without_retry_or_false_empty_results(status):
     client, calls, _ = catalog(status=status, headers={"Location": "https://elsewhere.example"})
     with pytest.raises(CatalogError):
@@ -459,12 +462,29 @@ def test_image_search_uses_inline_bytes_without_exif_or_location_and_one_call(qu
         assert decoded.size == (1024, 512) and not decoded.getexif()
 
 
-def test_default_http_client_is_lazy_and_closed_after_the_request(monkeypatch):
+def test_default_http_client_is_lazy_reused_and_closed_by_close(monkeypatch):
     client, calls, http = catalog()
-    monkeypatch.setattr("nackshop.partners.client.httpx.Client", lambda: http)
+    made = []
+
+    def make():
+        made.append(1)
+        return http
+
+    monkeypatch.setattr("nackshop.partners.client.httpx.Client", make)
     default = ShopifyCatalogClient(PROFILE)
-    assert not calls and default.http is None
-    assert default.search("x") and len(calls) == 1 and http.is_closed
+    assert not calls and not made and default.http is None
+    assert default.search("x") and default.search("y") and default.search("z")
+    assert len(calls) == 3 and made == [1] and not http.is_closed  # one client for every call
+    default.close()
+    assert http.is_closed
+    default.close()  # closing twice is harmless
+
+
+def test_an_injected_client_is_reused_and_left_open_by_close():
+    client, calls, http = catalog()
+    assert client.search("x") and client.search("y")
+    client.close()
+    assert len(calls) == 2 and not http.is_closed
 
 
 def test_existing_service_builder_constructs_real_client_without_any_catalog_request():
@@ -543,3 +563,268 @@ def test_a_plain_noninferred_condition_stays_plain():
     )
     listing = prepare_partner_listings([record], None).listings[0]
     assert listing.title == "Synthetic item" and listing.condition_hint == "new"
+
+
+# --- K10: polite backoff on 429, bounded by the call's deadline -----------------------------------
+
+
+class Clock:
+    """A fake monotonic clock and sleep: waiting advances time and is recorded, never real."""
+
+    def __init__(self, monkeypatch):
+        self.now, self.sleeps = 1000.0, []
+        monkeypatch.setattr("nackshop.partners.client._clock", lambda: self.now)
+        monkeypatch.setattr("nackshop.partners.client._sleep", self.sleep)
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def throttled(statuses, *, headers=None):
+    """A catalog answering each request with the next status (the last repeats); 200 succeeds."""
+    answers = iter(statuses)
+    last = {"status": statuses[-1]}
+
+    def reply(request):
+        status = next(answers, last["status"])
+        if status == 200:
+            body = {
+                "jsonrpc": "2.0",
+                "id": json.loads(request.content)["id"],
+                "result": {"structuredContent": {"products": [product()]}},
+            }
+            return httpx.Response(200, json=body)
+        return httpx.Response(status, headers=headers or {})
+
+    return catalog(reply=reply)
+
+
+def test_a_429_followed_by_a_200_is_retried_with_a_capped_backoff(monkeypatch):
+    clock = Clock(monkeypatch)
+    client, calls, _ = throttled([429, 200])
+    assert [p.partner_id for p in client.search("x")] == [PRODUCT_ID]
+    assert len(calls) == 2 and clock.sleeps == [1.0]
+    # the request is repeated unchanged
+    assert calls[0].content == calls[1].content
+
+
+def test_backoff_doubles_and_gives_up_after_the_attempt_limit(monkeypatch):
+    clock = Clock(monkeypatch)
+    client, calls, _ = throttled([429])
+    with pytest.raises(CatalogError):
+        client.search("x")
+    assert len(calls) == 3 and clock.sleeps == [1.0, 2.0]
+
+
+def test_retry_after_seconds_is_honoured_rather_than_the_default_backoff(monkeypatch):
+    clock = Clock(monkeypatch)
+    client, calls, _ = throttled([429, 200], headers={"Retry-After": "7"})
+    assert client.search("x") and len(calls) == 2
+    assert clock.sleeps == [7.0]
+
+
+def test_retry_after_as_an_http_date_is_honoured(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    clock = Clock(monkeypatch)
+    when = format_datetime(datetime.now(UTC) + timedelta(seconds=5), usegmt=True)
+    client, calls, _ = throttled([429, 200], headers={"Retry-After": when})
+    assert client.search("x") and len(calls) == 2
+    assert 3.0 < clock.sleeps[0] <= 5.0
+
+
+def test_an_unusable_retry_after_falls_back_to_the_default_backoff(monkeypatch):
+    clock = Clock(monkeypatch)
+    client, _, _ = throttled([429, 200], headers={"Retry-After": "soon"})
+    assert client.search("x")
+    assert clock.sleeps == [1.0]
+
+
+def test_a_retry_after_that_would_pass_the_deadline_fails_without_waiting(monkeypatch):
+    clock = Clock(monkeypatch)
+    client, calls, _ = throttled([429, 200], headers={"Retry-After": "60"})
+    with pytest.raises(CatalogError):
+        client.search("x")
+    assert len(calls) == 1 and clock.sleeps == []
+
+
+def test_a_backoff_never_leaves_less_than_a_minimum_attempt_before_the_deadline(monkeypatch):
+    clock = Clock(monkeypatch)
+    client, calls, _ = throttled([429, 200], headers={"Retry-After": "14.5"})
+    with pytest.raises(CatalogError):  # 15 s deadline: 0.5 s would remain after the wait
+        client.search("x")
+    assert len(calls) == 1 and clock.sleeps == []
+    client, calls, _ = throttled([429, 200], headers={"Retry-After": "13.5"})
+    assert client.search("x") and clock.sleeps == [13.5] and len(calls) == 2
+
+
+def test_the_whole_call_stays_inside_its_deadline_across_retries(monkeypatch):
+    clock = Clock(monkeypatch)
+    client, calls, _ = throttled([429])
+    client.call_timeout_s = 3.0  # waits of 1 s then 2 s: the second would leave 0 s
+    start = clock.now
+    with pytest.raises(CatalogError):
+        client.search("x")
+    assert clock.now - start <= 3.0 and len(calls) == 2 and clock.sleeps == [1.0]
+
+
+def test_each_attempt_gets_only_what_is_left_of_the_deadline(monkeypatch):
+    clock = Clock(monkeypatch)
+    timeouts = []
+
+    def reply(request):
+        timeouts.append(request.extensions["timeout"])
+        if len(timeouts) == 1:
+            clock.now += 8.0  # the first attempt itself takes 8 s, then is throttled
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(200, json={})
+
+    client, _, _ = catalog(reply=reply)
+    with pytest.raises(CatalogError):
+        client.search("x")
+    assert timeouts[0]["read"] == 10.0 and timeouts[0]["connect"] == 5.0
+    assert timeouts[1]["read"] == pytest.approx(6.0) and timeouts[1]["connect"] == 5.0
+
+
+def test_a_body_still_arriving_at_the_deadline_fails_the_call(monkeypatch):
+    clock = Clock(monkeypatch)
+
+    class Slow(httpx.SyncByteStream):
+        def __iter__(self):
+            clock.now += 20.0
+            yield b'{"jsonrpc"'
+
+    client, _, _ = catalog(reply=lambda request: httpx.Response(200, stream=Slow()))
+    with pytest.raises(CatalogError, match="ran out of time"):
+        client.search("x")
+
+
+def test_the_call_deadline_must_be_positive_and_finite():
+    for bad in (0, -1, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="call_timeout_s"):
+            ShopifyCatalogClient(PROFILE, call_timeout_s=bad)
+
+
+# --- K11: failures are logged, without URLs, keys or merchant text --------------------------------
+
+
+def test_a_catalog_failure_logs_a_warning_with_the_error_type_and_status_only(caplog):
+    secret = "https://user:pass@merchant.example/private?key=SECRET-KEY"
+    client, _, _ = catalog(
+        reply=lambda request: httpx.Response(503, text=secret, headers={"x-note": secret})
+    )
+    with caplog.at_level(logging.WARNING, logger="nackshop.partners"):
+        with pytest.raises(CatalogError):
+            client.search("x")
+    [record] = [r for r in caplog.records if r.name == "nackshop.partners.client"]
+    assert record.levelno == logging.WARNING
+    assert (
+        "search failed" in record.getMessage()
+        and "HTTPStatusError, HTTP 503" in record.getMessage()
+    )
+    for private in ("merchant.example", "SECRET-KEY", "pass", ENDPOINT):
+        assert private not in caplog.text
+
+
+def test_a_malformed_catalog_answer_logs_its_short_reason(caplog):
+    client, _, _ = catalog({"product": product(id="unexpected")})
+    with caplog.at_level(logging.WARNING, logger="nackshop.partners"):
+        with pytest.raises(CatalogError):
+            client.get(PRODUCT_ID)
+    assert "get failed: Catalog detail returned a different product ID" in caplog.text
+    assert "Synthetic" not in caplog.text  # no merchant text
+
+
+# --- a hard wall-time bound, measured on the real clock ------------------------------
+
+
+def test_a_transport_that_stalls_fails_within_the_deadline(monkeypatch):
+    release = threading.Event()  # the stalled worker is let go when the test ends
+
+    def stall(request):
+        release.wait(5)
+        return httpx.Response(200, json={})
+
+    client, calls, _ = catalog(reply=stall)
+    client.call_timeout_s = 0.3
+    started = time.monotonic()
+    try:
+        with pytest.raises(CatalogError, match="ran out of time"):
+            client.search("x")
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+    assert elapsed < 0.3 + 0.25 and len(calls) == 1
+
+
+def test_a_body_that_stalls_after_the_headers_fails_within_the_deadline():
+    release = threading.Event()
+
+    class Stalls(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"{"
+            release.wait(5)
+
+    client, _, _ = catalog(reply=lambda request: httpx.Response(200, stream=Stalls()))
+    client.call_timeout_s = 0.3
+    started = time.monotonic()
+    try:
+        with pytest.raises(CatalogError, match="ran out of time"):
+            client.search("x")
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+    assert elapsed < 0.3 + 0.25
+
+
+def test_a_retry_that_stalls_keeps_the_whole_call_inside_the_deadline(monkeypatch):
+    monkeypatch.setattr("nackshop.partners.client.MIN_ATTEMPT_S", 0.05)
+    release = threading.Event()
+    answers = []
+
+    def reply(request):
+        answers.append(1)
+        if len(answers) == 1:
+            return httpx.Response(429, headers={"Retry-After": "0.1"})
+        release.wait(5)
+        return httpx.Response(200, json={})
+
+    client, calls, _ = catalog(reply=reply)
+    client.call_timeout_s = 0.5
+    started = time.monotonic()
+    try:
+        with pytest.raises(CatalogError):
+            client.search("x")
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+    assert len(answers) == 2 and 0.1 <= elapsed < 0.5 + 0.25
+
+
+def test_exiting_the_context_closes_the_client_it_made(monkeypatch):
+    client, _, http = catalog()
+    monkeypatch.setattr("nackshop.partners.client.httpx.Client", lambda: http)
+    with ShopifyCatalogClient(PROFILE) as default:
+        assert default.search("x")
+        assert not http.is_closed
+    assert http.is_closed
+
+
+def test_concurrent_first_use_makes_one_client(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    _, _, http = catalog()
+    made = []
+
+    def make():
+        made.append(1)
+        time.sleep(0.05)  # widen the window in which a second caller could also create one
+        return http
+
+    monkeypatch.setattr("nackshop.partners.client.httpx.Client", make)
+    default = ShopifyCatalogClient(PROFILE)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: default._client(), range(4)))
+    assert made == [1]

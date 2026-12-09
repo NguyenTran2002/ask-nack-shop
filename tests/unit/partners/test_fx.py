@@ -1,5 +1,6 @@
 """Synthetic Frankfurter responses: coverage, freshness, cache and fail-closed behavior."""
 
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
@@ -354,3 +355,27 @@ def test_the_lock_is_free_while_a_refresh_is_on_the_network():
         worker.join(3)
     assert client.get_rates(["EUR"]).rates["EUR"].units_per_usd == 2
     del time
+
+
+@pytest.mark.parametrize(
+    "respond,expected",
+    [
+        (
+            lambda request: httpx.Response(503, text="https://user:SECRET@x.example/"),
+            "HTTPStatusError, HTTP 503",
+        ),
+        (
+            lambda request: httpx.Response(200, text="PRIVATE-BODY not json"),
+            "unusable response (JSONDecodeError)",
+        ),
+    ],
+)
+def test_an_fx_failure_is_logged_as_a_warning_without_urls_or_bodies(caplog, respond, expected):
+    http = httpx.Client(transport=httpx.MockTransport(respond))
+    client = FrankfurterClient(http, clock=lambda: NOW)
+    with caplog.at_level(logging.WARNING, logger="nackshop.partners"):
+        assert client.get_rates(["EUR"]).unavailable
+    [record] = [r for r in caplog.records if r.name == "nackshop.partners.fx"]
+    assert record.levelno == logging.WARNING and expected in record.getMessage()
+    for private in ("SECRET", "x.example", "PRIVATE-BODY", FRANKFURTER_URL):
+        assert private not in caplog.text

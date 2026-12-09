@@ -9,6 +9,7 @@ as an approximation, next to the merchant's own price.
 """
 
 import json
+import logging
 import math
 import re
 import time
@@ -21,6 +22,8 @@ from threading import Condition, Lock
 from types import MappingProxyType
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 FRANKFURTER_URL = "https://api.frankfurter.dev/v2/rates"
 RATE_SOURCE = "Frankfurter reference rates"
@@ -187,11 +190,25 @@ class FrankfurterClient:
             future = pool.submit(self._fetch_table)
             done, _ = wait([future], timeout=self.timeout_s)
             if not done:
+                log.warning(
+                    "FX rates: no answer within %g s; native USD offers only", self.timeout_s
+                )
                 return {}, {}, "service_unavailable"
             try:
                 content = future.result()
-            except (httpx.HTTPError, ImportError, TimeoutError):
+            except (httpx.HTTPError, ImportError, TimeoutError) as error:
                 # Missing optional proxy support is also an unavailable service, not a USD failure.
+                # The type and status only: httpx's messages name the request URL.
+                status = (
+                    f", HTTP {error.response.status_code}"
+                    if isinstance(error, httpx.HTTPStatusError)
+                    else ""
+                )
+                log.warning(
+                    "FX rates: request failed (%s%s); native USD offers only",
+                    type(error).__name__,
+                    status,
+                )
                 return {}, {}, "service_unavailable"
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
@@ -199,13 +216,19 @@ class FrankfurterClient:
             if content is None:
                 raise ValueError("the rate table passed the size cap")
             rows = json.loads(content, parse_float=Decimal)
-        except (ValueError, UnicodeError, DecimalException):
+        except (ValueError, UnicodeError, DecimalException) as error:
+            log.warning(
+                "FX rates: unusable response (%s); native USD offers only", type(error).__name__
+            )
             return {}, {}, "invalid_response"
         if not isinstance(rows, list) or not rows:
+            log.warning("FX rates: unusable response (not a list of rates); native USD offers only")
             return {}, {}, "invalid_response"
         rates: dict[str, FxRate] = {}
         errors: dict[str, str] = {}
         self._parse_rows(rows, self._now(), rates, errors)
+        if not rates:
+            log.warning("FX rates: no valid rate in the response; native USD offers only")
         return rates, errors, None if rates else "invalid_response"
 
     def _fetch_table(self) -> bytes | None:
