@@ -2,7 +2,9 @@
 
 The model ends its final answer with a `<sources>ID, ID</sources>` block and, with partners off,
 may add a `<suggest_partners>reason</suggest_partners>` tag. `parse_answer` withholds both from the
-text the shopper sees. `check_answer` then holds the answer to two rules, in code:
+text the shopper sees. A plain final "Sources:" line (or heading, with the IDs below it) stands in
+for a missing block, and is withheld too. `check_answer` then holds the answer to two rules, in
+code:
 
 - **Citations:** every cited ID must be citable this turn (the runtime decides what is).
 - **Numbers:** every checked figure in the text, and in the suggestion's reason, must exist in this
@@ -65,15 +67,63 @@ _TAG_BLOCK = re.compile(
 _STRAY_TAG = re.compile(rf"</?(?:{_TAG_NAMES})\s*>", re.IGNORECASE)
 _ID_SEPARATORS = re.compile(r"[\s,]+")
 
+# The plain-text fallback: a "Sources:" label (case-insensitive, optional `#` heading marks and
+# `**`/`__` bold; a colon or a heading mark is required) with IDs after it or on the lines below.
+_SOURCES_LABEL = re.compile(
+    r"^\s*(?P<hash>#{1,6})?\s*(?:\*\*|__)?\s*sources\s*(?:\*\*|__)?\s*(?P<colon>:)?\s*(?:\*\*|__)?"
+    r"(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+_ID_NOISE = "*_`()[]<>.;:-•"
+_ID_SHAPED = re.compile(rf"{PRODUCT_ID_PATTERN}|.*://\S+|[\w.-]*\d[\w.-]*")
+
+
+def _line_ids(text: str) -> list[str] | None:
+    """The IDs on a line (bullets, bold, backticks and end punctuation dropped), or None when a
+    token is not ID-shaped, so a prose line is never read as IDs."""
+    tokens = [t.strip(_ID_NOISE) for t in _ID_SEPARATORS.split(text.strip().lstrip("-*•").strip())]
+    tokens = [t for t in tokens if t]
+    if not all(_ID_SHAPED.fullmatch(t) for t in tokens):
+        return None
+    return tokens
+
+
+def _trailing_sources(text: str) -> tuple[str, list[str]] | None:
+    """Split a final "Sources:" label line, with any ID lines below it, off the end of `text`:
+    (the text before it, the IDs), or None when the answer does not end that way. Blank lines are
+    skipped; a label anywhere but the end, or followed by prose, is not a sources line."""
+    lines = text.rstrip().split("\n")
+    found: list[list[str]] = []
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i]
+        if not line.strip():
+            continue
+        label = _SOURCES_LABEL.match(line)
+        if label and (label["colon"] or label["hash"]):
+            ids = _line_ids(label["rest"])
+            if ids is None:
+                return None
+            found.append(ids)
+            return "\n".join(lines[:i]), [t for ids in reversed(found) for t in ids]
+        ids = _line_ids(line)
+        if not ids:
+            return None
+        found.append(ids)
+    return None
+
 
 @dataclass(frozen=True)
 class DraftAnswer:
     """The model's final message with its tags withheld. `suggest_reason` is None without a
-    `<suggest_partners>` tag, and "" for an empty one."""
+    `<suggest_partners>` tag, and "" for an empty one. `cited` holds the `<sources>` block's IDs,
+    held to the strict citation rule; `loose_cited` holds the IDs read from a plain "Sources:"
+    line (only when the block cited nothing): a heuristic parse, so one that is not citable this
+    turn is dropped silently, never flagged."""
 
     text: str
     cited: list[str]
     suggest_reason: str | None
+    loose_cited: list[str] = field(default_factory=list)
 
 
 def parse_answer(raw: str) -> DraftAnswer:
@@ -90,7 +140,18 @@ def parse_answer(raw: str) -> DraftAnswer:
     if reason:
         reason = reason[:_REASON_MAX_CHARS].rstrip()
     text = _STRAY_TAG.sub("", _TAG_BLOCK.sub("", raw)).strip()
-    return DraftAnswer(text=text, cited=list(dict.fromkeys(cited)), suggest_reason=reason)
+    loose: list[str] = []
+    trailing = _trailing_sources(text)
+    if trailing:  # the block wins when it cites anything; the line is withheld either way
+        text = trailing[0].strip()
+        if not cited:
+            loose = trailing[1]
+    return DraftAnswer(
+        text=text,
+        cited=list(dict.fromkeys(cited)),
+        suggest_reason=reason,
+        loose_cited=list(dict.fromkeys(loose)),
+    )
 
 
 # --- numbers -----------------------------------------------------------------------------------
@@ -449,7 +510,7 @@ def finalize(
     )
     citations: list[CitationEvent] = []
     dropped: list[str] = []
-    for product_id in draft.cited:
+    for product_id in [*draft.cited, *(i for i in draft.loose_cited if i in citable)]:
         if product_id in citable and product_id in cards:
             citations.append(
                 CitationEvent(

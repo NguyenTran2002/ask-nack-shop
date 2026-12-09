@@ -67,6 +67,74 @@ def test_parse_answer_strips_and_caps_the_reason():
     assert parse_answer("Hi.").suggest_reason is None and parse_answer("Hi.").cited == []
 
 
+# --- parse_answer: the plain "Sources:" line ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "Sources: B01MYTOKV8, B07KMVJJK7",
+        "sources: B01MYTOKV8 B07KMVJJK7.",
+        "**Sources:** B01MYTOKV8, B07KMVJJK7",
+        "**Sources**: `B01MYTOKV8`, `B07KMVJJK7`",
+        "## Sources: B01MYTOKV8, B07KMVJJK7",
+    ],
+)
+def test_a_final_sources_line_stands_in_for_the_block(tail):
+    d = parse_answer(f"The Triple Eight is $33.81.\n\n{tail}\n")
+    assert d.text == "The Triple Eight is $33.81."
+    assert d.loose_cited == ["B01MYTOKV8", "B07KMVJJK7"] and d.cited == []
+
+
+@pytest.mark.parametrize("heading", ["Sources:", "**Sources:**", "## Sources", "### **Sources**"])
+def test_a_sources_heading_takes_the_ids_on_the_lines_below(heading):
+    d = parse_answer(f"Two fit.\n\n{heading}\nB01MYTOKV8, B07KMVJJK7\n- B07PWJ36PF\n")
+    assert d.text == "Two fit."
+    assert d.loose_cited == ["B01MYTOKV8", "B07KMVJJK7", "B07PWJ36PF"]
+
+
+def test_an_unobserved_id_on_the_sources_line_is_dropped_silently():
+    draft = parse_answer("It is $33.81.\nSources: B01MYTOKV8, B07KMVJJK7, 2020")
+    assert draft.loose_cited == ["B01MYTOKV8", "B07KMVJJK7", "2020"]
+    citable = {"B01MYTOKV8": "project-2020"}
+    pool = NumberPool()
+    pool.add_text('{"low": 33.81}')
+    result = check_answer(draft, pool, citable)
+    assert result.ok and result.bad_citations == [] and repair_note(result) == ""
+    final = finalize(draft, result, citable, partners_on=False, cards={"B01MYTOKV8": CARD})
+    assert [c.product_id for c in final.citations] == ["B01MYTOKV8"]
+    assert final.dropped == [] and "Sources" not in final.text
+
+
+def test_the_block_stays_strict_about_unobserved_ids():
+    draft = parse_answer("It is $33.81.<sources>B01MYTOKV8, B07KMVJJK7</sources>")
+    result = check_answer(draft, NumberPool(), {"B01MYTOKV8": "project-2020"})
+    assert result.bad_citations == ["B07KMVJJK7"]
+
+
+@pytest.mark.parametrize("bare", ["Sources:", "**Sources:**", "## Sources", "Sources: "])
+def test_a_bare_sources_heading_is_removed(bare):
+    d = parse_answer(f"We do not carry it.\n\n{bare}")
+    assert d.text == "We do not carry it." and d.cited == [] and d.loose_cited == []
+
+
+def test_a_sources_line_in_the_middle_is_left_alone():
+    raw = "Intro.\nSources: B01MYTOKV8\nThe helmet is $33.81 and fits ages 5 to 8."
+    d = parse_answer(raw)
+    assert d.text == raw and d.cited == [] and d.loose_cited == []
+    prose = "Here you go.\nSources: the store listing"
+    assert parse_answer(prose).text == prose
+
+
+def test_the_block_wins_over_the_sources_line_and_the_line_is_stripped():
+    for raw in (
+        "Done.\nSources: B07KMVJJK7\n<sources>B01MYTOKV8</sources>",
+        "Done.\n<sources>B01MYTOKV8</sources>\nSources: B07KMVJJK7",
+    ):
+        d = parse_answer(raw)
+        assert d.text == "Done." and d.cited == ["B01MYTOKV8"] and d.loose_cited == []
+
+
 # --- number_claims -----------------------------------------------------------------------------
 
 
