@@ -21,3 +21,11 @@ export function errorCopy(code: UiErrorCode, serverMessage: string): { text: str
   const row = Object.hasOwn(COPY, code) ? COPY[code]! : INTERNAL;
   return { text: row.text ?? serverMessage, action: row.action };
 }
+
+/** When a server message that should be shown is blank. */
+const FALLBACK = "Something went wrong while answering.";
+
+/** The words a failed turn's note shows, and the page says aloud: the copy above, never blank. */
+export function errorWords(code: UiErrorCode, serverMessage: string): string {
+  return errorCopy(code, serverMessage).text.trim() || FALLBACK;
+}

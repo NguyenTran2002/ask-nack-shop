@@ -19,6 +19,18 @@
   animation: appear .8s var(--soak) .6s backwards; }
 .demo-entry:hover, .demo-entry[aria-expanded="true"] { color: var(--ink); }
 .stage[data-stage="clearing"] .demo { opacity: 0; }
+/* A window too narrow for the sheet's push (761–1,219 px): beside an open sheet the composer moves to the page's left edge
+   (composer.css), so the word steps up out of its way, with it (the same 0.8 s soak), and comes back down when it does.
+   Under 760 px it has its own place (narrow.css). */
+@media (min-width: 761px) and (max-width: 1219px) {
+  .demo { transition: opacity .4s, translate .8s var(--soak); }
+  .stage:is([data-sheet], [data-stage="clearing"]) .demo { translate: 0 -74px; }
+}
+/* Up to 900 px the centered composer itself reaches the word (its left edge is 50% − 380 px), so there the word always
+   stands above it. */
+@media (min-width: 761px) and (max-width: 900px) {
+  .demo { translate: 0 -74px; }
+}
 
 .demo-menu { position: absolute; left: -8px; bottom: calc(100% + 12px); width: 312px; padding: 8px 6px;
   animation: paper-soak .4s var(--soak) both; }

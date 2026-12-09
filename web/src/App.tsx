@@ -12,11 +12,14 @@ import { Thread } from "./components/Thread";
 import { isScripted, PHOTOS_TO_TRY, RECORDINGS, type PhotoToTry } from "./demo";
 import { replayPrompt } from "./demo/replay";
 import type { Recording } from "./demo/types";
+import { useKeyboardModality } from "./hooks/useKeyboardModality";
+import { useAnnouncements } from "./state/announce";
 import { canCheckout, nudgePartners } from "./state/rules";
 import { EXAMPLES, type Example } from "./state/examples";
 import type { Stage } from "./state/stage";
 import { useSession, type Scene } from "./state/useSession";
 import "./styles/takeover.css"; // the stage's take-over after Place order (the conversation lifts off the page)
+import "./styles/narrow.css"; // narrow windows (under 760 px): after every component's sheet, so its rules win
 
 /** For tests and main.tsx: `transport`, a fake or the scripted API (`?api=scripted`, any build); `initial`, a fixed screen
  *  (dev's `?scene=`); `scripted`, the transport plays scripted turns, so the page wears the "Scripted demo" stamp;
@@ -25,6 +28,7 @@ export default function App({ transport, initial, scripted = false, recordings =
   transport?: Transport; initial?: Scene; scripted?: boolean; recordings?: Recording[];
 }) {
   const session = useSession({ transport, initial });
+  useKeyboardModality(); // the message box's ring shows for keyboard users (composer.css)
   const { conv, stage, order } = session;
   const stepsOpen = initial?.stepsOpen ?? false;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -61,10 +65,9 @@ export default function App({ transport, initial, scripted = false, recordings =
     return () => document.removeEventListener("keydown", onKey);
   }, [conversing, session.restart]);
 
-  // A sheet NACK opened or changed doesn't take focus, so the thread's status region says so.
-  const notice = conv.sheetNews > 0
-    ? { key: conv.sheetNews, text: conv.sheet.tab === "partners" ? "Partner offers are open" : "Your cart was updated" }
-    : null;
+  // The page's own voice: what happened (NACK answered, a failure, a sheet NACK opened or changed, which takes no focus,
+  // the order), said once each in a polite live region that is there on every stage (state/announce.ts).
+  const announced = useAnnouncements(conv, order);
 
   // The message box has focus on the Start page: on first load and whenever the page returns to it.
   const previous = useRef<Stage | null>(null);
@@ -87,6 +90,20 @@ export default function App({ transport, initial, scripted = false, recordings =
   const tryPhoto = (p: PhotoToTry) => { void session.attachPhotoFrom(p.photo); inputRef.current?.focus(); };
   const replay = session.replay ? replayPrompt(session.replay, conv) : null;
 
+  // In a replay, a typed request after a pill's: Enter plays it, so focus leaves the pill (or nowhere, as a click leaves it
+  // in Safari) for the message box.
+  const replayNext = replay?.next ?? null;
+  const replayAt = session.replay?.next ?? null;
+  useEffect(() => {
+    if (replayNext !== "text") return;
+    const at = document.activeElement;
+    if (!at || at === document.body || at.closest(".pill")) inputRef.current?.focus({ preventScroll: true });
+  }, [replayNext, replayAt]);
+
+  // In a replay NACK's partner suggestion, and the Partners pill's nudge, show only when Partners is what plays next:
+  // otherwise "Search partners" could do nothing.
+  const partnersNext = replay === null || replay.next === "partners";
+
   return (
     <main className="stage light" data-stage={shown} data-sheet={sheetOpen ? conv.sheet.tab : undefined}>
       <div className="desk" aria-hidden="true" />
@@ -102,7 +119,7 @@ export default function App({ transport, initial, scripted = false, recordings =
           onEdit={edit}
           onRestart={session.restart}
           onSearchPartners={session.pressPartners}
-          notice={notice}
+          suggest={partnersNext}
         />
       )}
       {(shown === "start" || chatting) && (
@@ -115,7 +132,7 @@ export default function App({ transport, initial, scripted = false, recordings =
           onPhoto={(file) => void session.attachPhoto(file)}
           onRemovePhoto={session.removePhoto}
           partnersOn={conv.partnersOn}
-          nudgePartners={nudgePartners(conv)}
+          nudgePartners={nudgePartners(conv) && partnersNext}
           showCheckout={canCheckout(conv)}
           sheetTab={sheetOpen ? conv.sheet.tab : null}
           busy={session.busy}
@@ -140,12 +157,14 @@ export default function App({ transport, initial, scripted = false, recordings =
         openedBy={conv.sheetBy}
         returnFocus={stage === "chat"}
       />
+      {/* Through the take-over it stays for its fade, inert: nothing may start over under the order being placed. */}
       {(conversing || shown === "clearing") && (
-        <DemoMenu recordings={recordings} onPick={pick} onNew={startOver} photos={PHOTOS_TO_TRY} onPhoto={tryPhoto} />
+        <DemoMenu recordings={recordings} onPick={pick} onNew={startOver} photos={PHOTOS_TO_TRY} onPhoto={tryPhoto} active={conversing} />
       )}
       {(shown === "receipt" || shown === "returning") && order && (
         <Confirmation order={order} leaving={shown === "returning"} onContinue={session.continueChatting} />
       )}
+      <p className="announcer visually-hidden" aria-live="polite" aria-atomic="true">{announced}</p>
     </main>
   );
 }

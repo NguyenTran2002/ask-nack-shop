@@ -73,9 +73,18 @@
 @keyframes lift-off { to { opacity: 0; transform: translateY(-12px); } }
 
 /* Motion off: the system's reduced motion or the page's `rm` class run everything in 1 ms (so end states and
-   animationend still happen); `still` (screenshots) stops it outright. */
+   animationend still happen); `still` (screenshots) stops it outright. The 1 ms rule names the properties it transitions,
+   every one the page's own transitions use, rather than leaving each element's default `all`: under `all`, a change of
+   the inherited `visibility` became a 1 ms transition on every descendant, so an element just shown (the heading of a
+   sheet that opens) was still hidden when focus moved to it, and focus went nowhere. Visibility changes at once. */
 @media (prefers-reduced-motion: reduce) {
-  .stage *, .stage *::before, .stage *::after { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; transition-delay: 0s !important; }
+  .stage *, .stage *::before, .stage *::after { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+    transition-property: transform, translate, scale, rotate, opacity, filter, color, background-color, border-color, box-shadow,
+      text-decoration-color, grid-template-rows, left, width !important;
+    transition-duration: 1ms !important; transition-delay: 0s !important; }
 }
-.rm .stage *, .rm .stage *::before, .rm .stage *::after { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; transition-delay: 0s !important; }
+.rm .stage *, .rm .stage *::before, .rm .stage *::after { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+  transition-property: transform, translate, scale, rotate, opacity, filter, color, background-color, border-color, box-shadow,
+    text-decoration-color, grid-template-rows, left, width !important;
+  transition-duration: 1ms !important; transition-delay: 0s !important; }
 .still .stage *, .still .stage *::before, .still .stage *::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }

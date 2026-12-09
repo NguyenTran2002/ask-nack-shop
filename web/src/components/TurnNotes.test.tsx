@@ -23,6 +23,9 @@ const failed = (code: UiErrorCode, over: Partial<Turn> = {}) =>
 const handlers = () => ({ partnersOn: false, onRetry: vi.fn(), onEdit: vi.fn(), onRestart: vi.fn(), onSearchPartners: vi.fn() });
 const view = (t: Turn, over: Partial<TurnViewProps> = {}) => <TurnView turn={t} index={0} latest {...handlers()} {...over} />;
 const thread = (turns: Turn[], over: Partial<ThreadProps> = {}) => <Thread turns={turns} {...handlers()} {...over} />;
+/** A failed turn's words (the page's live region says them as the turn fails, so the note itself is no alert). */
+const words = () => document.querySelector(".note-text") as HTMLElement;
+const allWords = () => [...document.querySelectorAll<HTMLElement>(".note-text")];
 
 afterEach(cleanup);
 
@@ -68,11 +71,12 @@ describe("ErrorNote", () => {
     for (const [code, copy, label, handler] of cases) {
       const h = { onRetry: vi.fn(), onEdit: vi.fn(), onRestart: vi.fn() };
       render(<ErrorNote code={code} message={`Server says ${code}`} {...h} />);
-      // Only the words are the alert: the button is not read out as part of it.
-      const alert = screen.getByRole("alert");
-      expect(alert.textContent).toBe(copy);
-      expect(within(alert).queryByRole("button")).toBeNull();
-      const note = alert.closest(".note") as HTMLElement;
+      // The words stand on their own, the button beside them, and neither is a second alert.
+      const text = words();
+      expect(text.textContent).toBe(copy);
+      expect(within(text).queryByRole("button")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      const note = text.closest(".note") as HTMLElement;
       expect(within(note).getAllByRole("button")).toHaveLength(1);
       await u.click(within(note).getByRole("button", { name: label }));
       expect(h[handler]).toHaveBeenCalledTimes(1);
@@ -82,13 +86,13 @@ describe("ErrorNote", () => {
 
   test("an error with no action shows the server's words and no button", () => {
     render(<ErrorNote code="budget_exhausted" message="Flow has used today’s budget." onRetry={vi.fn()} onEdit={vi.fn()} onRestart={vi.fn()} />);
-    expect(screen.getByRole("alert").textContent).toBe("Flow has used today’s budget.");
+    expect(words().textContent).toBe("Flow has used today’s budget.");
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   test("the note sits under NACK's quiet label, like an answer", () => {
     render(view(failed("rate_limited")));
-    const failure = screen.getByRole("alert").closest(".failure") as HTMLElement;
+    const failure = words().closest(".failure") as HTMLElement;
     expect(failure.querySelector(".who")!.textContent).toBe("NACK");
   });
 
@@ -96,7 +100,7 @@ describe("ErrorNote", () => {
     const { rerender } = render(view(failed("network", { answer: "Two helmets fit under $40." })));
     expect(screen.getByText("Two helmets fit under $40.")).toBeTruthy();
     expect(document.querySelector(".reply")!.classList.contains("stale")).toBe(true);
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(words()).toBeTruthy();
     rerender(view(turn()));
     expect(document.querySelector(".reply")!.classList.contains("stale")).toBe(false);
   });
@@ -117,7 +121,7 @@ describe("Thread: only the latest turn offers actions", () => {
   test("Retry shows only on the latest turn; an earlier failure keeps its words", () => {
     const h = handlers();
     render(thread([failed("rate_limited"), turn({ id: "t2", text: "And in blue?" }), failed("network", { id: "t3", text: "Thanks" })], h));
-    const notes = screen.getAllByRole("alert").map((a) => a.closest(".note") as HTMLElement);
+    const notes = allWords().map((a) => a.closest(".note") as HTMLElement);
     expect(notes).toHaveLength(2);
     expect(within(notes[0]).getByText("Flow is resting for a bit; try again in a minute.")).toBeTruthy();
     expect(within(notes[0]).queryByRole("button")).toBeNull();

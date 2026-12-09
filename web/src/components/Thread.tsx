@@ -1,8 +1,9 @@
 // The conversation: one TurnView per turn, in a column that scrolls between the header band and the composer. A
 // turn the shopper adds scrolls its slip to the top, so NACK's answer arrives in view below it (thread.css); if NACK
 // then suggests partners below the fold, the note is brought into view too, unless the shopper has scrolled since
-// sending. One status region, there for as long as the thread is, says aloud what NACK is doing and when it has answered,
-// and when NACK has opened or changed a sheet (`notice`), since that sheet does not take the shopper's focus.
+// sending. One status region, there for as long as the thread is, says aloud what NACK is doing (the working line's
+// label); what then happens (NACK answered, a sheet NACK opened or changed, a failure, the order) is the page's own live
+// region's to say (App, state/announce.ts), so the region falls silent once the turn has ended.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { isCalm, useCalm } from "../hooks/useCalm";
 import type { Turn } from "../state/conversation";
@@ -13,22 +14,21 @@ import "../styles/thread.css";
 export interface ThreadProps {
   turns: Turn[]; partnersOn: boolean; stepsOpen?: boolean;
   onRetry: (id: string) => void; onEdit: (id: string) => void; onRestart: () => void; onSearchPartners: () => void;
-  /** Added by Task 11: news of a sheet NACK opened or changed, said once each time `key` changes (not for news from
-   *  before the thread appeared). */
-  notice?: { key: number; text: string } | null;
+  /** Added by Task 15: NACK's partner suggestion may show (default). False in a replay that plays something other than
+   *  Partners next, where "Search partners" could do nothing. */
+  suggest?: boolean;
 }
 
 const ANNOUNCE_AFTER_MS = 100;
 /** Keys that scroll the conversation: pressing one is the shopper scrolling it themselves. */
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
 
-/** What the status region says for the latest turn: its working label, "NACK answered" once it is done, else nothing. */
+/** What the status region says for the latest turn: its working label while NACK works, else nothing. */
 function announcement(turn: Turn | undefined): string {
-  if (turn?.status === "working") return workingText(turn);
-  return turn?.status === "done" ? "NACK answered" : "";
+  return turn?.status === "working" ? workingText(turn) : "";
 }
 
-export function Thread({ turns, notice, ...rest }: ThreadProps) {
+export function Thread({ turns, ...rest }: ThreadProps) {
   const calm = useCalm();
   const scroller = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -62,18 +62,6 @@ export function Thread({ turns, notice, ...rest }: ThreadProps) {
     const timer = window.setTimeout(() => setSpoken(said), ANNOUNCE_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [said]);
-
-  // Sheet news takes the region after the same beat; whichever changed last is what the region says. Keyed on the count
-  // alone, so the same news under another name (the shopper switched tabs) is not said again.
-  const noticeKey = notice?.key ?? 0;
-  const noticeText = notice?.text ?? "";
-  const toldKey = useRef(noticeKey);
-  useEffect(() => {
-    if (noticeKey === toldKey.current) return;
-    toldKey.current = noticeKey;
-    const timer = window.setTimeout(() => setSpoken(noticeText), ANNOUNCE_AFTER_MS);
-    return () => window.clearTimeout(timer);
-  }, [noticeKey]); // not noticeText: the words as they were when the news came
 
   return (
     <div

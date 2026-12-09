@@ -11,6 +11,12 @@
    instruction rather than as the shopper's words. */
 .composer input[readonly] { caret-color: transparent; }
 .composer input[data-instruction] { color: var(--ink3); }
+/* The message box has focus: the strip wears a focus ring (2 px, 3 px out), not the bare input inside it. An outline, so
+   nothing moves, in ink3, the lightest ink with 3:1 against the page beside it (4.5:1 on its darkest grain). The live box
+   is ringed only while the shopper moves by keyboard (`data-modality`, hooks/useKeyboardModality.ts): on load and after a
+   click its caret is the sign. A replay's read-only box hides its caret, so it is ringed whenever it has focus. */
+:root[data-modality="keyboard"] .composer:has(input[type="text"]:focus), .composer:has(input[readonly]:focus) {
+  outline: 2px solid var(--ink3); outline-offset: 3px; }
 
 .c-photo { flex: none; width: 40px; height: 40px; display: grid; place-items: center; color: var(--ink2); border-radius: 50%;
   transition: background .3s; }
@@ -43,6 +49,7 @@
 .pills { display: flex; gap: 8px; }
 .pill { height: 38px; padding: 0 18px; border-radius: 999px; white-space: nowrap; font: 500 13.5px/1 var(--sans); letter-spacing: .02em;
   transition: background .3s, color .3s, box-shadow .3s, opacity .3s; }
+.pill > svg { display: none; } /* the narrow layout's icon (narrow.css); here the word says it */
 .pill-partners { box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); }
 .pill-partners:where(:enabled:not([aria-disabled="true"])):hover { box-shadow: inset 0 0 0 1px var(--ink3); }
 .pill-checkout { background: var(--btn); color: var(--btn-ink); animation: soak-rest .6s var(--soak) backwards; } /* inks in when it first

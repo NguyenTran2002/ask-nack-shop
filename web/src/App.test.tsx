@@ -52,12 +52,15 @@ describe("App", () => {
     expect(screen.getByText(/Mongoose Kids Mountain Bike Helmet Zone Collection/)).toBeTruthy();
   });
 
-  test("the page has no live region of its own: the thread's status region is the one that speaks", async () => {
+  test("two voices: the page's live region, there on every stage, and the thread's status region while it is there", async () => {
     mount();
-    expect(document.querySelectorAll("[aria-live]")).toHaveLength(0);
+    const page = document.querySelector(".announcer");
+    expect([...document.querySelectorAll("[aria-live]")]).toEqual([page]);
     await askHelmet();
     const regions = [...document.querySelectorAll("[aria-live]")];
-    expect(regions).toEqual([screen.getByRole("status")]);
+    expect(regions).toHaveLength(2);
+    expect(regions).toContain(page);
+    expect(regions).toContain(screen.getByRole("status"));
   });
 
   test("the Checkout pill appears only after a product is cited", async () => {
@@ -114,7 +117,7 @@ describe("App", () => {
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message NACK" }));
   });
 
-  test("when NACK opens or changes a sheet, the status region says so", async () => {
+  test("when NACK opens or changes a sheet, the page's live region says so", async () => {
     // Partners and Checkout turns that stop after their first sheet event, so the news is the last thing said.
     const scripted = makeScriptedTransport({ speed: 1000 });
     const holdAfter = (events: TimedEvent[], type: string) => events.slice(0, events.findIndex((e) => e.event.type === type) + 1);
@@ -130,14 +133,15 @@ describe("App", () => {
     let u = await askHelmet();
     await u.click(screen.getByRole("button", { name: "Partners" }));
     await screen.findByRole("complementary", { name: "Partner offers" }, { timeout: 4000 });
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Partner offers are open"));
+    // (Said with "NACK answered." when the helmet's answer came within the same beat.)
+    await waitFor(() => expect(document.querySelector(".announcer")!.textContent).toMatch(/(^|\. )Partner offers are open\.$/));
     first.unmount();
 
     render(<App transport={transport} />);
     u = await askHelmet();
     await u.click(screen.getByRole("button", { name: "Checkout" }));
     await screen.findByRole("complementary", { name: "Your cart" }, { timeout: 4000 });
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Your cart was updated"));
+    await waitFor(() => expect(document.querySelector(".announcer")!.textContent).toMatch(/(^|\. )Cart updated\.$/));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Checkout" }));
     // The cart is there: the Checkout pill wears the cart's ring.
     expect(screen.getByRole("button", { name: "Checkout" }).hasAttribute("data-open")).toBe(true);
@@ -285,8 +289,7 @@ describe("the Demo menu and replays", () => {
     await u.click(pill("Checkout"));
     await screen.findByRole("complementary", { name: "Your cart" }, { timeout: 4000 });
     await waitFor(() => expect(box().value).toBe("Make it two of the Zest one"));
-    box().focus();
-    await u.keyboard("{Enter}");
+    await u.keyboard("{Enter}"); // focus has left the Checkout pill for the message box
     await waitFor(() => expect(box().value).toBe("End of the replay. Place order, or open Demo for another."), { timeout: 4000 });
     expect(live).toEqual([]);
 

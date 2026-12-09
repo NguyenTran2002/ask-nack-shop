@@ -109,9 +109,11 @@ function Reply({ turn, suggestion, onSearchPartners, reveal, delay }: ReplyProps
   );
 }
 
-export function TurnView({ turn, index, latest, partnersOn, stepsOpen, onRetry, onEdit, onRestart, onSearchPartners, reveal }: TurnViewProps) {
+export function TurnView({
+  turn, index, latest, partnersOn, stepsOpen, onRetry, onEdit, onRestart, onSearchPartners, reveal, suggest = true,
+}: TurnViewProps) {
   // The suggestion and the error note's action belong to the latest turn only (R2): an earlier one has been overtaken.
-  const suggestion = latest && turn.status === "done" && !partnersOn ? turn.suggestPartners : null;
+  const suggestion = latest && suggest && turn.status === "done" && !partnersOn ? turn.suggestPartners : null;
   const working = turn.status === "working";
   const folding = turn.status === "done" && turn.steps.length > 0;
   // The bench shows while NACK works, until the answer's first words land.

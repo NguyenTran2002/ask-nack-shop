@@ -54,22 +54,6 @@ describe("TurnView", () => {
     expect(screen.queryByRole("button", { name: /steps?$/ })).toBeNull();
   });
 
-  test("news of a sheet NACK opened is said in the status region, once per change", async () => {
-    const working = turn({ kind: "partners", text: "" });
-    const { rerender } = render(thread([working], { notice: { key: 2, text: "Your cart was updated" } }));
-    // News from before the thread appeared is not repeated.
-    await waitFor(() => expect(status().textContent).toBe("Searching partner merchants…"));
-    rerender(thread([working], { notice: { key: 3, text: "Partner offers are open" } }));
-    await waitFor(() => expect(status().textContent).toBe("Partner offers are open"));
-    // The same news under another name (the shopper switched tabs) says nothing new.
-    rerender(thread([working], { notice: { key: 3, text: "Your cart was updated" } }));
-    await new Promise((r) => setTimeout(r, 150));
-    expect(status().textContent).toBe("Partner offers are open");
-    // The turn's own news still follows.
-    rerender(thread([{ ...working, status: "done", answer: "Two partners have it." }], { notice: { key: 3, text: "Your cart was updated" } }));
-    await waitFor(() => expect(status().textContent).toBe("NACK answered"));
-  });
-
   test("before any step, the working line says what NACK is doing for the turn's kind", () => {
     const cases: [Partial<Turn>, string][] = [
       [{ kind: "text" }, "Reading your question…"],
@@ -250,7 +234,7 @@ describe("the working visuals (Task 17)", () => {
     expect(bench()!.classList.contains("leaving")).toBe(true);
     expect(document.querySelector(".work")!.children).toHaveLength(1);
     expect(article().dataset.folded).toBe("true");
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(document.querySelector(".note-text")).toBeTruthy();
     act(() => vi.advanceTimersByTime(FOLD_MS));
     expect(bench()).toBeNull();
     expect(document.querySelector(".work")).toBeNull();
@@ -325,7 +309,7 @@ describe("Thread", () => {
     expect((scroll.mock.contexts[0] as HTMLElement).textContent).toContain("A shorter question");
   });
 
-  test("one status region, there from the start, announces each step and when NACK has answered", async () => {
+  test("one status region, there from the start, announces each step, then falls silent once NACK has answered", async () => {
     const working = turn({ steps: [{ ...SEARCH, done: false }] });
     const { rerender } = render(thread([working]));
     const region = status();
@@ -338,8 +322,9 @@ describe("Thread", () => {
     expect(status()).toBe(region);
     await waitFor(() => expect(region.textContent).toBe("Comparing prices…"));
 
+    // What happened next is the page's live region's to say (App): this one says nothing more, so nothing is said twice.
     rerender(thread([{ ...working, steps: [SEARCH, PRICES], status: "done", answer: "Two fit." }]));
     expect(status()).toBe(region);
-    await waitFor(() => expect(region.textContent).toBe("NACK answered"));
+    await waitFor(() => expect(region.textContent).toBe(""));
   });
 });

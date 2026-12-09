@@ -42,9 +42,10 @@
 .answer thead th { color: var(--ink2); font-weight: 500; }
 
 /* Everything under the question once NACK answers (TurnView's Reply). If the stream failed after the words arrived, they
-   stay, dimmed: they never joined the conversation, and the note below says so. */
+   stay, dimmed: they never joined the conversation, and the note below says so. Dimmed no further than readable: at .65
+   the ink is still 5.1:1 on the page (4.9:1 on its darkest grain), past WCAG AA's 4.5:1. */
 .reply { transition: opacity .6s var(--soak); }
-.reply.stale { opacity: .45; }
+.reply.stale { opacity: .65; }
 
 /* The grid of tags: three to a row, in citation order (tag.css). */
 .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 28px; }

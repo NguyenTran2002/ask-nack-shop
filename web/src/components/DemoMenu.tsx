@@ -2,7 +2,9 @@
 // recorded replays (each title, then how long it plays), the photos to try (spare example photos for a live question)
 // and New conversation (the page's Start over). Alt+Shift+D opens and closes it from anywhere; the arrow keys move
 // through it; Escape closes it before anything else hears the key (an open sheet stays open) and gives focus back to
-// the button. It hides itself when it has nothing to list but New conversation (styles/demo.css).
+// the button. It hides itself when it has nothing to list but New conversation (styles/demo.css). While the page clears
+// for the confirmation (`active` false) it stays for its fade but is inert, closed and deaf to its shortcut, so nothing
+// can start over under the order being placed.
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { duration, formatDuration, type PhotoToTry } from "../demo";
 import type { Recording } from "../demo/types";
@@ -13,14 +15,17 @@ export interface DemoMenuProps {
   recordings: Recording[]; onPick: (r: Recording) => void; onNew: () => void;
   /** The photos to try (demo/index.ts), and what picking one does. */
   photos?: PhotoToTry[]; onPhoto?: (p: PhotoToTry) => void;
+  /** False while the stage takes the conversation away (Place order's take-over): inert, closed, no shortcut. */
+  active?: boolean;
 }
 
 /** A deckle of its own (the mockup's sequence, `17 + i * 37`, past the pieces it uses). */
 const MENU_SEED = 17 + 14 * 37;
 const ITEM = '[role="menuitem"]';
 
-export function DemoMenu({ recordings, onPick, onNew, photos = [], onPhoto }: DemoMenuProps) {
+export function DemoMenu({ recordings, onPick, onNew, photos = [], onPhoto, active = true }: DemoMenuProps) {
   const [open, setOpen] = useState(false);
+  if (open && !active) setOpen(false); // the take-over closes it
   const openRef = useRef(open);
   openRef.current = open;
   const button = useRef<HTMLButtonElement>(null);
@@ -36,7 +41,7 @@ export function DemoMenu({ recordings, onPick, onNew, photos = [], onPhoto }: De
 
   // Alt+Shift+D, from anywhere. The code, not the key: with Option held, macOS types another character.
   useEffect(() => {
-    if (hidden) return;
+    if (hidden || !active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "KeyD" || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.repeat) return;
       e.preventDefault();
@@ -45,7 +50,7 @@ export function DemoMenu({ recordings, onPick, onNew, photos = [], onPhoto }: De
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [hidden, close]);
+  }, [hidden, active, close]);
 
   // Open: the first item takes focus. Escape is caught on the way down (capture), so the page's own Escape (closing the
   // sheet) never hears it; a press anywhere else closes the menu and leaves focus where the press put it.
@@ -89,7 +94,7 @@ export function DemoMenu({ recordings, onPick, onNew, photos = [], onPhoto }: De
   };
 
   return (
-    <div className="demo">
+    <div className="demo" inert={!active}>
       {open && (
         <Paper as="div" seed={MENU_SEED} ref={menu} id={menuId} className="demo-menu" role="menu" aria-label="Demo" onKeyDown={onMenuKey}>
           {recordings.length > 0 && (

@@ -1,12 +1,13 @@
 // The message box: a strip of washi along the bottom of the page with the photo button, the photo chip, the
-// question, and the Partners and Checkout pills (styles/composer.css). Enter sends.
+// question, and the Partners and Checkout pills (styles/composer.css). Enter sends. Each pill holds its icon and its
+// word: wide, the word shows; below 760 px only the icon does (styles/narrow.css), and the word stays its name.
 import { useCallback, useId, useRef, type Ref } from "react";
 import type { MessageKind } from "../api/types";
 import { Paper } from "../paper/Paper";
 import type { PreparedPhoto } from "../photo";
 import type { SheetTab } from "../state/conversation";
 import "../styles/composer.css";
-import { CameraIcon, CloseIcon } from "./Icons";
+import { CameraIcon, CheckoutIcon, CloseIcon, PartnersIcon } from "./Icons";
 
 export interface ComposerProps {
   draft: string; onDraft: (text: string) => void; onSend: () => void;
@@ -132,7 +133,8 @@ export function Composer(p: ComposerProps) {
           title={p.partnersReady ? PARTNERS_TITLE : PARTNERS_FIRST}
           onClick={() => !partnersWaits && p.onPartners()}
         >
-          Partners
+          <PartnersIcon />
+          <span className="pill-label">Partners</span>
         </button>
         {p.showCheckout && (
           <button
@@ -143,7 +145,8 @@ export function Composer(p: ComposerProps) {
             aria-disabled={checkoutWaits || undefined}
             onClick={() => !checkoutWaits && p.onCheckout()}
           >
-            Checkout
+            <CheckoutIcon />
+            <span className="pill-label">Checkout</span>
           </button>
         )}
       </div>

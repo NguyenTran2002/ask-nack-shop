@@ -1,0 +1,51 @@
+/* Narrow windows (design 5.8). Under 760 px the page is a phone's: one column the window's width less 20 px a side; the
+   side sheet full-screen, its large torn edge kept; the composer the window's width less 12 px a side and 12 px from the
+   bottom, its pills icons whose words stay their names (read aloud, never drawn); tags two to a row; the answer
+   19 px / 1.7; the Start wordmark 56 px; the header band 60 px. A phone that draws under its status bar and home
+   indicator (index.html's viewport-fit=cover) gets those insets added (env(), 0 anywhere else). Between 760 and 1,180 px
+   the sheet overlays the thread instead (tokens.css, `--shift: 0`) and the composer fits beside it (composer.css).
+   Imported by App.tsx after every component's sheet, so at equal specificity these rules win. */
+@media (max-width: 760px) {
+  .stage { --col: calc(100vw - 40px); --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); }
+
+  /* The header band; the thread and the Start page between it and the composer, which stands 72 px tall from the bottom
+     (12 px off it, 60 px high), with the wide page's 32 px of room above it. A page this narrow can't scroll sideways. */
+  .top { top: var(--safe-top); height: 60px; padding: 0 20px; gap: 12px; }
+  .scroller { top: calc(60px + var(--safe-top)); bottom: calc(104px + var(--safe-bottom)); overflow-x: hidden; }
+  .start { inset: calc(60px + var(--safe-top)) 0 calc(104px + var(--safe-bottom)); padding: 0 20px; }
+  .start-word { font-size: 56px; }
+  .start-tag { font-size: 18px; }
+  .start-hint { margin-top: 36px; }
+
+  /* The answer, a size down; its bullets stay centered on the first line. Tags two to a row. */
+  .answer p, .answer li { font-size: 19px; line-height: 1.7; }
+  .answer ul > li::before { top: calc(.85em - 3.5px); }
+  .cards { grid-template-columns: repeat(2, 1fr); gap: 16px; }
+
+  /* The composer. */
+  .composer { left: 12px; bottom: calc(12px + var(--safe-bottom)); width: calc(100vw - 24px); }
+  /* The pills as round icons: the word is hidden the way .visually-hidden hides it, so it is still each pill's name;
+     Partners on keeps its drop of ink, at the icon's shoulder. */
+  .pill { position: relative; display: grid; place-items: center; width: 38px; padding: 0; }
+  .pill > svg { display: block; }
+  .pill .pill-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%);
+    white-space: nowrap; border: 0; }
+  .pill-partners[data-on]::before { position: absolute; top: 5px; right: 5px; margin: 0; }
+
+  /* The side sheet fills the window. */
+  .sheet { inset: 0; width: auto; }
+  .sheet-inner { padding: calc(26px + var(--safe-top)) 24px calc(24px + var(--safe-bottom)); }
+
+  /* The confirmation fits the window (its width is confirmation.css's min(440px, 100vw - 32px)), its margins a little
+     narrower. */
+  .receipt { padding: calc(24px + var(--safe-top)) 16px calc(24px + var(--safe-bottom)); }
+  .rc-in { padding: 30px 28px 28px; }
+  .seal, .seal-bloom { right: 24px; }
+
+  /* The Demo word moves to the right, just above the composer (the composer takes the bottom edge), and its menu opens
+     up from there; the scripted demo's stamp takes the left. Neither moves for the full-screen sheet, which covers them. */
+  .demo { left: auto; right: 16px; bottom: calc(80px + var(--safe-bottom)); }
+  .demo-menu { left: auto; right: -8px; width: min(312px, calc(100vw - 32px)); }
+  .demo-stamp { top: auto; right: auto; left: 16px; bottom: calc(80px + var(--safe-bottom)); }
+  .stage[data-sheet] .demo-stamp { translate: none; }
+}
