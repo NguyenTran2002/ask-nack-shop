@@ -19,6 +19,11 @@ MODEL = "voyage-multimodal-3.5"
 TEXT_BATCH = 128  # texts per request (the API takes up to 1,000 inputs)
 IMAGE_BATCH = 16  # photos per request: each is counted in pixels, so keep requests modest
 RATE_LIMIT_RETRIES = 8
+# voyageai raises its own exception classes, so they are matched by name: a rate limit, or a
+# connection that dropped or timed out (a long run over a home network sees a few).
+RETRYABLE_ERRORS = frozenset(
+    {"RateLimitError", "APIConnectionError", "Timeout", "ServiceUnavailableError"}
+)
 
 
 class VoyageEmbedder:
@@ -91,7 +96,7 @@ class VoyageEmbedder:
 
     def _embed(self, inputs: list[list[Any]], input_type: str) -> list[list[float]]:
         """One request, retried with backoff when Voyage says to slow down (a new account with no
-        payment method has a low rate limit)."""
+        payment method has a low rate limit) or the connection drops."""
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             try:
                 result = self._client.multimodal_embed(
@@ -101,8 +106,8 @@ class VoyageEmbedder:
                     output_dimension=self._dim,
                 )
                 break
-            except Exception as error:  # noqa: BLE001 - voyageai raises its own RateLimitError
-                if type(error).__name__ != "RateLimitError" or attempt == RATE_LIMIT_RETRIES:
+            except Exception as error:  # noqa: BLE001 - voyageai raises its own error classes
+                if type(error).__name__ not in RETRYABLE_ERRORS or attempt == RATE_LIMIT_RETRIES:
                     raise
                 self.retries += 1
                 self._sleep(min(2.0 ** (attempt + 1), 60.0))

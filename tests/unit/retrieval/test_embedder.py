@@ -100,6 +100,26 @@ def test_a_rate_limit_is_retried_with_backoff():
     assert sleeps[1] > sleeps[0]
 
 
+def test_a_dropped_connection_is_retried():
+    class APIConnectionError(Exception):  # matched by name, as voyageai's own is
+        pass
+
+    class Flaky(FakeClient):
+        dropped = False
+
+        def multimodal_embed(self, **kwargs):
+            if not self.dropped:
+                self.dropped = True  # fail once, then work
+                raise APIConnectionError("bad record mac")
+            return super().multimodal_embed(**kwargs)
+
+    sleeps: list[float] = []
+    embedder = VoyageEmbedder(client=Flaky(), sleep=sleeps.append)
+
+    assert embedder.embed_query("hello")
+    assert embedder.usage()["retries"] == 1 and len(sleeps) == 1
+
+
 def test_other_errors_are_not_retried():
     class Broken:
         def multimodal_embed(self, **_):
