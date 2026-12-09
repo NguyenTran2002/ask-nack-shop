@@ -1,18 +1,19 @@
 // The side sheet: one slot, a large washi sheet at the right, for the partner offers and the cart (styles/sheet.css).
 // Always mounted: closed, it waits off the page, inert and hidden from assistive technology; opened, it drifts in and
 // settles while the thread and composer slide left. Each panel is a head row that stays put (title, chip, Close), a
-// body that scrolls, and, for partner offers, a provenance foot. With both a report and a cart, the tab row is the
-// title (each panel's h2 stays for screen readers and focus), and a panel a tab brings in soaks in. A panel starts at
-// its top whenever the sheet opens, its tab is chosen, or its content is replaced. When the shopper opens it (a pill), focus moves to the visible panel's heading, unless they are
-// typing a message; when NACK opens it (a report or cart arriving in a turn), focus stays where it is (the thread's
-// status region says so instead) and the sheet is the next stop for Tab after the composer. Closing from inside puts
-// focus back where it was, or in the message box.
+// body that scrolls, and a foot: the provenance line for partner offers, the total and Place order for the cart
+// (CartView). With both a report and a cart, the tab row is the title (each panel's h2 stays for screen readers and
+// focus), and a panel a tab brings in soaks in. A panel starts at its top whenever the sheet opens, its tab is chosen,
+// or its content is replaced. When the shopper opens it (a pill), focus moves to the visible panel's heading, unless
+// they are typing a message; when NACK opens it (a report or cart arriving in a turn), focus stays where it is (the
+// thread's status region says so instead) and the sheet is the next stop for Tab after the composer. Closing from
+// inside puts focus back where it was, or in the message box.
 import { useLayoutEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { Cart, SignedPartnerReport } from "../api/types";
-import { formatMoney, linePrice, lineSource, totalNote } from "../format";
 import { Paper } from "../paper/Paper";
 import type { SheetOpener, SheetTab } from "../state/conversation";
 import "../styles/sheet.css";
+import { CartView } from "./CartView";
 import { CloseIcon } from "./Icons";
 import { PartnerOffers, PartnerOffersFoot } from "./PartnerOffers";
 
@@ -38,34 +39,8 @@ function typingDraft(el: Element | null): boolean {
   return el instanceof HTMLInputElement && (el.type === "text" || el.type === "search") && el.value.trim() !== "";
 }
 
-// The cart panel's body, as Task 5 left it; Task 12 replaces it with CartView.
-function CartBody({ cart, busy, onPlaceOrder }: { cart: Cart | null; busy: boolean; onPlaceOrder: () => void }) {
-  const empty = !cart || cart.lines.length === 0;
-  return (
-    <div className="cart">
-      {empty ? (
-        <p>Your cart is empty. Ask NACK to add something.</p>
-      ) : (
-        <ul className="lines">
-          {cart.lines.map((line) => (
-            <li key={line.card.product_id}>
-              <span>{line.card.title}</span> <span>{lineSource(line)}</span> <span>{linePrice(line)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {!empty && (
-        <>
-          <p className="total"><span>Simulated total</span> <span>{formatMoney(cart.subtotal)}</span></p>
-          <p className="total-note">{totalNote(cart)}</p>
-        </>
-      )}
-      <button type="button" className="place" disabled={busy || empty} title={busy ? "NACK is still working" : undefined} onClick={onPlaceOrder}>
-        Place order
-      </button>
-    </div>
-  );
-}
+/** A cart tab with nothing in it yet (an error put back the cart from before) shows an empty cart. */
+const NO_CART: Cart = { lines: [], subtotal: 0 };
 
 export function Sheet({ open, tab, report, cart, busy, onTab, onClose, onPlaceOrder, fallbackFocus, openedBy = "shopper" }: SheetProps) {
   const id = useId();
@@ -206,12 +181,17 @@ export function Sheet({ open, tab, report, cart, busy, onTab, onClose, onPlaceOr
               data-enter={entering === t || undefined}
             >
               {both ? title : <header className="sheet-head">{title}{chip(t)}{close(t)}</header>}
-              <div className="sheet-body" ref={(el) => { bodies.current[t] = el; }}>
-                {t === "partners"
-                  ? (report ? <PartnerOffers report={report} /> : <p className="sheet-lede">No partner offers yet.</p>)
-                  : <CartBody cart={cart} busy={busy} onPlaceOrder={onPlaceOrder} />}
-              </div>
-              {t === "partners" && report && <PartnerOffersFoot />}
+              {t === "partners" ? (
+                <>
+                  <div className="sheet-body" ref={(el) => { bodies.current.partners = el; }}>
+                    {report ? <PartnerOffers report={report} /> : <p className="sheet-lede">No partner offers yet.</p>}
+                  </div>
+                  {report && <PartnerOffersFoot />}
+                </>
+              ) : (
+                // The cart draws its own scrolling body (lede and lines) and, under it, the total and Place order.
+                <CartView cart={cart ?? NO_CART} busy={busy} onPlaceOrder={onPlaceOrder} bodyRef={(el) => { bodies.current.cart = el; }} />
+              )}
             </div>
           );
         })}
