@@ -89,6 +89,59 @@ uv run tools/fetch_images.py --manifest manifests/extended-2023.csv --out data/i
 
 Disk: about 2.6 GB expected for 2023; about 800 GB were free here before the 2020 download.
 
+## 2023 extended range (75,000 photos)
+
+Run Monday, December 7, 2026 at about 9:45 PM Central, with the tool unchanged at the concurrency
+recommended above. Photos are in `data/images/extended/<product_id>.jpg` (git-ignored).
+
+```bash
+uv run tools/fetch_images.py --manifest manifests/extended-2023.csv --out data/images/extended \
+  --concurrency 4 --progress-every 2500 --stats-json data/images/extended-fetch-stats.json
+```
+
+### Result
+
+| | This machine | Nguyen's machine (concurrency 2) |
+| --- | --- | --- |
+| Manifest products (`manifests/extended-2023.csv`) | 75,000 | 75,000 |
+| No photo in the manifest | 0 | not stated |
+| Downloaded | **74,991** | 74,991 |
+| Dead links (all HTTP 404) | **9** | 9 |
+| Converted to JPEG by the tool | 27 | not stated |
+| Mean bytes per photo | 25.2 KB (1,892 MB total) | about 25 KB |
+| Time | 1,495 s (24.9 min), 50.2 photos/s | about 50 minutes |
+| 429s, 5xx | 0, 0 | not stated |
+
+The counts match Nguyen's run exactly. The 9 dead links are in `data/images/extended/failures.tsv`
+(product, URL, reason).
+
+### Verification
+
+`reports/retrieval/scripts/verify_images.py`, same checks as for 2020:
+
+- 74,991 files on disk and 74,991 lines in `checksums.tsv`; **0** sha256 mismatches, **0** size
+  mismatches, **0** files that fail to open as an image.
+- Every manifest product is accounted for once: 74,991 saved + 9 failed = 75,000.
+- File sizes: min 939 B, mean 25.2 KB, max 245.3 KB.
+
+### Against the 2020 recommendation
+
+The 2020 section recommended concurrency 4 and estimated 12 minutes at the trial rate (104
+photos/s), or about 21 minutes if the 2020 slowdown repeated.
+
+- **Actual: 24.9 minutes, 50.2 photos/s on average**, about half the trial rate and a little
+  slower than the pessimistic estimate. The 400-photo trials overstated the speed of a long run,
+  as the 2020 section warned. Concurrency 4 still ran cleanly: no 429s, no 5xx, no early stop.
+- Speed varied during the run: about 70 photos/s in the fastest stretches, slower in others.
+- **Trouble counts:** 75,038 requests, 38 retries, 17 timeouts, 21 connection errors, all
+  recovered by the tool's own backoff. The Mac went to sleep for about three hours partway
+  through (around 40,000 photos) and the download paused and resumed by itself. The timeouts and
+  connection errors may come from that, but I did not check, so treat them as unexplained.
+- **Size:** 1.89 GB on disk, below the 2.6 GB assumed in the 2020 section, because 2023 photos
+  average 25 KB, not 34.5 KB.
+- **The elapsed time is the tool's own timer.** It did not count the sleep. Wall-clock time from
+  start to finish was longer.
+
 ## Notes for the lead
 
 None: the tool worked as documented and needed no change.
