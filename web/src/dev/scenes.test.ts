@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { buildScene, sceneFromSearch, type SceneName } from "./scenes";
 
-const NAMES: SceneName[] = ["start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended", "tools", "tools-figures", "tools-colors", "tools-cart", "tools-partners"];
+const NAMES: SceneName[] = ["start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended", "unverified", "tools", "tools-figures", "tools-colors", "tools-cart", "tools-partners"];
 
 describe("dev scenes", () => {
   test("each scene builds its screen", () => {
@@ -44,6 +44,12 @@ describe("dev scenes", () => {
     expect(buildScene("many").conv.turns[0].cards).toHaveLength(8);
     const extended = buildScene("extended");
     expect(extended.conv.turns[0].cards[0].source).toBe("extended-2023");
+
+    // One figure the checks couldn't verify, kept and flagged in the answer (F51), with its citation.
+    const unverified = buildScene("unverified").conv.turns[0];
+    expect(unverified.status).toBe("done");
+    expect(unverified.answer.match(/<unverified>[^<]+<\/unverified>/g)).toEqual(["<unverified>$35.99</unverified>"]);
+    expect(unverified.cards.map((c) => c.product_id)).toEqual(["B01MYTOKV8"]);
   });
 
   test("the tools scenes stop mid-work, with tool calls done and one still running", () => {

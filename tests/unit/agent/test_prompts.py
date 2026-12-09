@@ -499,6 +499,22 @@ def test_citations_join_into_one_sources_block():
     assert msgs[3]["content"] == "No sources here."
 
 
+def test_a_flagged_figure_in_the_history_reaches_the_model_without_its_tags():
+    # The client sends an answer back as the shopper saw it (F51): the model reads the figure,
+    # never the tags, in its own prompt and in the partner subagent's history alike.
+    flagged = "It is <unverified>$34.00</unverified> (2020 listing)."
+    history = [
+        ChatMessage(role="user", content="helmet?"),
+        ChatMessage(role="assistant", content=flagged, citations=["B01MYTOKV8"]),
+        ChatMessage(role="user", content="anything cheaper?"),
+    ]
+    convo = build_messages(history, ConversationState(), None)
+    assert convo[2]["content"] == "It is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
+    partners = history_for_partners(history, last_is_this_turn=True)
+    assert partners[1] == {"role": "assistant", "content": "It is $34.00 (2020 listing)."}
+    assert "unverified" not in json.dumps(convo) + json.dumps(partners)
+
+
 def test_without_a_photo_every_message_is_plain_text():
     msgs = build_messages([ChatMessage(role="user", content="helmet?")], ConversationState(), None)
     assert msgs[1] == {"role": "user", "content": "helmet?"}

@@ -8,7 +8,8 @@ import { initialConversation, reduce } from "../state/conversation";
 import { PARTNER_SEARCH } from "../tools";
 import {
   askPartnersTurn, cartChangeTurn, cartCheckTurn, checkoutTurn, colorsTurn, compareTurn, errorTurn, extendedTurn, figuresTurn,
-  helmetTurn, makeScriptedTransport, manyCardsTurn, partnersTurn, photoTurn, pickScriptedStream, SCRIPTED_TOUR,
+  helmetTurn, makeScriptedTransport, manyCardsTurn, partnersTurn, photoTurn, pickScriptedStream, SCRIPTED_TOUR, UNVERIFIED_Q,
+  unverifiedTurn,
 } from "./scripted";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -290,9 +291,11 @@ describe("pickScriptedStream", () => {
     same(pickScriptedStream(body("Which brands do you carry?")), colorsTurn());
     same(pickScriptedStream(body("Take the partner one out of my cart")), cartCheckTurn());
     same(pickScriptedStream(body("Ask partners for a blue one")), askPartnersTurn());
+    same(pickScriptedStream(body(UNVERIFIED_Q)), unverifiedTurn());
     // Earlier routes still win.
     same(pickScriptedStream(body("remove it from my cart")), cartChangeTurn());
     same(pickScriptedStream(body("compare everything")), manyCardsTurn());
+    same(pickScriptedStream(body("Compare it in a medium")), compareTurn());
   });
   test("the kind of the last message decides, not an earlier one", () => {
     const b: ChatRequest = { messages: [{ role: "user", content: "", kind: "partners" }, { role: "assistant", content: "a" }, { role: "user", content: "hi" }] };

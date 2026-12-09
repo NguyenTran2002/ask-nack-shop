@@ -733,6 +733,24 @@ def test_a_fully_masked_answer_stays_in_the_denominator():
     assert m.summarize([row])["price_exact"] == "0/1"
 
 
+def test_a_flagged_price_scores_as_a_masked_one_did():
+    # Since F51 the answer keeps a failed figure, flagged; it still counts once, as failed.
+    turn = _turn("It's $33.81, or <unverified>$44.99</unverified> in X-Large.")
+    turn["trace"] = [{"type": "unverified", "claims": ["$44.99"]}]
+    metrics = m.code_metrics(_price_question(), turn)
+    assert metrics["price_classes"] == {"masked": 1, "gold": 1}
+    assert metrics["price_claims"] == 2 and metrics["price_exact"] is False
+    assert metrics["masks"] == 1 and metrics["gold_price_stated"] is True
+
+
+def test_the_judge_reads_a_flagged_figure_with_its_warning(catalogs):
+    turn = _turn("It is <unverified>$34.00</unverified> (2020 listing).")
+    envelope = json.loads(m.judge_envelope(_helmet_question(catalogs), turn, TODAY))
+    assert envelope["answer"] == "It is $34.00 [not verified] (2020 listing)."
+    assert '"[not verified]"' in m.JUDGE_PROMPT and "a claim like any other" in m.JUDGE_PROMPT
+    assert m._compact_trace([{"type": "unverified", "claims": ["$34.00"]}]) != []
+
+
 def test_shopper_numbers_count_only_when_they_are_money():
     question = {**_price_question(), "question": "Is the Carrera 27606 Porsche 917K #26 cheap?"}
     metrics = m.code_metrics(question, _turn("It is $26.00."))

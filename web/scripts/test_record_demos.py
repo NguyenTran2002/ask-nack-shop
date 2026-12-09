@@ -168,6 +168,20 @@ def test_saved_events_carry_no_real_token_and_keep_their_timing():
     assert rec["requests"][1]["events"][1]["event"]["report"]["signature"] == "replay"
 
 
+def test_a_flagged_figure_is_saved_and_sent_back_as_the_ui_has_it():
+    # A figure the answer checks could not verify arrives in <unverified> tags (F51): the
+    # recording keeps them, so a replay flags it too, and the next request sends the answer back
+    # with them, as the UI does (the API strips them before the model reads the history).
+    flagged = turn_events(1)
+    flagged[2] = {"type": "text", "delta": "about <unverified>$34.00</unverified>."}
+    api = FakeApi([flagged, turn_events(2), turn_events(3)])
+    assert run(["--only", "cubby"], api) == 0
+    (rec,) = json.loads(rd.OUT.read_text())["recordings"]
+    assert rec["requests"][0]["events"][2]["event"] == flagged[2]
+    sent = api.sent[1][1]["messages"][1]["content"]
+    assert sent == "Answer 1, about <unverified>$34.00</unverified>."
+
+
 def test_citations_are_the_first_20_cited_ids():
     ids = [f"B{i:02d}" for i in range(25)]
     api = FakeApi([turn_events(1, cite=ids), turn_events(2), turn_events(3), turn_events(4)])

@@ -4,7 +4,8 @@ The model ends its final answer with a `<sources>ID, ID</sources>` block (the si
 `<source>` tag is read as the same block) and, with partners off, may add a
 `<suggest_partners>reason</suggest_partners>` tag. `parse_answer` withholds both from the text the
 shopper sees. A plain final "Sources:" line (or heading, with the IDs below it) stands in for a
-missing block, and is withheld too. `check_answer` then holds the answer to these rules, in code:
+missing block, and is withheld too. Any `<unverified>` tag the model wrote is dropped (only
+`finalize` flags a figure). `check_answer` then holds the answer to these rules, in code:
 
 - **Citations:** every cited ID must be citable this turn (the runtime decides what is).
 - **Numbers:** every checked figure in the text, and in the suggestion's reason, must exist in this
@@ -34,9 +35,10 @@ missing block, and is withheld too. `check_answer` then holds the answer to thes
 
 A failed check, any of the rules above, earns the one repair round (`repair_note`); the last two
 rules only ask for a rewrite and change nothing in the text if it still fails. `finalize` then
-masks each figure that still fails, drops each citation that still fails, and drops a suggestion
-whose reason holds one. Each citation kept carries the product card code built for it from this
-turn's evidence.
+flags each figure that still fails (F51: the figure stays, wrapped in `<unverified>` tags, so the
+web shows it with a warning; `nackshop.contracts.events` says why tags), drops each citation that
+still fails, and drops a suggestion whose reason holds one. Each citation kept carries the product
+card code built for it from this turn's evidence.
 
 **Limit:** this proves that every checked figure exists in this turn's evidence. It does not prove
 which product a figure belongs to: one product's real price said of another passes. The end-to-end
@@ -51,13 +53,16 @@ from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from typing import Literal
 
 from nackshop.contracts.cards import ProductCard
-from nackshop.contracts.events import CitationEvent
+from nackshop.contracts.events import (
+    UNVERIFIED_CLOSE,
+    UNVERIFIED_OPEN,
+    CitationEvent,
+    strip_unverified_marks,
+)
 from nackshop.contracts.products import PRODUCT_ID_PATTERN, Catalog
 from nackshop.contracts.tools import SuggestPartners
 
 log = logging.getLogger(__name__)
-
-UNVERIFIED_MARK = "[number not verified]"
 
 CitationCatalog = Catalog | Literal["partner"]
 
@@ -138,7 +143,9 @@ class DraftAnswer:
 
 def parse_answer(raw: str) -> DraftAnswer:
     """Split the model's final message into the shopper's text, the cited IDs (in order, once
-    each) and the suggestion's reason (stripped, at most 300 characters)."""
+    each) and the suggestion's reason (stripped, at most 300 characters). An `<unverified>` tag
+    the model wrote is dropped, its figure kept: only `finalize` flags a figure."""
+    raw = strip_unverified_marks(raw)
     cited: list[str] = []
     reasons: list[str] = []
     for block in _TAG_BLOCK.finditer(raw):
@@ -440,7 +447,7 @@ def names_partners(text: str) -> bool:
 
 @dataclass(frozen=True)
 class CheckResult:
-    """`unverified` holds every figure that fails (finalize masks them all); the ones among them
+    """`unverified` holds every figure that fails (finalize flags them all); the ones among them
     that only an approximate value supports, with no marker right before them, are also in
     `unmarked_approximate`, for their own repair line. `absence_after_failed_search` and
     `partner_prose_without_tag` are the two prose rules (module docstring): they ask for a
@@ -566,14 +573,22 @@ def repair_note(result: CheckResult) -> str:
 
 @dataclass(frozen=True)
 class FinalAnswer:
-    """What the shopper gets. `masked` holds the figures replaced by `UNVERIFIED_MARK` (in text
-    order); `dropped` holds the cited IDs left out."""
+    """What the shopper gets. `flagged` holds the figures wrapped in `UNVERIFIED_OPEN` and
+    `UNVERIFIED_CLOSE` (as written, in text order); `dropped` holds the cited IDs left out."""
 
     text: str
     citations: list[CitationEvent]
     suggest: SuggestPartners | None
-    masked: list[str]
+    flagged: list[str]
     dropped: list[str]
+
+
+def _flag_start(text: str, start: int) -> int:
+    """Where a figure's opening tag goes: before any backslashes right before the figure, since a
+    Markdown escape (`\\$34.00`) would otherwise escape the tag's `<` and show it as text."""
+    while start > 0 and text[start - 1] == "\\":
+        start -= 1
+    return start
 
 
 def finalize(
@@ -584,20 +599,28 @@ def finalize(
     partners_on: bool,
     cards: Mapping[str, ProductCard],
 ) -> FinalAnswer:
-    """Apply `result` (from `check_answer` on this `draft`): mask each unverified figure in the
-    text, keep the citable IDs in order, each with its card from `cards`, and keep the suggestion
+    """Apply `result` (from `check_answer` on this `draft`): flag each unverified figure in the
+    text (kept, wrapped in the unverified tags), keep the citable IDs in order, each with its card
+    from `cards`, and keep the suggestion
     only while partners are off and its reason is non-empty and fully verified (a suggestion with
     an unchecked figure is dropped, not masked). A citable ID without a card is dropped with a
     warning (every citable ID has one, so it never should be)."""
     text = draft.text
-    masked: list[str] = []
+    flagged: list[str] = []
     in_text = [claim for claim in result.unverified if claim.where == "text"]
     for claim in sorted(in_text, key=lambda c: c.start, reverse=True):
         if text[claim.start : claim.end] != claim.raw:
             raise ValueError(f"the claim {claim.raw!r} is not in this draft's text")
-        text = text[: claim.start] + UNVERIFIED_MARK + text[claim.end :]
-        masked.append(claim.raw)
-    masked.reverse()
+        start = _flag_start(text, claim.start)
+        text = (
+            text[:start]
+            + UNVERIFIED_OPEN
+            + text[start : claim.end]
+            + UNVERIFIED_CLOSE
+            + text[claim.end :]
+        )
+        flagged.append(claim.raw)
+    flagged.reverse()
     reason_ok = not any(claim.where == "reason" for claim in result.unverified)
     suggest = (
         SuggestPartners(reason=draft.suggest_reason)
@@ -621,6 +644,6 @@ def finalize(
         text=text,
         citations=citations,
         suggest=suggest,
-        masked=masked,
+        flagged=flagged,
         dropped=dropped,
     )

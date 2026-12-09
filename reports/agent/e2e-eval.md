@@ -34,7 +34,7 @@ harness never chooses it and records `retriever_kind` on every row.
 - **The cost:** the turn's metered client is passed to `run_turn` (its `llm` parameter, the same
   client it builds by default), so an errored turn still reports what it spent.
 
-Per question the harness records: the answer as the shopper saw it (masks included), the citations
+Per question the harness records: the answer as the shopper saw it (flagged figures included: masks before F51), the citations
 with their cards' prices, any Partners-button suggestion, every tool call with its arguments, its
 summary, its product IDs and the exact output the model read, the trace (model calls, repairs,
 masks, dropped citations, gate refusals), the providers that served it, latency and cost.
@@ -127,7 +127,7 @@ compare the verdicts, and check every disagreement by hand (Ask NACK's practice,
 | Gold retrieved | A gold product ID is among the turn's tool results (search hits, records). Retrieved but not cited separates answer misses from retrieval misses |
 | Price exact | Every money figure in the answer (found by the agent's own `number_claims`) traces to a gold record's price, a cited product's price, a `calculate` or `convert_units` result or a `price_stats` statistic (lowest, median, highest), or money the shopper wrote. A figure equal only to an uncited product's price (a possible misattribution) or to nothing fails it, and so does every figure the store's check masked (`[number not verified]`; the trace keeps each masked figure). Counted over answers that state or masked a money figure, so a fully masked answer counts as a fail |
 | Gold price stated | For questions that ask for a price: the gold record's price (low or high, to the cent) appears in the answer (every gold product's for `all`). Not scored for `price_good`, whose question already states the price |
-| Masks | `[number not verified]` marks left in the answer (figures the store's check could not verify) |
+| Masks | Figures left flagged in the answer (figures the store's check could not verify): `[number not verified]` masks before F51, `<unverified>` flags since. The judge grades a flagged figure as a claim since F51, so groundedness and correctness from earlier runs don't pool with later ones |
 | Latency, cost, tool calls | Per answer; cost is the turn's metered cost (the agent and any `price_stats` judge call); the judge's cost is reported apart |
 
 Each row also keeps the price classes per figure, steps, repair rounds, gate refusals and whether

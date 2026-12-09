@@ -4,10 +4,11 @@
 
 It runs the same turn the API runs, on `build_services`, and prints what happened: the retriever
 in use, a dim line per step and tool result, the answer, the products it cites with their titles,
-any partner suggestion and `Cost $x | trace <id> | served by <providers>`. `--no-llm` lists the
-top project-catalog hits through the tool runtime with no model call (free). Everything the model,
-a record or the shopper wrote is printed with `markup=False`: rich would read
-`[number not verified]` as a markup tag and drop it.
+any partner suggestion and `Cost $x | trace <id> | served by <providers>`. A figure the checks
+could not verify (F51) is printed underlined in yellow, its tags dropped, and named again in a
+note under the answer. `--no-llm` lists the top project-catalog hits through the tool runtime with
+no model call (free). Everything the model, a record or the shopper wrote is printed with
+`markup=False`: rich would read square brackets as markup tags and drop them.
 """
 
 import json
@@ -16,6 +17,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.text import Text
 
 from nackshop.agent.evidence import TurnEvidence
 from nackshop.agent.loop import run_turn
@@ -35,6 +37,7 @@ from nackshop.contracts.events import (
     TextEvent,
     ToolCallEvent,
     ToolResultEvent,
+    split_unverified,
 )
 
 NO_KEY_HELP = (
@@ -43,6 +46,8 @@ NO_KEY_HELP = (
     "`--no-llm` lists catalog hits without a model."
 )
 NO_LLM_HITS = 8
+UNVERIFIED_STYLE = "bold yellow underline"
+UNVERIFIED_NOTE = "Not verified against this turn's evidence (the web flags it): "
 
 
 def _say(console: Console, text: str, **style) -> None:
@@ -52,6 +57,19 @@ def _say(console: Console, text: str, **style) -> None:
 
 def _dim(console: Console, text: str) -> None:
     _say(console, text, style="dim")
+
+
+def _answer(console: Console, text: str) -> None:
+    """The answer as the shopper reads it: each flagged figure in `UNVERIFIED_STYLE`, without its
+    tags, then a note naming the flagged figures (the style alone is lost in plain output)."""
+    pieces = split_unverified(text)
+    line = Text()
+    for piece, flagged in pieces:
+        line.append(piece, style=UNVERIFIED_STYLE if flagged else "")
+    console.print(line, highlight=False)
+    figures = [piece for piece, flagged in pieces if flagged]
+    if figures:
+        _say(console, UNVERIFIED_NOTE + ", ".join(figures), style="yellow")
 
 
 def _search_arguments(question: str, *, photo: bool) -> str:
@@ -150,7 +168,7 @@ def ask(
                 partner_titles[record.partner_id] = record.title
         elif isinstance(event, TextEvent):
             _say(console, "")
-            _say(console, event.delta)
+            _answer(console, event.delta)
         elif isinstance(event, CitationEvent):
             citations.append(event)
         elif isinstance(event, SuggestPartnersEvent):

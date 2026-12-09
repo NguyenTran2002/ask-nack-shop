@@ -5,7 +5,7 @@
 /* The answer: the largest text on the screen, in a calm Mincho, under a quiet "NACK". It soaks in once, as it first
    appears. Markdown keeps that voice: lists at the same size with the steps' verdigris drops for bullets, tables in
    small sans between hairlines. */
-.answer { margin: 16px 0 0; overflow-wrap: break-word; animation: soak 1.2s var(--soak) var(--fold-delay, 0s) backwards; }
+.answer { position: relative; margin: 16px 0 0; overflow-wrap: break-word; animation: soak 1.2s var(--soak) var(--fold-delay, 0s) backwards; }
 /* After NACK's bench of tool visuals folds away (TurnView, tools.css), the answer (or a failure's note, below) waits a
    beat for its rows to lift off, then soaks in where they lay. (The take-over's own `animation` sets its own delay, so
    this never reaches it.) */
@@ -40,6 +40,40 @@
 .answer th, .answer td { padding: 8px 20px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .answer th:last-child, .answer td:last-child { padding-right: 0; }
 .answer thead th { color: var(--ink2); font-weight: 500; }
+
+/* A figure the store's checks couldn't verify (Unverified.tsx, F51): the answer's own words, a dotted underline in the
+   ochre warning tone and a help cursor. Open, a faint ochre wash lies under it. Nothing about it takes room (the
+   underline is a decoration, the wash a background, the ring an outline), so no line moves. It never breaks across
+   lines, so its slip has one place to point at. */
+.unverified { position: relative; }
+.unverified-figure { white-space: nowrap; cursor: help; border-radius: 3px; text-decoration: underline dotted var(--warn);
+  text-decoration-thickness: 2px; text-underline-offset: .26em; text-decoration-skip-ink: none;
+  transition: background-color .4s var(--soak); }
+.unverified[data-open] .unverified-figure { background-color: var(--warn-2); }
+.unverified-figure:focus-visible { outline: 2px solid var(--warn); outline-offset: 2px; }
+.unverified-note { user-select: none; -webkit-user-select: none; } /* read aloud; never copied with the answer */
+
+/* Its slip: a scrap of washi laid on the answer by the figure (placed by Unverified.tsx: above it, or under it when
+   there is no room, slid along the line near an edge), holding the warning in small sans. It inks in a beat after it
+   is asked for, so a pointer passing over the answer leaves nothing behind, and fades quickly as it goes. Closed, it is
+   invisible and lets the pointer through; open, a bridge as tall as the gap holds a pointer moving onto it. One line
+   on a wide page, so it covers as little of the answer as it can; two on a phone. (.papered too: it outranks
+   paper.css's position, whichever sheet loads last; and no margin, which `.answer > * + *` would otherwise add to the
+   top Unverified.tsx sets: the slip is a child of the answer.) */
+.unverified-tip.papered { position: absolute; left: var(--tip-x, 0); top: var(--tip-y, 0); z-index: 2; margin: 0; width: max-content;
+  max-width: min(340px, calc(100vw - 48px)); padding: 7px 14px 8px 13px; font: 400 12.5px/1.5 var(--sans); letter-spacing: .01em;
+  color: var(--ink2); text-align: left; white-space: normal; text-wrap: pretty; user-select: none; -webkit-user-select: none;
+  pointer-events: none; opacity: 0; transform: translateY(5px) rotate(-.5deg);
+  transition: opacity .18s var(--lift), transform .25s var(--lift); }
+.unverified-tip[data-below] { transform: translateY(-5px) rotate(.4deg); }
+.unverified-tip[data-open] { opacity: 1; pointer-events: auto; transform: rotate(-.5deg);
+  transition: opacity .35s var(--soak) 80ms, transform .55s var(--soak) 80ms; }
+.unverified-tip[data-open][data-below] { transform: rotate(.4deg); }
+.unverified-tip::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: var(--tip-gap, 6px); }
+.unverified-tip[data-below]::after { top: auto; bottom: 100%; }
+/* A drop of ochre before the words, the steps' verdigris drop in the warning tone: it ties the slip to the underline. */
+.unverified-drop { display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 48% 52% 50% 50%;
+  background: var(--warn); vertical-align: .08em; }
 
 /* Everything under the question once NACK answers (TurnView's Reply). If the stream failed after the words arrived, they
    stay, dimmed: they never joined the conversation, and the note below says so. Dimmed no further than readable: at .65

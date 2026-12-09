@@ -3,7 +3,8 @@
 Each demo in DEMOS is one conversation. Its requests are sent in order to POST /api/chat (typed
 messages and Checkout) or POST /api/partners (Partners), each body built exactly as the web UI
 builds it (web/src/state/history.ts and useSession.ts): the finished turns as history (the answer
-is the turn's text deltas joined, its citations the first 20 cited IDs, a pressed button's message
+is the turn's text deltas joined, flagged figures still in their `<unverified>` tags, which the API
+strips; its citations the first 20 cited IDs, a pressed button's message
 `{"role": "user", "content": "", "kind": ...}`), trimmed to 20 messages and 40,000 characters, the
 latest signed state token, and the photo: a typed request's own (read from web/public/, downsized
 to a 1,024 px JPEG at quality 90, base64), or for Partners the latest typed request's again. Every

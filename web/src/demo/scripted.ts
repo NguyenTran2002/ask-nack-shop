@@ -332,6 +332,23 @@ export function askPartnersTurn(): TimedEvent[] {
   ]);
 }
 
+export const UNVERIFIED_Q = "How much is the Zest one in a medium?";
+
+/** An answer with one figure the store's checks couldn't verify, even after the repair round: the server keeps it,
+ *  flagged in <unverified> tags (F51), and the UI shows it with its warning (the `unverified` scene). */
+export function unverifiedTurn(): TimedEvent[] {
+  const a = answer(2600, "The **Zest Rubber** Sweatsaver is $33.81 in small (2020 listing). The medium was listed at <unverified>$35.99</unverified> (2020 listing).", 2);
+  return rows([
+    step(300, 'Searching the store for "Triple Eight Sweatsaver Zest"'),
+    call(600, "c1", "search", { text: "Triple Eight Sweatsaver Zest" }),
+    result(1300, "c1", "search", "3 products found", ["B01MYTOKV8", "B00M553N6G", "B0039TJYSS"]),
+    step(1700, "Double-checking the numbers and sources"),
+    ...a.rows,
+    cite(a.end + 300, "B01MYTOKV8"),
+    ...finish(a.end + 600, "unverified"),
+  ]);
+}
+
 export function errorTurn(code: UiErrorCode): TimedEvent[] {
   return rows([step(300, "Searching the store"), [900, { type: "error", code, message: `Scripted ${code}` }]]);
 }
@@ -355,6 +372,7 @@ export function pickScriptedStream(body: ChatRequest): TimedEvent[] {
   if (/\b(colou?rs?|brands?)\b/i.test(text)) return colorsTurn();
   if (/\b(inch(es)?|cm|convert|fit)\b/i.test(text)) return figuresTurn();
   if (/\b(compare|kids?|young)\b/i.test(text)) return compareTurn();
+  if (/\bmedium\b/i.test(text)) return unverifiedTurn();
   return helmetTurn();
 }
 

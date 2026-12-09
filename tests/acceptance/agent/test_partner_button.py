@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 
 from nackshop.agent import loop as loop_module
-from nackshop.agent.checks import UNVERIFIED_MARK
 from nackshop.agent.loop import (
     FOLLOWUP_EXCLUDED_TOOLS,
     FOLLOWUP_FALLBACK_TEXT,
@@ -26,6 +25,7 @@ from nackshop.agent.state import ConversationState
 from nackshop.agent.tools import partner_timeout_s
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage, MessageKind
+from nackshop.contracts.events import UNVERIFIED_OPEN
 from nackshop.contracts.partners import PartnerLimits
 from nackshop.testing.fixtures import fixture_image
 from nackshop.testing.llm import ScriptedReply
@@ -268,7 +268,7 @@ def test_button_reports_then_follows_up_in_one_voice():
         "state",
         "done",
     ]
-    assert UNVERIFIED_MARK not in text_of(events)  # the new report is evidence
+    assert UNVERIFIED_OPEN not in text_of(events)  # the new report is evidence
     assert [e.catalog for e in of(events, "citation")] == ["partner", "project-2020"]
     assert of(events, "citation")[0].card.merchant == "Skate Supply Co"
     follow = kit.llm.requests[0]

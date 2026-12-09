@@ -4,7 +4,6 @@ from decimal import Decimal
 import pytest
 
 from nackshop.agent.checks import (
-    UNVERIFIED_MARK,
     CheckResult,
     DraftAnswer,
     NumberPool,
@@ -16,7 +15,7 @@ from nackshop.agent.checks import (
     repair_note,
 )
 from nackshop.contracts.cards import ProductCard
-from nackshop.contracts.events import CitationEvent
+from nackshop.contracts.events import CitationEvent, split_unverified
 from nackshop.contracts.tools import SuggestPartners
 
 CARD = ProductCard(
@@ -276,7 +275,12 @@ def test_pool_grows_with_each_text():
 # --- check, repair, finalize -------------------------------------------------------------------
 
 
-def test_check_and_finalize_mask_numbers_and_drop_bad_citations():
+def flag(figure: str) -> str:
+    """A figure as `finalize` flags it (F51)."""
+    return f"<unverified>{figure}</unverified>"
+
+
+def test_check_and_finalize_flag_numbers_and_drop_bad_citations():
     pool = NumberPool()
     pool.add_text('{"low": 33.81}')
     draft = parse_answer("It is $34.00 now.<sources>B01MYTOKV8, B07KMVJJK7</sources>")
@@ -292,11 +296,13 @@ def test_check_and_finalize_mask_numbers_and_drop_bad_citations():
         partners_on=False,
         cards={"B01MYTOKV8": CARD},
     )
-    assert final.text == f"It is {UNVERIFIED_MARK} now."
+    # The failed figure is kept, flagged: the shopper still reads it, with a warning.
+    assert final.text == f"It is {flag('$34.00')} now."
+    assert split_unverified(final.text) == [("It is ", False), ("$34.00", True), (" now.", False)]
     assert final.citations == [
         CitationEvent(product_id="B01MYTOKV8", catalog="project-2020", card=CARD)
     ]
-    assert final.masked == ["$34.00"] and final.dropped == ["B07KMVJJK7"]
+    assert final.flagged == ["$34.00"] and final.dropped == ["B07KMVJJK7"]
 
 
 def test_a_clean_answer_passes_untouched():
@@ -312,23 +318,56 @@ def test_a_clean_answer_passes_untouched():
     assert repair_note(result) == ""
     cards = {"B01MYTOKV8": CARD, "gid://shopify/p/1": PARTNER_CARD}
     final = finalize(draft, result, citable, partners_on=True, cards=cards)
-    assert final.text == draft.text and final.masked == [] and final.dropped == []
+    # A figure that passes is never flagged: the text is exactly the draft's.
+    assert final.text == draft.text and final.flagged == [] and final.dropped == []
+    assert "unverified" not in final.text
     assert [(c.product_id, c.catalog) for c in final.citations] == [
         ("gid://shopify/p/1", "partner"),
         ("B01MYTOKV8", "project-2020"),
     ]
 
 
-def test_finalize_masks_every_unverified_figure_from_the_end():
+def test_finalize_flags_every_unverified_figure_from_the_end():
     pool = NumberPool()
     pool.add_text("4.5")
     draft = parse_answer("Was $41.92, now $33.81, rated 4.5, 15% off.")
     result = check_answer(draft, pool, {})
     assert not result.ok and [c.raw for c in result.unverified] == ["$41.92", "$33.81", "15%"]
     final = finalize(draft, result, {}, partners_on=False, cards={})
-    m = UNVERIFIED_MARK
-    assert final.text == f"Was {m}, now {m}, rated 4.5, {m} off."
-    assert final.masked == ["$41.92", "$33.81", "15%"]
+    assert (
+        final.text == f"Was {flag('$41.92')}, now {flag('$33.81')}, rated 4.5, {flag('15%')} off."
+    )
+    assert final.flagged == ["$41.92", "$33.81", "15%"]
+
+
+def test_a_flagged_figure_keeps_its_markdown_escape_inside_the_tags():
+    # A tag after the backslash would be escaped itself, and the shopper would read "<unverified>".
+    for text in ("It is \\$34.00 now.", "It is \\\\$34.00 now."):
+        draft = parse_answer(text)
+        final = finalize(
+            draft, check_answer(draft, NumberPool(), {}), {}, partners_on=False, cards={}
+        )
+        slashes = text[len("It is ") : text.index("$")]
+        assert final.text == f"It is {flag(slashes + '$34.00')} now."
+        assert final.flagged == ["$34.00"]
+
+
+def test_a_tag_the_model_writes_is_dropped_and_never_flags_a_figure():
+    pool = NumberPool()
+    pool.add_text('{"low": 33.81}')
+    draft = parse_answer(
+        "It is <unverified>$33.81</unverified> or < UNVERIFIED/>maybe more."
+        "<sources>B01MYTOKV8</sources>"
+    )
+    assert draft.text == "It is $33.81 or maybe more."
+    result = check_answer(draft, pool, {"B01MYTOKV8": "project-2020"})
+    final = finalize(
+        draft, result, {"B01MYTOKV8": "project-2020"}, partners_on=False, cards={"B01MYTOKV8": CARD}
+    )
+    assert result.ok and final.text == "It is $33.81 or maybe more." and final.flagged == []
+    # With attributes too: no opening tag survives into the shopper's text or the history.
+    draft = parse_answer('It is <unverified class="x" data-a=1>$33.81</unverified>.')
+    assert draft.text == "It is $33.81."
 
 
 def test_repair_note_asks_for_tools_and_a_full_rewrite():
@@ -362,7 +401,7 @@ def test_unverified_figure_in_the_reason_drops_the_suggestion():
     result = check_answer(draft, pool, {})
     assert [(c.raw, c.where) for c in result.unverified] == [("$9", "reason")]
     final = finalize(draft, result, {}, partners_on=False, cards={})
-    assert final.suggest is None and final.text == "We don't carry it." and final.masked == []
+    assert final.suggest is None and final.text == "We don't carry it." and final.flagged == []
 
 
 def test_finalize_puts_the_card_on_each_citation():
@@ -457,7 +496,8 @@ def test_an_unmarked_approximate_figure_fails_and_is_named_as_approximate(text):
     assert not result.ok
     assert [c.raw for c in result.unverified] == [c.raw for c in result.unmarked_approximate]
     final = finalize(draft, result, {}, partners_on=True, cards={})
-    assert "33.33" not in final.text and UNVERIFIED_MARK in final.text
+    assert final.flagged == [c.raw for c in result.unverified]
+    assert all(flag(c.raw) in final.text for c in result.unverified)
 
 
 def test_an_approximation_rounded_the_wrong_way_fails():

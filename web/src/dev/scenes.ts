@@ -4,15 +4,16 @@ import type { MessageKind } from "../api/types";
 import type { TimedEvent } from "../api/player";
 import {
   checkoutTurn, colorsTurn, compareTurn, errorTurn, extendedTurn, figuresTurn, HELMET_Q, helmetTurn, manyCardsTurn, partnersTurn,
+  UNVERIFIED_Q, unverifiedTurn,
 } from "../demo/scripted";
 import { initialConversation, reduce, type Conversation } from "../state/conversation";
 import { makeOrder } from "../state/order";
 import type { Scene } from "../state/useSession";
 
 export type SceneName = "start" | "working" | "answer" | "partners" | "cart" | "receipt" | "error" | "many" | "extended"
-  | "tools" | "tools-figures" | "tools-colors" | "tools-cart" | "tools-partners";
+  | "unverified" | "tools" | "tools-figures" | "tools-colors" | "tools-cart" | "tools-partners";
 const NAMES: readonly SceneName[] = [
-  "start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended",
+  "start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended", "unverified",
   "tools", "tools-figures", "tools-colors", "tools-cart", "tools-partners",
 ];
 
@@ -68,6 +69,9 @@ export function buildScene(name: SceneName, opts: { stepsOpen?: boolean } = {}):
       return chat(playTurn(initial, "text", "Show me everything you have in helmets", manyCardsTurn()), stepsOpen);
     case "extended":
       return chat(playTurn(initial, "text", "Do you have a mothman plush?", extendedTurn()), stepsOpen);
+    // An answer with one figure the checks couldn't verify, shown flagged (F51): hover, focus or tap it for its slip.
+    case "unverified":
+      return chat(playTurn(initial, "text", UNVERIFIED_Q, unverifiedTurn()), stepsOpen);
     // Turns caught mid-work, for the bench of tool visuals (Task 17): some calls done, the last still running.
     case "tools":
       return chat(playTurn(initial, "text", "Compare kids helmets for a young rider", upTo(compareTurn(), "tool_call", 3)), stepsOpen);

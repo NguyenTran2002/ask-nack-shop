@@ -2,7 +2,9 @@
 
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from nackshop.contracts.events import strip_unverified_marks
 
 MessageKind = Literal["text", "partners", "checkout"]
 
@@ -10,7 +12,12 @@ MessageKind = Literal["text", "partners", "checkout"]
 class ChatMessage(BaseModel):
     """`citations` are the product IDs an earlier answer cited, each 1 to 200 characters (like
     `CartAddInput.product_id`). They come from the client, so they are untrusted: the model must
-    re-fetch a product before citing it again."""
+    re-fetch a product before citing it again.
+
+    An earlier answer comes back as the shopper saw it, each figure the checks could not verify
+    still wrapped in `<unverified>` tags (`nackshop.contracts.events`, F51). `content` drops the
+    tags and keeps the figures, so no prompt, partner history or trace built from a message ever
+    carries them."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -22,6 +29,11 @@ class ChatMessage(BaseModel):
     # "partners" and "checkout" are a pressed button: an empty user message the model sees as
     # "(The shopper pressed Partners.)" or "(The shopper pressed Checkout.)"
     kind: MessageKind = "text"
+
+    @field_validator("content")
+    @classmethod
+    def _without_unverified_marks(cls, content: str) -> str:
+        return strip_unverified_marks(content)
 
     @model_validator(mode="after")
     def _only_answers_cite(self) -> Self:

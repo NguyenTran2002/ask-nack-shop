@@ -7,7 +7,7 @@
 # app:    http://localhost:5173/?scene=<scene>&still=1<extra>   at ${SIZE:-1440,856}
 # mockup: file://$MOCKUP?theme=light&state=<state>&still=1<extra>   at 1440,900 (its 44 px bar included)
 # Output: web/.shots/<app|mockup>-<scene>.png (git-ignored); TAG=dark makes it <app|mockup>-<scene>-dark.png.
-# Scenes: start working answer partners cart receipt error many extended tools tools-figures tools-colors
+# Scenes: start working answer partners cart receipt error many extended unverified tools tools-figures tools-colors
 # tools-cart tools-partners (the last five: a turn caught mid-work). `extra-query` starts with &,
 # for example "&steps=open" or "&theme=dark". CHROME overrides the browser path. Prints the file path.
 set -u
@@ -20,8 +20,8 @@ if [[ -z $name || ( $mode != app && $mode != mockup ) ]]; then
 fi
 if [[ $mode == app ]]; then
   # An unknown scene name falls back to the Start screen, so refuse it instead of photographing that.
-  if [[ ! " start working answer partners cart receipt error many extended tools tools-figures tools-colors tools-cart tools-partners " == *" $name "* ]]; then
-    print -u2 "shoot.sh: unknown scene '$name'. Scenes: start working answer partners cart receipt error many extended tools tools-figures tools-colors tools-cart tools-partners"
+  if [[ ! " start working answer partners cart receipt error many extended unverified tools tools-figures tools-colors tools-cart tools-partners " == *" $name "* ]]; then
+    print -u2 "shoot.sh: unknown scene '$name'. Scenes: start working answer partners cart receipt error many extended unverified tools tools-figures tools-colors tools-cart tools-partners"
     exit 2
   fi
   size="${SIZE:-1440,856}"

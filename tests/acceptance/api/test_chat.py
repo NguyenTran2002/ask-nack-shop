@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -324,6 +325,32 @@ def test_trace_redacts_pii_and_keeps_ids(serve):
     assert {"type": "state", "bytes": len(token)} in doc["events"] and token not in str(doc)
     signer = kit.services.signer
     assert doc["conversation_id"] == signer.verify_state(token, max_bytes=10**6).conversation_id
+
+
+def test_a_flagged_figure_comes_back_untagged_to_the_model_and_the_trace(serve):
+    # The web sends each answer back as the shopper saw it, flagged figures in their tags (F51).
+    api = serve(make_kit([HELLO]))
+    answer = "It is <unverified>$34.00</unverified> (2020 listing)."
+    resp = api.chat("helmet?", answer, "anything cheaper?")
+    assert resp.status_code == 200 and types(parse_sse(resp.text)) == ["text", "state", "done"]
+    [request] = api.kit.llm.requests
+    assert request["messages"][2] == {
+        "role": "assistant",
+        "content": "It is $34.00 (2020 listing).",
+    }
+    [doc] = api.traces.docs
+    assert doc["messages"][1]["content"] == "It is $34.00 (2020 listing)."
+    assert "unverified" not in json.dumps(request["messages"]) + str(doc["messages"])
+
+
+def test_a_large_adversarial_body_is_refused_fast(serve):
+    # The history's tags are stripped while the body is parsed, before the 413, the rate limit and
+    # the budget. A megabyte of "<" and spaces must still come back at once as too long.
+    api = serve(make_kit([]))
+    started = time.monotonic()
+    resp = api.chat("helmet?", "<" + " " * 1_000_000, "and?")
+    assert time.monotonic() - started < 5.0
+    refused(resp, 413, "too_long")
 
 
 def test_trace_keeps_cart_and_citation_events_small(serve):

@@ -4,8 +4,9 @@ checked answer, the signed state and the cost, as the contract's events (Section
 Each step calls the model through the turn's metered client. A reply with tool calls is a tool
 step: the calls run (`run_tool_calls`) and their results go back to the model. A reply without
 them is the final answer, checked in code (`check_answer`) before the shopper sees any of it: a
-failed check earns a repair round (`answer_repairs`), and whatever still fails is masked or
-dropped (`finalize`). A rewrite that brings no answer keeps the draft it was asked to fix.
+failed check earns a repair round (`answer_repairs`), and whatever still fails is flagged (a
+figure, kept in `<unverified>` tags, F51) or dropped (`finalize`). A rewrite that brings no answer
+keeps the draft it was asked to fix.
 The last step `max_steps` allows, or the first one past `turn_timeout_s`, offers no tools
 (`tool_choice="none"`), so every turn ends with an answer; tool calls on that step are no answer
 (`GAVE_UP_TEXT`). Each model call waits at most `model_timeout_s` or what is left of the turn,
@@ -256,8 +257,8 @@ def run_turn(
                 partners_on=ctx.state.partners_on,
                 cards=evidence.cards,
             )
-            if final.masked:
-                records.append({"type": "masked", "claims": final.masked})
+            if final.flagged:  # the figures the shopper sees flagged, as written
+                records.append({"type": "unverified", "claims": final.flagged})
             if final.dropped:
                 records.append({"type": "dropped_citation", "product_ids": final.dropped})
             yield TextEvent(delta=final.text)

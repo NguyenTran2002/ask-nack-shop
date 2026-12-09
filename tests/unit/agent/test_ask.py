@@ -2,9 +2,9 @@ import subprocess
 from pathlib import Path
 
 from rich.console import Console
+from rich.text import Text
 
-from nackshop.agent.ask import ask
-from nackshop.agent.checks import UNVERIFIED_MARK
+from nackshop.agent.ask import UNVERIFIED_NOTE, UNVERIFIED_STYLE, ask
 from nackshop.testing import fixture_image
 from nackshop.testing.llm import ScriptedReply
 from nackshop.testing.services import make_kit, make_settings
@@ -55,13 +55,34 @@ def test_ask_without_a_key_explains_and_fails():
     assert "OPENROUTER_API_KEY" in out and ".env" in out
 
 
-def test_ask_shows_the_unverified_mark():
+def test_ask_shows_a_flagged_figure_and_names_it_under_the_answer():
     kit = make_kit(
         [ScriptedReply(content="It is $34.00."), ScriptedReply(content="It is $34.00.")],
         settings=make_settings(**KEY),
     )
+    console = _terminal()
+    options = {"photo_path": None, "partners": False, "no_llm": False}
+    code = ask("helmet?", services=kit.services, settings=kit.settings, console=console, **options)
+    styled = console.export_text(styles=True, clear=False)
+    out = console.export_text()
+    assert code == 0
+    # The figure is kept, without its tags, and the note under the answer names it.
+    assert "It is $34.00." in out and "unverified" not in out
+    assert UNVERIFIED_NOTE + "$34.00" in out
+    # In a terminal the figure itself stands out: the style wraps it, and only it.
+    alone = _terminal()
+    alone.print(Text("$34.00", style=UNVERIFIED_STYLE), end="")
+    assert "It is " + alone.export_text(styles=True) + "." in styled
+
+
+def _terminal() -> Console:
+    return Console(record=True, width=120, force_terminal=True, color_system="standard")
+
+
+def test_ask_prints_a_clean_answer_without_a_note():
+    kit = make_kit([ScriptedReply(content="Hello there.")], settings=make_settings(**KEY))
     code, out = _run(kit)
-    assert code == 0 and UNVERIFIED_MARK in out
+    assert code == 0 and "Hello there." in out and UNVERIFIED_NOTE not in out
 
 
 def test_ask_returns_1_on_an_error_event():

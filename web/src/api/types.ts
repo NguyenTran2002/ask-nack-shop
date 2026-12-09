@@ -35,6 +35,7 @@ export type ApiEvent =
   | { type: "step"; label: string }
   | { type: "tool_call"; call_id: string; name: string; arguments: Record<string, unknown> }
   | { type: "tool_result"; call_id: string; name: string; summary: string; product_ids: string[] }
+  // Markdown; a figure the checks couldn't verify comes wrapped in <unverified> tags (F51, src/unverified.ts).
   | { type: "text"; delta: string }
   | { type: "citation"; product_id: string; catalog: CardSource; card?: ProductCard }
   | { type: "suggest_partners"; reason: string }

@@ -15,7 +15,6 @@ import pytest
 
 from nackshop.agent.atlas import RetrievalUnavailable
 from nackshop.agent.cart import add_to_cart, resolve_card
-from nackshop.agent.checks import UNVERIFIED_MARK
 from nackshop.agent.loop import (
     GAVE_UP_TEXT,
     INTERNAL_ERROR,
@@ -28,6 +27,7 @@ from nackshop.agent.prompts import PHOTO_ONLY_TEXT, static_prompt
 from nackshop.agent.state import ConversationState
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage
+from nackshop.contracts.events import UNVERIFIED_CLOSE, UNVERIFIED_OPEN
 from nackshop.contracts.partners import PartnerReport
 from nackshop.contracts.pricing import PriceStats
 from nackshop.testing.fixtures import fixture_image
@@ -211,7 +211,7 @@ def test_computed_total_passes_without_repair():
     events = run(kit)
     assert len(kit.llm.requests) == 3
     text = text_of(events)
-    assert "$71.94" in text and UNVERIFIED_MARK not in text
+    assert "$71.94" in text and UNVERIFIED_OPEN not in text
     assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8", "B00M553N6G"]
 
 
@@ -293,12 +293,12 @@ def test_invented_price_is_repaired():
     assert note["content"].startswith("Store check, not from the shopper: ")
     assert third["tool_choice"] == "auto"
     text = text_of(events)
-    assert "$33.81" in text and UNVERIFIED_MARK not in text
+    assert "$33.81" in text and UNVERIFIED_OPEN not in text
     [repair] = [r for r in trace if r["type"] == "repair"]
     assert repair["claims"] == ["$34.00"] and repair["product_ids"] == []
 
 
-def test_unrepaired_price_is_masked():
+def test_unrepaired_price_is_flagged():
     trace: list[dict] = []
     invented = "The Triple Eight helmet is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
     kit = make_kit(
@@ -311,12 +311,16 @@ def test_unrepaired_price_is_masked():
     events = run(kit, trace=trace)
     assert len(kit.llm.requests) == 3  # one repair round, no more
     text = text_of(events)
-    assert UNVERIFIED_MARK in text and "$34.00" not in text
+    # The figure stays, flagged for the shopper (F51), and the trace names it.
+    assert (
+        text
+        == f"The Triple Eight helmet is {UNVERIFIED_OPEN}$34.00{UNVERIFIED_CLOSE} (2020 listing)."
+    )
     assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
-    assert {"type": "masked", "claims": ["$34.00"]} in trace
+    assert {"type": "unverified", "claims": ["$34.00"]} in trace
 
 
-def test_without_repairs_a_failed_check_is_masked_at_once():
+def test_without_repairs_a_failed_check_is_flagged_at_once():
     invented = "The Triple Eight helmet is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
     kit = make_kit(
         [ScriptedReply(tool_calls=[search()]), ScriptedReply(content=invented)],
@@ -325,7 +329,7 @@ def test_without_repairs_a_failed_check_is_masked_at_once():
     events = run(kit)
     assert len(kit.llm.requests) == 2
     assert "step" not in types(events)[3:]  # no repair step
-    assert UNVERIFIED_MARK in text_of(events)
+    assert f"{UNVERIFIED_OPEN}$34.00{UNVERIFIED_CLOSE}" in text_of(events)
 
 
 def test_two_repairs_allow_two_rewrites():
@@ -344,7 +348,7 @@ def test_two_repairs_allow_two_rewrites():
     assert len(kit.llm.requests) == 4
     assert [r["type"] for r in trace].count("repair") == 2
     text = text_of(events)
-    assert "$33.81" in text and UNVERIFIED_MARK not in text
+    assert "$33.81" in text and UNVERIFIED_OPEN not in text
 
 
 @pytest.mark.parametrize("last_reply", ["empty", "tool calls on the forced-final step"])
@@ -362,9 +366,12 @@ def test_a_failed_repair_keeps_the_earlier_draft(last_reply):
     events = run(kit, trace=trace)
     assert len(kit.llm.requests) == 3
     text = text_of(events)
-    assert text == f"The Triple Eight helmet is {UNVERIFIED_MARK} (2020 listing)."
+    assert (
+        text
+        == f"The Triple Eight helmet is {UNVERIFIED_OPEN}$34.00{UNVERIFIED_CLOSE} (2020 listing)."
+    )
     assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
-    assert {"type": "masked", "claims": ["$34.00"]} in trace
+    assert {"type": "unverified", "claims": ["$34.00"]} in trace
     assert any(r["type"] == "repair_fallback" for r in trace)
 
 
@@ -748,7 +755,7 @@ def test_a_price_question_that_asks_about_other_stores_runs_both_tools_in_one_st
     assert len(of(events, "partner_report")) == 1 and len(partner_search.calls) == 1
     assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8", "fx-p1"]
     assert len(kit.llm.requests) == 3  # every figure was in the evidence: no repair
-    assert UNVERIFIED_MARK not in text_of(events)
+    assert UNVERIFIED_OPEN not in text_of(events)
 
 
 def test_a_partner_product_from_an_earlier_report_is_cited_with_its_card():
@@ -867,7 +874,7 @@ def test_cart_add_emits_a_cart_event_and_signs_the_cart():
         "state",
         "done",
     ]
-    assert UNVERIFIED_MARK not in text_of(events) and len(kit.llm.requests) == 2
+    assert UNVERIFIED_OPEN not in text_of(events) and len(kit.llm.requests) == 2
     assert of(events, "step")[0].label == "Adding to your cart"
     cart = of(events, "cart")[0].cart
     assert cart.subtotal == 33.81 and cart.lines[0].card.product_id == "B01MYTOKV8"
@@ -902,7 +909,7 @@ def test_a_quoted_total_of_parallel_adds_needs_no_repair():
         ]
     )
     events = run(kit, "Add both helmets")
-    assert len(kit.llm.requests) == 2 and UNVERIFIED_MARK not in text_of(events)
+    assert len(kit.llm.requests) == 2 and UNVERIFIED_OPEN not in text_of(events)
     assert types(events)[:8] == [
         "step",
         "tool_call",
@@ -955,7 +962,7 @@ def test_a_cart_view_turn_emits_no_cart_event():
         "done",
     ]
     assert of(events, "step")[0].label == "Checking your cart"
-    assert UNVERIFIED_MARK not in text_of(events) and len(kit.llm.requests) == 2
+    assert UNVERIFIED_OPEN not in text_of(events) and len(kit.llm.requests) == 2
 
 
 def test_an_answer_can_quote_the_cart_in_the_state_without_a_cart_tool():
@@ -969,19 +976,20 @@ def test_an_answer_can_quote_the_cart_in_the_state_without_a_cart_tool():
     )
     events = run(kit, "What's in my cart?", state=holding_helmet(kit))
     assert types(events) == ["text", "citation", "state", "done"]
-    assert UNVERIFIED_MARK not in text_of(events) and len(kit.llm.requests) == 1
+    assert UNVERIFIED_OPEN not in text_of(events) and len(kit.llm.requests) == 1
     card = of(events, "citation")[0].card
     assert (card.product_id, card.price_low) == ("B01MYTOKV8", 33.81)
 
 
-def test_without_a_cart_the_same_answer_is_repaired_then_masked():
+def test_without_a_cart_the_same_answer_is_repaired_then_flagged():
     answer = (
         "Your cart holds the helmet at $33.81, a simulated total of $33.81."
         "<sources>B01MYTOKV8</sources>"
     )
     kit = make_kit([ScriptedReply(content=answer), ScriptedReply(content=answer)])
     events = run(kit, "What's in my cart?")
-    assert len(kit.llm.requests) == 2 and UNVERIFIED_MARK in text_of(events)
+    assert len(kit.llm.requests) == 2
+    assert text_of(events).count(UNVERIFIED_OPEN) == 2  # both figures, kept and flagged
     assert of(events, "citation") == []
 
 
@@ -997,7 +1005,7 @@ def test_a_partner_product_found_earlier_in_the_turn_goes_in_the_cart():
         partner_search=fake_partner_search(),
     )
     events = run(kit, "Find it at a partner and add it", state=partners_on())
-    assert types(events).count("cart") == 1 and UNVERIFIED_MARK not in text_of(events)
+    assert types(events).count("cart") == 1 and UNVERIFIED_OPEN not in text_of(events)
     [line] = of(events, "cart")[0].cart.lines
     assert (line.unit_price, line.card.merchant) == (42.0, "Skate Supply Co")
     state = kit.services.signer.verify_state(of(events, "state")[0].state, max_bytes=10**6)
@@ -1140,7 +1148,7 @@ def test_forced_final_step_with_tool_calls_gives_the_fallback(narration):
     assert text_of(events) == GAVE_UP_TEXT
 
 
-def test_a_failed_check_on_the_forced_final_step_is_masked_not_repaired():
+def test_a_failed_check_on_the_forced_final_step_is_flagged_not_repaired():
     invented = "The Triple Eight helmet is $34.00 (2020 listing).\n<sources>B01MYTOKV8</sources>"
     kit = make_kit(
         [ScriptedReply(tool_calls=[search()]), ScriptedReply(content=invented)],
@@ -1148,7 +1156,7 @@ def test_a_failed_check_on_the_forced_final_step_is_masked_not_repaired():
     )
     events = run(kit)
     assert len(kit.llm.requests) == 2
-    assert UNVERIFIED_MARK in text_of(events)
+    assert f"{UNVERIFIED_OPEN}$34.00{UNVERIFIED_CLOSE}" in text_of(events)
 
 
 @pytest.mark.parametrize("content", [None, "", "  \n ", "<sources>B01MYTOKV8</sources>"])
@@ -1312,7 +1320,7 @@ def test_tool_arguments_sent_as_an_object_still_run():
 
 
 @pytest.mark.parametrize("model_number", ["PTC106", "SC-130", "SC-130.5"])
-def test_a_model_number_read_this_turn_is_not_masked(monkeypatch, model_number):
+def test_a_model_number_read_this_turn_is_not_flagged(monkeypatch, model_number):
     kit = make_kit(
         [
             ScriptedReply(tool_calls=[("get_products", {"ids": ["B01MYTOKV8"]})]),
@@ -1330,5 +1338,5 @@ def test_a_model_number_read_this_turn_is_not_masked(monkeypatch, model_number):
         ],
     )
     events = run(kit, "What is the model number of the Triple Eight helmet?")
-    assert model_number in text_of(events) and UNVERIFIED_MARK not in text_of(events)
+    assert model_number in text_of(events) and UNVERIFIED_OPEN not in text_of(events)
     assert model_number in kit.llm.requests[1]["messages"][-1]["content"]  # the model read it

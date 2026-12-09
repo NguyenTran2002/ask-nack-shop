@@ -29,6 +29,8 @@
   --line: rgba(31, 30, 27, .12); /* hairlines */
   --accent: #2F6A5B;             /* verdigris, 5.6:1 on the sheet */
   --accent-2: rgba(47, 106, 91, .10);
+  --warn: #94601E;               /* ochre, the one warning tone (a figure the checks couldn't verify): 5.1:1 on the page, 4.7:1 on the sheet */
+  --warn-2: rgba(148, 96, 30, .12);
   --mount: #FFFFFF;              /* photo mounts */
   --sh: 74, 62, 38;              /* shadow color, as r, g, b */
   --sh-1: .07;                   /* the tight contact shadow */

@@ -57,7 +57,7 @@ from uuid import uuid4
 import httpx
 import openai
 
-from nackshop.agent.checks import UNVERIFIED_MARK, number_claims
+from nackshop.agent.checks import number_claims
 from nackshop.agent.loop import run_turn
 from nackshop.agent.services import Services, build_services
 from nackshop.agent.state import ConversationState
@@ -71,6 +71,7 @@ from nackshop.contracts.events import (
     TextEvent,
     ToolCallEvent,
     ToolResultEvent,
+    split_unverified,
 )
 from nackshop.contracts.products import ProductRecord
 from nackshop.ledger.metered import Meter, MeteredChatClient, openrouter_routing
@@ -125,6 +126,11 @@ JUDGE_LIST_PRICES: dict[str, tuple[float, float]] = {
 }
 # The judge envelope's sources are cut beyond this many characters (with a note).
 SOURCES_MAX_CHARS = 150_000
+# A figure the store's checks could not verify: since F51 the answer keeps it, in `<unverified>`
+# tags, and the shopper sees it flagged; result files from before hold this mask in its place.
+LEGACY_MASK = "[number not verified]"
+# How the judge reads a flagged figure: the figure, then this (`readable_answer`).
+FLAG_NOTE = " [not verified]"
 COST_STOP_USD = 3.00  # a full run is expected to cost well under $1
 
 
@@ -1029,7 +1035,7 @@ def tool_outputs(messages: Sequence[dict] | None) -> dict[str, dict[str, Any]]:
 
 
 def _compact_trace(trace: list[dict]) -> list[dict]:
-    keep = {"model_call", "repair", "repair_fallback", "masked", "dropped_citation"}
+    keep = {"model_call", "repair", "repair_fallback", "unverified", "masked", "dropped_citation"}
     keep |= {"gate_refusal", "error", "model_timeout", "state_full"}
     return [record for record in trace if record.get("type") in keep]
 
@@ -1181,7 +1187,10 @@ def code_metrics(question: dict[str, Any], turn: dict[str, Any]) -> dict[str, An
     if turn.get("answer") is None:
         return {"scored": False}
     gold = question["gold"]
-    answer: str = turn["answer"]
+    pieces = split_unverified(turn["answer"])
+    # A flagged figure is scored as a masked one was: a failed figure (from the trace), never a
+    # stated one, so results from before F51 and after it compare.
+    answer = "".join(LEGACY_MASK if flagged else piece for piece, flagged in pieces)
     cited = {c["product_id"] for c in turn["citations"]}
     retrieved = {pid for call in turn["tool_calls"] for pid in call.get("product_ids") or []}
 
@@ -1210,13 +1219,13 @@ def code_metrics(question: dict[str, Any], turn: dict[str, Any]) -> dict[str, An
     # Only the money the shopper wrote: model numbers and sizes in a question are not prices.
     shopper = {_cents(c.value) for c in number_claims(question["question"]) if c.kind == "money"}
 
-    # A figure the store's check masked is a failed price figure, never a missing one: the
-    # trace keeps each masked figure as written.
+    # A figure the store's check flagged (or, before F51, masked) is a failed price figure, never
+    # a missing one: the trace keeps each one as written.
     trace = turn.get("trace") or []
     masked = [
         claim
         for record in trace
-        if record.get("type") == "masked"
+        if record.get("type") in ("unverified", "masked")
         for raw in record.get("claims") or []
         for claim in number_claims(raw)
         if claim.kind == "money"
@@ -1257,7 +1266,7 @@ def code_metrics(question: dict[str, Any], turn: dict[str, Any]) -> dict[str, An
         "price_classes": dict(Counter(classes)),
         "price_exact": all(c in PRICE_OK for c in classes),
         "gold_price_stated": gold_price_stated,
-        "masks": answer.count(UNVERIFIED_MARK),
+        "masks": answer.count(LEGACY_MASK),  # flagged figures, or masks in older files
         "tool_calls": sum(tools.values()),
         "tools": dict(tools),
         "steps": sum(1 for r in trace if r.get("type") == "model_call"),
@@ -1299,9 +1308,11 @@ something is supported when the turn's searches for it came back without it. Sta
 how the store works (what its two catalogs are in general terms, the Partners button, the cart, \
 that prices are listings from their year, what the assistant searched) and general advice that \
 asserts no product fact are not claims; what the catalogs hold (that the store carries a kind \
-of product, or how many) is a claim. The mark "[number not verified]" is the store's own check \
-hiding a figure it could not verify: it is not a claim. Use only the sources, never your own \
-knowledge: a claim that is true in the world but missing from the sources is unsupported. A \
+of product, or how many) is a claim. A figure followed by "[not verified]" is one the store's \
+own check could not verify; the shopper sees it with that warning, and it is a claim like any \
+other. (In older answers the mark "[number not verified]" stands in place of such a figure: it is \
+not a claim.) Use only the sources, never your own knowledge: a claim that is true in the world \
+but missing from the sources is unsupported. A \
 source marked "(output left out ...)" or "(output not captured)" was not shown to you: a claim \
 that may rest on it is not unsupported, and the reason says so. List every unsupported claim, \
 quoted or closely paraphrased, in unsupported_claims. pass: none. fail: one or more.
@@ -1421,6 +1432,14 @@ NOT_CAPTURED = "(output not captured)"
 LEFT_OUT = "(output left out: the sources passed the judge's size limit)"
 
 
+def readable_answer(answer: str) -> str:
+    """The answer as the judge reads it: each flagged figure followed by `FLAG_NOTE`, as the
+    shopper sees it followed by its warning."""
+    return "".join(
+        piece + FLAG_NOTE if flagged else piece for piece, flagged in split_unverified(answer)
+    )
+
+
 def judge_envelope(question: dict[str, Any], turn: dict[str, Any], today: date) -> str:
     """The judge's user message: the question, the answer, the sources and the reference."""
     sources, used = [], 0
@@ -1439,7 +1458,7 @@ def judge_envelope(question: dict[str, Any], turn: dict[str, Any], today: date) 
         "answered_on": today.isoformat(),
         "question": question["question"],
         "photo_attached": bool(question.get("photo")),
-        "answer": turn["answer"],
+        "answer": readable_answer(turn["answer"]),
         "cited_products": [
             {k: c.get(k) for k in ("product_id", "catalog", "title", "price_low", "price_high")}
             for c in turn["citations"]

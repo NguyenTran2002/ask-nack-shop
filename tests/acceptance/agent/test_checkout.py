@@ -4,7 +4,6 @@ Typed turns offer the cart tools too, with no turn note."""
 
 from datetime import UTC, datetime
 
-from nackshop.agent.checks import UNVERIFIED_MARK
 from nackshop.agent.loop import run_turn
 from nackshop.agent.prompts import (
     CHECKOUT_NOTE,
@@ -16,6 +15,7 @@ from nackshop.agent.state import ConversationState
 from nackshop.agent.tools import TOOL_NAMES
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage, MessageKind
+from nackshop.contracts.events import UNVERIFIED_OPEN
 from nackshop.contracts.partners import PartnerReport
 from nackshop.testing.llm import ScriptedReply
 from nackshop.testing.partners import fixture_partner_products
@@ -90,7 +90,7 @@ def test_checkout_turn_adds_the_favoured_product_and_quotes_the_total():
     assert first[0]["content"].endswith(CHECKOUT_NOTE)
     assert first[-1]["content"] == "(The shopper pressed Checkout.)"
     assert tool_names(kit.llm.requests[0]) == set(TOOL_NAMES) - {"ask_partners"}
-    assert types(events).count("cart") == 1 and UNVERIFIED_MARK not in text_of(events)
+    assert types(events).count("cart") == 1 and UNVERIFIED_OPEN not in text_of(events)
     assert next(e for e in events if e.type == "citation").card.price_low == 33.81
     assert verify(kit, events).cart.subtotal == 33.81 and len(kit.llm.requests) == 3
     assert trace[0] == {"type": "turn", "kind": "checkout"}
@@ -138,7 +138,7 @@ def test_checkout_adds_a_partner_product_from_the_state():
         42.0,
         "Skate Supply Co",
     )
-    assert UNVERIFIED_MARK not in text_of(events)
+    assert UNVERIFIED_OPEN not in text_of(events)
     after = verify(kit, events)
     assert after.cart == cart and after.partner_reports == state.partner_reports
 
