@@ -67,7 +67,7 @@ def test_chat_streams_an_answer_and_a_state(serve):
     state = api.kit.services.signer.verify_state(events[1].state, max_bytes=10**6)
     assert not state.partners_on
     [doc] = api.traces.docs
-    assert doc["_id"] == events[-1].trace_id and doc["kind"] == "chat"
+    assert doc["_id"] == events[-1].trace_id and doc["kind"] == "chat" and doc["turn"] == "text"
 
 
 def test_state_round_trips_across_turns(serve):

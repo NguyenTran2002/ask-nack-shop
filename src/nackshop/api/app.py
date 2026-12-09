@@ -112,10 +112,11 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
 
     1. 413 `too_long`: the last typed user message (a pressed button is blank, and must not hide
        the question before it), the number of messages or their total length.
-    2. 400 `bad_request`: `/api/chat` must end with the shopper's message, and the last user
-       message must have words or a photo. `/api/partners` must end with the Partners press, and
-       the last typed user message must have words, or a photo must come with the request (the
-       search is for that message, or for the photo).
+    2. 400 `bad_request`: `/api/chat` must end with a user message that is typed or a Checkout
+       press: a typed one has words or a photo, a Checkout press comes without a photo, and a
+       Partners press is refused (it belongs to `/api/partners`). `/api/partners` must end with
+       the Partners press, and the last typed user message must have words, or a photo must come
+       with the request (the search is for that message, or for the photo).
     3. 429 `rate_limited`, per client IP.
     4. 503 `budget_exhausted`, naming the longest period whose budget is spent.
     5. 400 `bad_state`: the state token doesn't verify. No token is a fresh conversation.
@@ -128,7 +129,6 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
         nack: NackState = request.app.state.nack
         settings = nack.settings
         messages = body.messages
-        last_user = next((m for m in reversed(messages) if m.role == "user"), None)
         last_typed = next(
             (m for m in reversed(messages) if m.role == "user" and m.kind == "text"), None
         )
@@ -142,10 +142,13 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
             asks = last_typed is not None and bool(last_typed.content.strip())
             bad = messages[-1].kind != "partners" or not (asks or body.photo is not None)
         else:
+            last = messages[-1] if messages else None
             bad = (
-                last_user is None
-                or messages[-1].role != "user"
-                or (not last_user.content.strip() and body.photo is None)
+                last is None
+                or last.role != "user"
+                or last.kind == "partners"
+                or (last.kind == "checkout" and body.photo is not None)
+                or (last.kind == "text" and not last.content.strip() and body.photo is None)
             )
         if bad:
             raise ApiError(400, "bad_request")
@@ -337,6 +340,7 @@ def _stream(
             "_id": admitted.trace_id,
             "conversation_id": admitted.state.conversation_id,
             "kind": kind,
+            "turn": admitted.messages[-1].kind,
             "created_at": created_at,
             "latency_s": round(time.monotonic() - started, 3),
             "model": nack.settings.agent_model,
