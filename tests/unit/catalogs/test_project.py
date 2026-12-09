@@ -333,3 +333,10 @@ def test_range_spellings(text):
     price = parse_price(text)
 
     assert price is not None and price.low <= price.high
+
+
+@pytest.mark.parametrize("invisible", ["​", "‌", "‍", "‎", "‏", "⁠", "­", "﻿"])
+def test_invisible_characters_are_removed(invisible):
+    assert clean_text(f"Model{invisible} 4125") == "Model 4125"
+    assert clean_text(f"{invisible}Toy") == "Toy"
+    assert clean_text(f"Mo{invisible}del") == "Model"

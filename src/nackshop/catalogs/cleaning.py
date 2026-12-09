@@ -9,7 +9,9 @@ import re
 
 from nackshop.contracts.products import Age
 
-_ZERO_WIDTH = re.compile("[​‌‍﻿]")
+# Invisible characters that are never part of a product's wording: zero-width space, non-joiner,
+# joiner, left-to-right and right-to-left marks, word joiner, soft hyphen, byte-order mark.
+_ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u200e\u200f\u2060\u00ad\ufeff]")
 _SPACES = re.compile(r"\s+")
 _BULLET_SEPARATOR = re.compile(r"\s*\|\s*")
 

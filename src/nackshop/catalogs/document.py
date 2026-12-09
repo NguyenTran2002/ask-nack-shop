@@ -8,8 +8,9 @@ so no line ever says "nan" or "None". A price carries its listing year, and a co
 label that says a model judged it from the photo.
 """
 
+import re
 from collections.abc import Sequence
-from typing import Literal
+from typing import Literal, get_args
 
 from nackshop.catalogs.cleaning import clean_text
 from nackshop.contracts.colors import COLOR_PROVENANCE, ColorRecord
@@ -33,6 +34,26 @@ _ORDER: tuple[DocField, ...] = (
     "description",
     "specs",
 )
+
+
+# The 2020 specs carry an `ASIN:` line that names a different product than the listing's own URL
+# in 107 rows. The document rewrites it to the record's own id (the record's `specs` stays
+# verbatim), so a specs variant never sends a search, or the model, to the wrong product, and an
+# exact-ASIN search still finds the right one.
+_ASIN_SEGMENT = re.compile(r"ASIN\s*:", re.IGNORECASE)
+_SEGMENT_SEPARATOR = re.compile(r"\s*\|\s*")
+
+
+def _specs_text(record: ProductRecord) -> str | None:
+    text = clean_text(record.specs)
+    if text is None:
+        return None
+    parts = [
+        f"ASIN: {record.id}" if _ASIN_SEGMENT.match(part) else part
+        for part in _SEGMENT_SEPARATOR.split(text)
+        if part
+    ]
+    return " | ".join(parts) or None
 
 
 def _money(amount: float) -> str:
@@ -104,7 +125,7 @@ def _field_text(record: ProductRecord, color: ColorRecord | None, field: DocFiel
             description = clean_text(record.description)
             return f"Description: {description}" if description else None
         case "specs":
-            specs = clean_text(record.specs)
+            specs = _specs_text(record)
             return f"Specs: {specs}" if specs else None
 
 
@@ -116,13 +137,16 @@ def render_document(
     """The record's document with the chosen `fields`: same input, same text; a field the record
     lacks is left out (never "nan" or "None"); a price is shown with its listing year.
 
-    Raises ValueError for another product's color row.
+    Raises ValueError for another product's color row or a field name that is not a `DocField`
+    (so a typo such as "colour" can't silently drop a field).
 
     Acceptance test: tests/acceptance/catalogs/test_document.py.
     """
     if color is not None and color.product_id != record.id:
         raise ValueError(f"color row is for {color.product_id}, not {record.id}")
     wanted = set(fields)
+    if unknown := sorted(wanted - set(get_args(DocField))):
+        raise ValueError(f"unknown document field(s): {', '.join(map(repr, unknown))}")
     wanted.add("title")  # every document starts with the title, whatever the choice
     lines = [_field_text(record, color, field) for field in _ORDER if field in wanted]
     return "\n".join(line for line in lines if line)

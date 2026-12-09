@@ -140,3 +140,29 @@ def test_text_is_one_line_per_field():
     lines = render_document(messy, None, ("title", "about")).split("\n")
 
     assert lines == ["Wooden Rings", "About: Line one line two here"]
+
+
+@pytest.mark.parametrize("fields", [("title", "colour"), ("Title",), ("title", "category", "")])
+def test_an_unknown_field_name_is_refused(fields):
+    with pytest.raises(ValueError, match="unknown document field"):
+        render_document(RECORD, COLOR, fields)
+
+
+def test_the_documents_asin_line_always_names_the_record_itself():
+    wrong = RECORD.model_copy(
+        update={"specs": "ProductDimensions:9x1x2inches|ASIN:B0WRONG000|Itemmodelnumber:7"}
+    )
+
+    text = render_document(wrong, None, ("title", "specs"))
+
+    assert text.split("\n")[1] == (
+        "Specs: ProductDimensions:9x1x2inches | ASIN: B0TESTFULL | Itemmodelnumber:7"
+    )
+    assert "B0WRONG000" not in text
+    assert wrong.specs is not None and "B0WRONG000" in wrong.specs  # the record is untouched
+
+
+def test_specs_without_an_asin_line_are_left_alone():
+    assert render_document(RECORD, None, ("title", "specs")).endswith(
+        "Specs: ProductDimensions: 6 x 6 x 8 inches"
+    )

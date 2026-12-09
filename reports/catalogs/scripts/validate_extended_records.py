@@ -1,4 +1,4 @@
-"""Build all 75,000 real 2023 records and check them; write reports/catalogs/2023-notes.md.
+"""Build all 75,000 real 2023 records and check them; write reports/catalogs/2023-data-quality.md.
 
 Run: uv run python reports/catalogs/scripts/validate_extended_records.py
 """
