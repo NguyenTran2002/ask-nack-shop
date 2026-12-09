@@ -1,20 +1,19 @@
 // Partner offers, the body of the sheet's partner panel (styles/sheet.css; mockup markup 441–465, CSS 179–193): what
 // NACK's partner search understood it was looking for, then each partner product with its photo, its title, how many
 // merchants offer it, the spread of their prices on a short rule (three offers or more), and the offers themselves,
-// cheapest first. Each offer is a link to its merchant (new tab), its price "today", its condition and the fields
-// Shopify marks as inferred. The provenance line (`PartnerOffersFoot`) sits under the scrolling body, at the sheet's
-// foot. Everything here came from merchants: it is shown as plain text, and an offer's URL becomes a link only if it is
-// http or https.
+// cheapest first. Each offer is a link to its merchant (new tab), its price, its condition and the fields Shopify marks
+// as inferred. Where the offers came from (Shopify's catalog) is the product detail view's to say, not the list's.
+// Everything here came from merchants: it is shown as plain text, and an offer's URL becomes a link only if it is http
+// or https.
 import { useId } from "react";
 import type { PartnerOffer, PartnerProduct, SignedPartnerReport } from "../api/types";
 import { conditionLabel, formatMoney, safeHref } from "../format";
-import "../styles/tag.css"; // .year and .inferred, shared with the tags
+import "../styles/tag.css"; // .inferred, shared with the tags
 import "../styles/sheet.css";
 import { ExternalIcon } from "./Icons";
 import { ProductPhoto } from "./ProductPhoto";
 
-const FOOT = "Found through Shopify’s catalog. Prices are today’s; nothing is bought here.";
-const NO_MATCH = "No partner merchant had a match today.";
+const NO_MATCH = "No partner merchant had a match.";
 const LEAD_IN = "Searched partner merchants for";
 /** Two offers read well enough as two lines; the rule earns its place from three. */
 const RANGE_FROM = 3;
@@ -24,7 +23,7 @@ const TRACK_SPAN = 92;
 
 /** "2 merchants" or "1 merchant", plus ", new" when every offer is new. */
 function offersSummary(offers: PartnerOffer[]): string {
-  if (offers.length === 0) return "No offers today";
+  if (offers.length === 0) return "No offers";
   const merchants = new Set(offers.map((o) => o.merchant)).size;
   const count = merchants === 1 ? "1 merchant" : `${merchants} merchants`;
   return offers.every((o) => o.condition === "new") ? `${count}, new` : count;
@@ -75,7 +74,6 @@ function Offer({ offer }: { offer: PartnerOffer }) {
       <Merchant offer={offer} />
       <span className="o-cost">
         <span className="o-price">{formatMoney(offer.price, offer.currency)}</span>
-        <span className="year">today</span>
       </span>
       {(condition || inferred) && (
         <span className="o-meta">
@@ -132,9 +130,4 @@ export function PartnerOffers({ report }: { report: SignedPartnerReport }) {
       {records.map((record, i) => <OfferGroup key={`${i}-${record.partner_id}`} record={record} titleId={`${id}-product-${i}`} />)}
     </>
   );
-}
-
-/** Where the offers came from: the partner panel's foot, under its scrolling body. */
-export function PartnerOffersFoot() {
-  return <p className="sheet-foot">{FOOT}</p>;
 }

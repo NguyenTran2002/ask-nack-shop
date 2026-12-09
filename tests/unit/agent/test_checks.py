@@ -7,9 +7,11 @@ from nackshop.agent.checks import (
     CheckResult,
     DraftAnswer,
     NumberPool,
+    attributed_prices,
     check_answer,
     evidence_numbers,
     finalize,
+    named_products,
     number_claims,
     parse_answer,
     repair_note,
@@ -707,3 +709,571 @@ def test_partner_prose_is_skipped_when_the_shopper_names_partners():
     ):
         assert _partner(flagged, partners_suggestable=True, shopper_text=asked).ok
     assert not _partner(flagged, partners_suggestable=True, shopper_text="Do you sell jetpacks?").ok
+
+
+# --- an answer that names products cites them --------------------------------------------------
+
+# The saved case (Dec 9, 12:56): "I'm looking for an electric tooth brush that will last more than
+# just a few days". Three searches (two of the project catalog, one of the extended range) and
+# one get_products of four; the answer named three products with prices and cited none, so the
+# shopper saw no cards. These are the turn's observed products, their titles and prices as the
+# records give them.
+UNCITED_QUESTION = (
+    "I'm looking for an electric tooth brush that will last more than just a few days"
+)
+UNCITED_OBSERVED = {
+    "project-2020": {
+        "B00ZPS8YEG": ("Brush Buddies Shopkins Brite Beatz Toothbrush", 8.54),
+        "B00BHHLQ5I": ("Dynamite 1200mAh 7.2V NiMH Battery Long with EC3: Minis, DYN1473", 18.99),
+        "B07L76SGH4": (
+            "Henoh Electric Scooter, 8.5 inch Tire 20 Miles Long-Range PANASONIC Battery, Up to "
+            "22 MPH, Easy Fold and Carry Design, Ultra-Lightweight Aluminum Alloy",
+            89.99,
+        ),
+        "B000XFERPG": ("Spektrum 6.0V NiMh 2700mAh Receiver Pack", 9.99),
+        "B002IPGW4S": ("Power Wheels Toddler 6-Volt Rechargeable Replacement Battery", 32.69),
+        "B0051VV3BS": ("Hitec RCD 44154 EH Battery Balancer Adapter for X4 Charger", 8.66),
+        "B004YNQXFK": (
+            "Venom 25C 2S 4100mAh 7.4V Hard Case LiPo Battery with Universal Plug 2.0 (Traxxas / "
+            "Deans / EC3)",
+            44.99,
+        ),
+        "B001GIQVRG": (
+            "Brilliant Baby’s 1st Toothbrush Teether - Premium Silicone First Toothbrush for "
+            "Babies and Toddlers - Kids Love Them, Blue, 1 Count",
+            7.86,
+        ),
+        "B00CCQ5NX4": ("Bright Starts Vibrations Teether, (Style may vary)", 6.92),
+        "B0752YJF1X": (
+            "oogaa Home Octopus Teether Easy Clean, Baby Safe High-Grade Silicone, Green",
+            8.99,
+        ),
+        "B07M7D6PY3": (
+            "Itzy Ritzy Teething Ball & Training Toothbrush – Silicone, BPA-Free Bitzy Biter "
+            "Lemon-Shaped Teething Ball Featuring Multiple Textures to Soothe Gums",
+            13.50,
+        ),
+        "B000Z9449Y": ("Case-Soap - 1 - each (Assorted Colors)", 6.99),
+        "B019EGMUOY": (
+            "Bumkins Silicone Teether, Textured, Soft, Flexible, Bacteria Resistant – Whale",
+            6.95,
+        ),
+        "B0752QVJ9V": ("Oli & Carol Origami Boat, Mint", 16.92),
+    },
+    "extended-2023": {
+        "B0C6J63P1M": (
+            "Philips One by Sonicare Rechargeable Toothbrush, Shadow Black, HY1200/06",
+            29.96,
+        ),
+        "B0BXRB6QC1": (
+            "Oral-B 7500 Electric Toothbrush with Replacement Brush Heads and Travel Case, "
+            "Rose Gold",
+            134.94,
+        ),
+        "B08L7K1GY7": (
+            "kingheroes Electric Toothbrush Set, Sonic Toothbrush with 4 Modes, 42000 VPM Motor, "
+            "One Charge for 60 Days, Comes with 8 Brush Heads & Travel Case (White)",
+            16.99,
+        ),
+        "B0C7JVZW98": (
+            "7AM2M Sonic Electric Toothbrush with 6 Brush Heads for Adults Kids, One Charge for "
+            "100 Days, IPX7 Waterproof, 5 Modes with 2 Minutes Build in Smart Timer,Electric "
+            "Toothbrushes(Midnight Black)",
+            23.99,
+        ),
+        "B00F9X34XS": (
+            "Electric Toothbrush, Oral-B 7000 SmartSeries Black Electronic Power Rechargeable "
+            "Toothbrush with Bluetooth Connectivity Powered by Braun , 8 Piece Set",
+            218.49,
+        ),
+        "B083FWP5FK": (
+            "Philips Sonicare DailyClean 1100 Rechargeable Electric Power Toothbrush, White, "
+            "HX3411/04",
+            28.5,
+        ),
+        "B0BJ24P169": (
+            "Oral-B Genius X Limited, Electric Toothbrush with Artificial Intelligence, "
+            "Rechargeable Toothbrush (1) Replacement Brush Head, Travel Case, White",
+            199.99,
+        ),
+        "B08BJSKWT2": (
+            "Philips Sonicare ProtectiveClean 5100 Gum Health, Rechargeable Electric Power "
+            "Toothbrush, Black, HX6850/60",
+            89.96,
+        ),
+    },
+}
+UNCITED_ANSWER = (
+    "Found some good ones with long battery life, all from our extended range:\n\n"
+    "- **7AM2M Sonic Electric Toothbrush** – $23.99 (2023 listing). One charge reportedly lasts up "
+    "to 100 days of normal use (the listing says 90–100 days), it's IPX7 waterproof, has 5 modes "
+    "and a 2-minute timer, and comes with 6 replacement heads (~18 months' worth) plus a 1-year "
+    "warranty per the listing. Rated 4.4 from ~19,300 ratings.\n"
+    "- **kingheroes Sonic Electric Toothbrush Set** – $16.99 (2023 listing). The listing claims "
+    "42,000 vibrations per minute, 4 modes, roughly 2 months on one charge, and includes 8 brush "
+    "heads and a travel case. Rated 4.4 from ~6,000 ratings.\n"
+    "- **Philips One by Sonicare** – $29.96 (2023 listing). A slimmer, travel-friendly option "
+    "with up to 30 days of battery life, a 2-minute timer and its own USB charger. Rated 4.5 from "
+    "~22,800 ratings.\n\n"
+    "If long time between charges is what matters most, the 7AM2M is the standout — 90+ days per "
+    "charge beats everything else here. And since you mentioned lasting beyond a few days rather "
+    "than just the battery: the 7AM2M's six spare heads also cover about 18 months of brushing, "
+    "so you won't be out of usable parts anytime soon."
+)
+NAMED_IN_ORDER = ["B0C7JVZW98", "B08L7K1GY7", "B0C6J63P1M"]
+
+
+def uncited_cards() -> dict[str, ProductCard]:
+    return {
+        product_id: ProductCard(
+            product_id=product_id,
+            source=catalog,
+            title=title,
+            price_low=price,
+            price_high=price,
+            listed_year=2020 if catalog == "project-2020" else 2023,
+        )
+        for catalog, products in UNCITED_OBSERVED.items()
+        for product_id, (title, price) in products.items()
+    }
+
+
+def uncited_check(text: str, **kwargs) -> tuple[DraftAnswer, CheckResult]:
+    cards = uncited_cards()
+    citable = {product_id: card.source for product_id, card in cards.items()}
+    pool = NumberPool()
+    pool.add_text(" ".join(f"{card.price_low}" for card in cards.values()))
+    pool.add_text("ratings 4.4, 4.4 and 4.5")  # the three records' ratings
+    draft = parse_answer(text)
+    kwargs.setdefault("shopper_text", UNCITED_QUESTION)
+    return draft, check_answer(draft, pool, citable, observed=cards, **kwargs)
+
+
+def test_the_saved_uncited_answer_fails_and_names_the_three_products_it_recommends():
+    draft, result = uncited_check(UNCITED_ANSWER)
+    assert not result.ok and result.unverified == [] and result.bad_citations == []
+    assert result.uncited == NAMED_IN_ORDER and result.named == NAMED_IN_ORDER
+    # Read with get_products but never named: never flagged, never cited.
+    assert "B08BJSKWT2" not in result.uncited
+    note = repair_note(result, uncited_cards())
+    assert "cites none of them" in note and "<sources>ID, ID</sources>" in note
+    assert 'B0C7JVZW98 ("7AM2M Sonic Electric Toothbrush with 6 Brush Heads for' in note
+    assert 'B0C6J63P1M ("Philips One by Sonicare Rechargeable Toothbrush, Shadow' in note
+    assert "end with an empty <sources></sources>" in note and "keep it as it is" not in note
+    assert note.endswith("in the same format.")
+
+
+def test_the_same_answer_with_its_sources_passes():
+    _, result = uncited_check(f"{UNCITED_ANSWER}\n<sources>{', '.join(NAMED_IN_ORDER)}</sources>")
+    assert result.ok and result.uncited == [] and result.named == []
+    # One valid citation is enough: the rule is about an answer that cites nothing.
+    _, partly = uncited_check(f"{UNCITED_ANSWER}\n<sources>B0C6J63P1M</sources>")
+    assert partly.ok
+
+
+def test_an_answer_still_citing_nothing_gets_citations_for_what_it_clearly_names():
+    draft, result = uncited_check(UNCITED_ANSWER)
+    cards = uncited_cards()
+    citable = {product_id: card.source for product_id, card in cards.items()}
+    final = finalize(draft, result, citable, partners_on=False, cards=cards)
+    assert [c.product_id for c in final.citations] == NAMED_IN_ORDER
+    assert final.attached == NAMED_IN_ORDER and final.dropped == []
+    assert all(
+        c.card == cards[c.product_id] and c.catalog == "extended-2023" for c in final.citations
+    )
+
+
+def test_code_never_adds_a_citation_to_an_answer_that_cites_something():
+    draft, result = uncited_check(f"{UNCITED_ANSWER}\n<sources>B0C6J63P1M</sources>")
+    cards = uncited_cards()
+    citable = {product_id: card.source for product_id, card in cards.items()}
+    final = finalize(draft, result, citable, partners_on=False, cards=cards)
+    assert [c.product_id for c in final.citations] == ["B0C6J63P1M"] and final.attached == []
+
+
+@pytest.mark.parametrize(
+    ("text", "clear", "mentioned"),
+    [
+        # Name and price in one sentence: a title word no other observed title has, and its price.
+        ("The DailyClean 1100 is $28.50.", ["B083FWP5FK"], ["B083FWP5FK"]),
+        ("Our Oral-B 7500 Electric Toothbrush is $134.94.", ["B0BXRB6QC1"], ["B0BXRB6QC1"]),
+        # The start of a title, written as a name, that no other title has.
+        ("Brush Buddies Shopkins Brite Beatz Toothbrush is fun.", ["B00ZPS8YEG"], ["B00ZPS8YEG"]),
+        # A price alone, or a model code alone, may name a product: a repair, never a citation.
+        ("The cheapest is $16.99.", [], ["B08L7K1GY7"]),
+        ("Try the 7AM2M.", [], ["B0C7JVZW98"]),
+        # A title run that isn't the title's start ("Sonic Electric Toothbrush" of the 7AM2M).
+        ("A Sonic Electric Toothbrush lasts.", [], ["B0C7JVZW98"]),
+        # A run several titles share ("Philips Sonicare"), lowercase prose, and the absence of a
+        # product: none names one.
+        ("The Philips Sonicare line is popular.", [], []),
+        ("a long battery life and a travel case", [], []),
+        ("For long battery life, look at **Long Battery Life** models.", [], []),
+        ("We don't carry the Brush Buddies Shopkins Toothbrush.", [], ["B00ZPS8YEG"]),
+        ("We don't carry anything like that.", [], []),
+    ],
+)
+def test_named_products_prefers_precision(text, clear, mentioned):
+    found = named_products(text, uncited_cards(), shopper_text=UNCITED_QUESTION)
+    assert (found.clear, found.mentioned) == (clear, mentioned)
+
+
+def test_the_shoppers_own_words_never_name_a_product():
+    # "Do you sell the PlayStation 5 console?" with only accessories observed: the answer
+    # repeating the shopper's words names no listing.
+    cards = {
+        "B0TESTPS51": ProductCard(
+            product_id="B0TESTPS51",
+            source="extended-2023",
+            title="PlayStation 5 Console Cover, Dust Proof",
+            price_low=12.99,
+            price_high=12.99,
+            listed_year=2023,
+        )
+    }
+    asked = "Do you sell the PlayStation 5 Console?"
+    found = named_products("We don't carry the PlayStation 5 Console.", cards, shopper_text=asked)
+    assert found.clear == [] and found.mentioned == []
+    named = named_products(
+        "We don't carry it, but the PlayStation 5 Console Cover is $12.99.",
+        cards,
+        shopper_text=asked,
+    )
+    assert named.clear == ["B0TESTPS51"]
+
+
+def test_no_observed_products_or_none_named_passes():
+    draft = parse_answer("Flow is an online store.")
+    assert check_answer(draft, NumberPool(), {}, observed={}).ok
+    assert check_answer(draft, NumberPool(), {}, observed=uncited_cards()).ok
+    # Without `observed` the rule checks nothing (callers that don't pass it).
+    _, result = uncited_check(UNCITED_ANSWER)
+    plain = check_answer(parse_answer(UNCITED_ANSWER), NumberPool(), {})
+    assert result.uncited and plain.uncited == [] and plain.named == []
+
+
+# The baby-bottle test (Dec 9, the lead's session): the answer offers the right nipple (Level 2,
+# narrow) and rules out another (Level 4, wide-neck, 9m+). A product mentioned only to rule it out
+# gets no card, so code must never cite it.
+BOTTLE_QUESTION = (
+    "He's 3 months and fussing at his bottle. The flow seems too slow. What do I need?"
+)
+BOTTLE_OBSERVED = {
+    "B0C66LKVB9": (
+        "Dr. Brown’s Natural Flow Level 2 Narrow Baby Bottle Silicone Nipple, Medium Flow, 3m+, "
+        "100% Silicone Bottle Nipple, 6 Count (Pack of 1)",
+        10.99,
+    ),
+    "B0C4X2MTV4": (
+        "Dr. Brown’s Natural Flow Level 4 Wide-Neck Baby Bottle Silicone Nipple, Fast Flow, 9m+, "
+        "100% Silicone Bottle Nipple, 6 Pack",
+        14.49,
+    ),
+    "B0BZXB1CK6": (
+        "MAM Bottle Nipples Slow Flow Nipple Level 1, for Newborns and Older, SkinSoft Silicone "
+        "Nipples for Baby Bottles, Fits All MAM Bottles, 2 Pack",
+        6.16,
+    ),
+    "B0C7SJXPFY": (
+        "Philips AVENT Natural Response Baby Bottle Nipples Flow 2, 0M+, 4pk, SCY962/04",
+        11.89,
+    ),
+    "B00DHC57CO": (
+        "Philips Avent Natural Baby Bottle Fast Flow Nipple, 6M+, Flow 4, SCF654/43, (Pack of 4)",
+        18.99,
+    ),
+    "B0044XE67W": ("Philips AVENT BPA Free Classic Fast Flow Nipple, 2-Pack", 12.87),
+}
+# Run A5's answer as the shopper saw it (it cited both; here it cites nothing, as after a failed
+# repair).
+BOTTLE_A5 = (
+    "The photo shows four Dr. Brown's Natural Flow bottles — matching nipples are our best bet "
+    "here, and we carry those in our extended range. Since he's 3 months, the Dr. Brown's Level 2 "
+    "Medium Flow nipple ($10.99, 2023 listing) is the one whose suggested age starts right around "
+    "where he is — its listing notes each level keeps a consistent flow rate so babies feed at "
+    "their own pace, and adds that \"baby's preferred flow rate may vary.\" It's soft 100% "
+    "silicone, BPA free, and fits all Dr. Brown's narrow bottles.\n\n"
+    "One caution: the Dr. Brown's Level 4 Fast Flow nipples ($14.49, 2023 listing) are suggested "
+    "for 9 months+, and they fit only Options+ wide-neck bottles — likely both too big for him "
+    "now. I can't tell the exact bottle model from the photo, so double-check whether yours is a "
+    "narrow or wide-neck bottle before ordering.\n\n"
+    "Both are from our extended range, if you'd like me to add either to your cart."
+)
+# Run A1's rule-out: "I'd skip ...".
+BOTTLE_A1 = (
+    "That photo looks like Dr. Brown's Natural Flow bottles with the internal-vent system — and "
+    "good news: the very next step up exists for exactly this age. We don't carry replacement "
+    "nipples ourselves, but our extended range has Dr. Brown's **Level 2 Narrow Nipple, Medium "
+    "Flow** ($10.99, 2023 listing) — it fits all Dr. Brown's narrow bottles.\n\n"
+    "One caution: I'd skip the faster Dr. Brown's **Level 4 Wide-Neck Fast Flow** nipple we "
+    "found ($14.49) — its listing rates it for 9 months+, likely too much flow for a 3-month-old."
+)
+
+
+def bottle_cards() -> dict[str, ProductCard]:
+    return {
+        product_id: ProductCard(
+            product_id=product_id,
+            source="extended-2023",
+            title=title,
+            price_low=price,
+            price_high=price,
+            listed_year=2023,
+        )
+        for product_id, (title, price) in BOTTLE_OBSERVED.items()
+    }
+
+
+@pytest.mark.parametrize("answer", [BOTTLE_A5, BOTTLE_A1])
+def test_code_never_cites_a_product_the_answer_rules_out(answer):
+    cards = bottle_cards()
+    citable = {product_id: card.source for product_id, card in cards.items()}
+    pool = NumberPool()
+    pool.add_text("10.99 14.49 100")
+    draft = parse_answer(answer)
+    result = check_answer(draft, pool, citable, observed=cards, shopper_text=BOTTLE_QUESTION)
+    # Both are named, so the uncited answer goes back once; the repair note lists both and says
+    # to leave out a product mentioned only to rule it out.
+    assert result.uncited == ["B0C66LKVB9", "B0C4X2MTV4"]
+    assert "Leave out a product you mention only to rule it out" in repair_note(result, cards)
+    # If it still cites nothing, code cites only the product the answer offers.
+    assert result.named == ["B0C66LKVB9"]
+    final = finalize(draft, result, citable, partners_on=False, cards=cards)
+    assert [c.product_id for c in final.citations] == ["B0C66LKVB9"] == final.attached
+
+
+def test_without_the_rule_out_the_same_sentence_would_name_the_product():
+    # What the rule-out filter keeps out: the Level 4 sentence names it with its price and a word
+    # only its title has ("wide"), so stated plainly it is named clearly.
+    plain = "The Dr. Brown's Level 4 Fast Flow nipples ($14.49) fit Options+ wide-neck bottles."
+    assert named_products(plain, bottle_cards()).clear == ["B0C4X2MTV4"]
+    # Only the final period changes: "Dr." and "$14.49" keep theirs.
+    for ruled in (
+        f"One caution: {plain}",
+        plain.replace("fit Options+", "fit only Options+"),
+        plain[:-1] + ", so I'd skip them.",
+        plain[:-1] + ", too big a jump for now.",
+    ):
+        found = named_products(ruled, bottle_cards())
+        assert found.clear == [] and found.mentioned == ["B0C4X2MTV4"], ruled
+
+
+def test_each_rule_out_variant_needs_the_filter():
+    # Every variant above still names the Level 4 when the filter finds no rule-out, so each one
+    # tests the filter (a variant that broke the name-and-price match would pass with it off).
+    plain = "The Dr. Brown's Level 4 Fast Flow nipples ($14.49) fit Options+ wide-neck bottles."
+    variants = (
+        f"One caution: {plain}",
+        plain.replace("fit Options+", "fit only Options+"),
+        plain[:-1] + ", so I'd skip them.",
+        plain[:-1] + ", too big a jump for now.",
+    )
+    import nackshop.agent.checks as checks
+
+    real = checks._ruled_out_spans
+    try:
+        checks._ruled_out_spans = lambda text: checks._RuledOut([], [])
+        for variant in variants:
+            assert named_products(variant, bottle_cards()).clear == ["B0C4X2MTV4"], variant
+    finally:
+        checks._ruled_out_spans = real
+
+
+# --- the code fallback never cites a ruled-out product (the review's I1) -------------------------
+
+LEVEL_4 = "The Dr. Brown's Level 4 Wide-Neck nipple ($14.49)"
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        f"{LEVEL_4} is over your budget.",
+        f"{LEVEL_4} is above your $12 budget.",
+        f"{LEVEL_4} is outside your budget.",
+        f"{LEVEL_4} is not a match for narrow bottles.",
+        f"{LEVEL_4} would not suit narrow bottles.",
+        f"{LEVEL_4} wouldn't fit narrow bottles.",
+        f"{LEVEL_4} is meant for older babies, 9 months and up.",
+        f"{LEVEL_4} is for wide-neck bottles only.",
+        f"{LEVEL_4} fits Options+ wide-neck bottles only.",
+        f"{LEVEL_4} may be a bit soon for a 3-month-old.",
+        f"One heads-up: {LEVEL_4} lists 9 months and up.",
+    ],
+)
+def test_more_rule_out_phrasings_keep_code_from_citing(sentence):
+    found = named_products(sentence, bottle_cards(), shopper_text=BOTTLE_QUESTION)
+    assert found.clear == [] and found.mentioned == ["B0C4X2MTV4"]
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        f"{LEVEL_4} fits Options+ wide-neck bottles.",
+        f"{LEVEL_4} is made for babies 9 months and older.",
+        f"{LEVEL_4} is great for travel and only $14.49 here.",
+        f"{LEVEL_4} is the only fast-flow nipple for wide-neck bottles.",
+    ],
+)
+def test_an_offer_with_similar_words_is_still_named(sentence):
+    # Precision first, but not every "only" or "older" rules a product out.
+    assert named_products(sentence, bottle_cards()).clear == ["B0C4X2MTV4"]
+
+
+def test_a_pronoun_led_rule_out_carries_back_to_the_product_named_before_it():
+    text = (
+        "We carry the Dr. Brown's Level 2 Narrow nipple at $10.99, which fits your narrow "
+        "bottles. There's also the Dr. Brown's Level 4 Wide-Neck nipple at $14.49. It is for "
+        "wide-neck bottles, so it would not suit yours."
+    )
+    found = named_products(text, bottle_cards(), shopper_text=BOTTLE_QUESTION)
+    assert found.clear == ["B0C66LKVB9"]
+    assert found.mentioned == ["B0C66LKVB9", "B0C4X2MTV4"]
+
+
+# Round 2's find-01, repeat 1 (Dec 9): the model rightly left the Pet Mazes pad uncited ("so it may
+# feel geared a bit older"). A part of that turn's observed products, their titles and prices as the
+# records give them.
+PAINTS_QUESTION = "Do you have any paints for a 3-year-old for $5 or less?"
+PAINTS_OBSERVED = {
+    "B0044SH6JC": ("Crayola Watercolor, Green Watercolor Refill, 6 Pans", 4.99),
+    "B0044SAUK4": ("Crayola Oval Pans Watercolor Refills, Violet Purple", 4.48),
+    "B0120Z9DDC": (
+        "Melissa & Doug On the Go Water Wow! Pet Mazes Activity Pad (The Original Reusable "
+        "Coloring Book, Refillable Water Pen, Great Gift for Girls and Boys - Best for 3, 4, 5, 6, "
+        "and 7 Year Olds)",
+        4.85,
+    ),
+    "B078XXY69N": (
+        "Melissa & Doug On The Go Water Wow! Adventure Activity Pad (Reusable Water-Reveal "
+        "Coloring Book, Refillable Water Pen, Great Gift for Girls and Boys - Best for 3, 4, 5, 6, "
+        "and 7 Year Olds)",
+        4.99,
+    ),
+    "B009B7M4Q6": (
+        "Melissa & Doug On the Go Color by Numbers Kids' Design Board - Unicorns, Ballet, Kittens, "
+        "and More (Great Gift for Girls and Boys - Best for 5, 6, 7, 8, 9 Year Olds and Up)",
+        4.99,
+    ),
+    "B008OCJC2I": (
+        "PRANG Ready-to-Use Washable Tempera Paint, 32-Ounce Bottle, Green (10904)",
+        4.49,
+    ),
+}
+PAINTS_ANSWER = (
+    "Yes! A few right at that price, and each one states an age starting at 36 months:\n\n"
+    "- **Crayola Watercolor Refill, Green, 6 Pans** – $4.99, non-toxic semimoist pans; the "
+    "listing rates them 36 months–15 years and calls them washable.\n"
+    "- **Crayola Oval Pans Watercolor Refills, Violet Purple** – $4.48, same deal in purple.\n"
+    "- **Melissa & Doug Water Wow! Adventure Activity Pad** – $4.99, a no-mess paint-with-water "
+    "book with reusable pages and a chunky water pen; listed for 36 months–7 years. (Its sister "
+    "pad, Pet Mazes, is $4.85, but its listing says 4–6 years, so it may feel geared a bit "
+    "older.)\n\n"
+    "If you'd rather have classic bottle paint than watercolors or paint books, I can look for "
+    "washable tempera too — just say the word."
+)
+
+
+def test_the_eval_answers_ruled_out_sister_pad_is_never_cited_by_code():
+    cards = {
+        pid: ProductCard(
+            product_id=pid,
+            source="project-2020",
+            title=title,
+            price_low=price,
+            price_high=price,
+            listed_year=2020,
+        )
+        for pid, (title, price) in PAINTS_OBSERVED.items()
+    }
+    found = named_products(PAINTS_ANSWER, cards, shopper_text=PAINTS_QUESTION)
+    assert "B0120Z9DDC" in found.mentioned and "B0120Z9DDC" not in found.clear
+    # The pad it offers is named in the unit before, but the rule-out names its own product.
+    assert found.clear[:2] == ["B0044SH6JC", "B0044SAUK4"]
+
+
+def test_an_empty_sources_block_is_the_model_citing_nothing_on_purpose():
+    empty = parse_answer("We have it.\n<sources></sources>")
+    assert empty.sources_block and empty.cited == [] and empty.text == "We have it."
+    assert not parse_answer("We have it.").sources_block
+    assert parse_answer("We have it.\n<sources>B01MYTOKV8</sources>").sources_block
+    none = parse_answer("We have it.\n<sources>none</sources>")
+    assert none.sources_block and none.cited == [] and none.text == "We have it."
+
+
+def test_code_cites_nothing_after_an_empty_sources_block():
+    # The heuristic sees no rule-out in "its listing says 9 months and up", so only the model's
+    # empty block keeps the Level 4 card off an answer that offers nothing.
+    cards = bottle_cards()
+    citable = {product_id: card.source for product_id, card in cards.items()}
+    pool = NumberPool()
+    pool.add_text("14.49 9")
+    text = (
+        "The Dr. Brown's Level 4 Wide-Neck nipple is $14.49, and its listing says 9 months and up."
+    )
+    assert named_products(text, cards).clear == ["B0C4X2MTV4"]
+    for raw, attached in (
+        (text, ["B0C4X2MTV4"]),  # no block: a format failure, as in the 12:56 case
+        (f"{text}\n<sources></sources>", []),
+        (f"{text}\n<sources>none</sources>", []),
+    ):
+        draft = parse_answer(raw)
+        result = check_answer(draft, pool, citable, observed=cards, shopper_text=BOTTLE_QUESTION)
+        assert result.uncited == ["B0C4X2MTV4"] and result.bad_citations == []
+        final = finalize(draft, result, citable, partners_on=False, cards=cards)
+        assert final.attached == attached
+        assert [c.product_id for c in final.citations] == attached
+
+
+# --- name and price needs a price only one product has (the review's I2) -------------------------
+
+BATH = {
+    "B0000000A1": ("Zest Rubber Duck Bath Toy", 9.99),
+    "B0000000B2": ("Munchkin Floating Boat Bath Toy for Toddlers", 9.99),
+}
+
+
+def bath_cards(prices: dict[str, float] | None = None) -> dict[str, ProductCard]:
+    return {
+        pid: ProductCard(
+            product_id=pid,
+            source="project-2020",
+            title=title,
+            price_low=(prices or {}).get(pid, price),
+            price_high=(prices or {}).get(pid, price),
+            listed_year=2020,
+        )
+        for pid, (title, price) in BATH.items()
+    }
+
+
+def test_a_shared_price_names_neither_product_by_a_word_alone():
+    cards = bath_cards()
+    # "toddlers" is a word only the boat's title has, and $9.99 is its price too: the boat is
+    # still not named. The duck is, by the start of its title.
+    found = named_products(
+        "For toddlers, the Zest Rubber Duck at $9.99 is a classic.", cards, shopper_text="bath toy"
+    )
+    assert found.clear == ["B0000000A1"]
+    vague = named_products("The duck at $9.99 floats well, and toddlers love it.", cards)
+    assert vague.clear == [] and vague.mentioned == ["B0000000A1", "B0000000B2"]
+    # With a price only the duck has, a word of its title is enough.
+    alone = named_products("The duck at $9.99 floats well.", bath_cards({"B0000000B2": 12.99}))
+    assert alone.clear == ["B0000000A1"]
+
+
+def test_attributed_prices_reads_whose_price_each_figure_is():
+    cards = bath_cards({"B0000000B2": 12.99})
+    text = (
+        "The Zest Rubber Duck is $9.99, and the Munchkin boat is $12.99. The duck I'd skip at "
+        "$9.99. Something else is $12.99."
+    )
+    got = [(c.raw, named) for c, named in attributed_prices(text, cards)]
+    assert got == [
+        ("$9.99", ["B0000000A1"]),
+        ("$12.99", ["B0000000B2"]),
+        ("$9.99", ["B0000000A1"]),  # a rule-out still says whose price it is
+        ("$12.99", []),  # no product named in its sentence
+    ]
+    # A misattribution: the boat's price said of the duck names no product it belongs to.
+    wrong = attributed_prices("The Zest Rubber Duck is $12.99.", cards)
+    assert [(c.raw, named) for c, named in wrong] == [("$12.99", [])]

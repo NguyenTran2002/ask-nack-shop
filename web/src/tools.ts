@@ -51,16 +51,10 @@ const text = (value: unknown): string | null => {
   return t === "" ? null : t;
 };
 
-/** A search's slip: its query (spaces tidied), whether it searched by the shopper's photo, and whether it searched the
- *  2023 range. */
-export function searchSlip(args: Record<string, unknown>): { text: string | null; photo: boolean; range: boolean } {
-  const filters = args.filters;
-  const catalogs = filters !== null && typeof filters === "object" ? (filters as Record<string, unknown>).catalogs : undefined;
-  return {
-    text: text(args.text),
-    photo: args.use_shopper_photo === true,
-    range: Array.isArray(catalogs) && catalogs.includes("extended-2023"),
-  };
+/** A search's slip: its query (spaces tidied) and whether it searched by the shopper's photo. Which part of the catalog
+ *  it searched stays off the slip: to the shopper, it is all simply the store. */
+export function searchSlip(args: Record<string, unknown>): { text: string | null; photo: boolean } {
+  return { text: text(args.text), photo: args.use_shopper_photo === true };
 }
 
 const FIELD_WORDS: Record<string, string> = { category: "categories", color: "colors", brand: "brands", price_band: "price ranges" };

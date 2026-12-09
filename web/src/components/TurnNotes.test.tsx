@@ -32,30 +32,30 @@ afterEach(cleanup);
 describe("SuggestNote", () => {
   test("the suggestion note offers Search partners and calls back, and is gone once partners are on", async () => {
     const onSearchPartners = vi.fn();
-    const suggested = turn({ suggestPartners: "Partners may have these helmets new today." });
+    const suggested = turn({ suggestPartners: "Partners may have these helmets new." });
     const { rerender } = render(view(suggested, { onSearchPartners }));
-    expect(screen.getByText("Partners may have these helmets new today.")).toBeTruthy();
+    expect(screen.getByText("Partners may have these helmets new.")).toBeTruthy();
     await userEvent.setup().click(screen.getByRole("button", { name: "Search partners" }));
     expect(onSearchPartners).toHaveBeenCalledTimes(1);
 
     rerender(view(suggested, { onSearchPartners, partnersOn: true }));
     expect(screen.queryByRole("button", { name: "Search partners" })).toBeNull();
-    expect(screen.queryByText("Partners may have these helmets new today.")).toBeNull();
+    expect(screen.queryByText("Partners may have these helmets new.")).toBeNull();
   });
 
   test("a suggestion without a reason still says why", () => {
     render(<SuggestNote reason="" onSearchPartners={vi.fn()} />);
-    expect(screen.getByText("Partner merchants may carry this today.")).toBeTruthy();
+    expect(screen.getByText("Partner merchants may carry this.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Search partners" })).toBeTruthy();
   });
 
   test("an empty reason from the server still shows the note under the answer", () => {
     render(view(turn({ suggestPartners: "" })));
-    expect(screen.getByText("Partner merchants may carry this today.")).toBeTruthy();
+    expect(screen.getByText("Partner merchants may carry this.")).toBeTruthy();
   });
 
   test("no suggestion while NACK is still answering", () => {
-    render(view(turn({ status: "working", suggestPartners: "Partners may have these helmets new today." })));
+    render(view(turn({ status: "working", suggestPartners: "Partners may have these helmets new." })));
     expect(screen.queryByRole("button", { name: "Search partners" })).toBeNull();
   });
 });
@@ -130,7 +130,7 @@ describe("Thread: only the latest turn offers actions", () => {
   });
 
   test("the partner suggestion shows only on the latest turn", () => {
-    const reason = "Partners may have these helmets new today.";
+    const reason = "Partners may have these helmets new.";
     const { rerender } = render(thread([turn({ suggestPartners: reason }), turn({ id: "t2", text: "And in blue?" })]));
     expect(screen.queryByText(reason)).toBeNull();
     expect(screen.queryByRole("button", { name: "Search partners" })).toBeNull();
@@ -144,7 +144,7 @@ describe("Thread: only the latest turn offers actions", () => {
 
 describe("Thread: the partner suggestion comes into view", () => {
   const scroll = vi.mocked(Element.prototype.scrollIntoView);
-  const reason = "Partners may have these helmets new today.";
+  const reason = "Partners may have these helmets new.";
   const working = turn({ status: "working", answer: "" });
   const answered = turn({ suggestPartners: reason });
 

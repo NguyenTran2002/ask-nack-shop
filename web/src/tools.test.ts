@@ -92,11 +92,11 @@ describe("figures come only from the call and its summary", () => {
 });
 
 describe("slips", () => {
-  test("searchSlip reads the query, the photo and the 2023 range from the call", () => {
-    expect(searchSlip({ text: "  skateboard   helmet ", filters: {} })).toEqual({ text: "skateboard helmet", photo: false, range: false });
-    expect(searchSlip({ use_shopper_photo: true, filters: {} })).toEqual({ text: null, photo: true, range: false });
-    expect(searchSlip({ text: "mothman plush", filters: { catalogs: ["extended-2023"] } })).toEqual({ text: "mothman plush", photo: false, range: true });
-    expect(searchSlip({ text: 42 })).toEqual({ text: null, photo: false, range: false });
+  test("searchSlip reads the query and the photo from the call, never which part of the catalog it searched", () => {
+    expect(searchSlip({ text: "  skateboard   helmet ", filters: {} })).toEqual({ text: "skateboard helmet", photo: false });
+    expect(searchSlip({ use_shopper_photo: true, filters: {} })).toEqual({ text: null, photo: true });
+    expect(searchSlip({ text: "mothman plush", filters: { catalogs: ["extended-2023"] } })).toEqual({ text: "mothman plush", photo: false });
+    expect(searchSlip({ text: 42 })).toEqual({ text: null, photo: false });
   });
 
   test("facetSlip shows the call's text, or what it counts", () => {

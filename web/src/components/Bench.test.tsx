@@ -78,11 +78,11 @@ describe("the bench", () => {
     expect(slip.textContent).toBe("");
   });
 
-  test("a search that finds nothing says so, and a search of the extended range is labelled '2023 range'", () => {
+  test("a search that finds nothing says so, and a search of the extended range names no range", () => {
     render(<Bench steps={stepsOf(play(extendedTurn()))} />);
     expect(all(row(0), ".t-found .mini")).toHaveLength(0);
     expect(note(row(0))).toBe("No products found");
-    expect(row(1).querySelector(".t-slip")!.textContent).toBe("mothman plush2023 range");
+    expect(row(1).querySelector(".t-slip")!.textContent).toBe("mothman plush");
     expect(all(row(1), ".t-found .mini")).toHaveLength(1);
   });
 
@@ -253,12 +253,12 @@ describe("the bench", () => {
     const line = first.querySelector(".line-slip")!;
     expect(line.classList.contains("blank")).toBe(false);
     expect(line.querySelector(".ls-title")!.textContent).toBe("Triple Eight Sweatsaver Liner Skateboarding Helmet, Zest Rubber, Small");
-    // The tag's price and year pair: "× 1", the price, its listing year.
-    expect(line.querySelector(".ls-meta")!.textContent).toBe("× 1 $33.81 2020 listing");
+    // "× 1" and the price: no listing year beside a store line's price.
+    expect(line.querySelector(".ls-meta")!.textContent).toBe("× 1 $33.81");
     expect(line.querySelector(".ls-price")!.textContent).toBe("$33.81");
     expect(line.classList.contains("out")).toBe(false);
     expect(line.querySelector("img")!.getAttribute("src")).toBe("https://images-na.ssl-images-amazon.com/images/I/41NMWCDiVtL.jpg");
-    expect(second.querySelector(".ls-meta")!.textContent).toBe("× 1 $39.95 today");
+    expect(second.querySelector(".ls-meta")!.textContent).toBe("× 1 $39.95 Sold by Ramp Life");
   });
 
   test("the bench's cart line and the cart sheet's lines share no class, so neither sheet restyles the other", () => {
@@ -296,7 +296,7 @@ describe("the bench", () => {
     const line = row(0).querySelector(".line-slip")!;
     expect(line.classList.contains("out")).toBe(true);
     expect(line.classList.contains("gone")).toBe(false); // still in the cart: not struck through
-    expect(line.querySelector(".ls-meta")!.textContent).toBe("× 1 $33.81 2020 listing");
+    expect(line.querySelector(".ls-meta")!.textContent).toBe("× 1 $33.81");
   });
 
   test("a cart call refused without a line keeps its blank slip and shows the reason", () => {

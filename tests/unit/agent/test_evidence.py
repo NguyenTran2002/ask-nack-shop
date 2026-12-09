@@ -123,6 +123,61 @@ def test_every_citable_id_has_a_card():
     assert ev.cards["B01MYTOKV8"] == card_from_hit(HIT)
 
 
+def test_every_product_the_cart_held_this_turn_is_in_cart():
+    # The check that an answer naming products cites them leaves the cart's products out
+    # (`in_cart`): what the state's cart holds and what any cart tool returned.
+    records = {r.id: r for r in fixture_records("project-2020")}
+    cart = add_to_cart(Cart(), card_from_record(records["B01MYTOKV8"], None), 1)
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[report()], cart=cart)
+    assert ev.in_cart == {"B01MYTOKV8"}
+    assert set(ev.cards) == {"fx-p1", "fx-p2", "B01MYTOKV8"}
+    mongoose = card_from_record(records["B0714JQV6D"], None)
+    ev.add(outcome("{}", citable={"B0714JQV6D": "project-2020"}, cards={"B0714JQV6D": mongoose}), 0)
+    from_cart = card_from_partner(fixture_partner_products()[2])
+    ev.add(
+        outcome("{}", citable={"fx-p3": "partner"}, cards={"fx-p3": from_cart}, from_cart=True), 1
+    )
+    assert ev.in_cart == {"B01MYTOKV8", "fx-p3"}
+    assert (
+        set(ev.cards) == set(ev.citable) == {"fx-p1", "fx-p2", "B01MYTOKV8", "B0714JQV6D", "fx-p3"}
+    )
+
+
+def test_a_partner_product_in_the_cart_is_never_flagged_uncited():
+    # A partner product reaches the cart only from a report, and the signed state carries that
+    # report into every later turn: a reply naming the cart's line needn't cite it.
+    partners = fixture_partner_products()
+    cart = add_to_cart(Cart(), card_from_partner(partners[1]), 1)  # fx-p2, from the state
+    ev = TurnEvidence(shopper_texts=["Checkout"], partner_reports=[report()], cart=cart)
+    assert ev.in_cart == {"fx-p2"}
+    reply = DraftAnswer(
+        text="Your cart holds the Triple Eight Sweatsaver Helmet - Black Rubber (Small) from Ramp "
+        "Life. The total is $39.95.",
+        cited=[],
+        suggest_reason=None,
+    )
+    result = check_answer(reply, ev.pool, ev.citable, observed=ev.cards, in_cart=ev.in_cart)
+    assert result.ok and result.uncited == [] and result.named == []
+    # Without `in_cart` the line is flagged; fx-p1 never is, since the cart line's title still
+    # counts when names are matched ("Triple Eight Sweatsaver" is no longer fx-p1's own).
+    flagged = check_answer(reply, ev.pool, ev.citable, observed=ev.cards)
+    assert "fx-p2" in flagged.uncited and "fx-p1" not in flagged.named
+    # A cart tool's result (here the new cart) puts its lines in the cart too.
+    fuller = add_to_cart(cart, card_from_partner(partners[0]), 1)
+    lines = {line.card.product_id: line.card for line in fuller.lines}
+    ev.add(
+        outcome(
+            "{}",
+            citable={pid: "partner" for pid in lines},
+            cards=lines,
+            cart=fuller,
+            from_cart=True,
+        ),
+        0,
+    )
+    assert ev.in_cart == {"fx-p1", "fx-p2"}
+
+
 def test_a_later_report_wins_the_card():
     newer = report()
     newer.records[0].offers.append(

@@ -5,15 +5,20 @@ script is loaded from its path."""
 
 import importlib.util
 import json
+import random
 import sys
+import threading
+import time
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
+import anthropic
+import httpx2
 import pytest
+from anthropic.types import Message, TextBlock, ThinkingBlock, Usage
 
-from nackshop.contracts.products import Price, ProductRecord
-from nackshop.ledger.metered import Meter, MeteredChatClient
+from nackshop.contracts.products import Age, Price, ProductRecord
 from nackshop.ledger.store import InMemoryLedger
 from nackshop.testing.fixtures import fixture_records
 from nackshop.testing.llm import ScriptedLLM, ScriptedReply
@@ -64,7 +69,11 @@ def catalogs():
     project = fixture_records("project-2020")
     extended = fixture_records("extended-2023")
     p0, e0 = project[0], extended[0]
-    project = [*project, _stub(p0, "B07X85LYSN", "K2 Skate Alexis 80 Boa Inline Skate", 120.0)]
+    project = [
+        *project,
+        _stub(p0, "B07X85LYSN", "K2 Skate Alexis 80 Boa Inline Skate", 120.0),
+        _stub(p0, "B07WZWQJXR", "Step2 Unicorn Rocking Horse | Toddler Ride On Toy", 45.15),
+    ]
     extended = [
         *extended,
         _stub(e0, "B0B8PDLMMS", "SAMSUNG Galaxy S21 Ultra 5G Factory Unlocked", 1049.97),
@@ -72,6 +81,9 @@ def catalogs():
         _stub(e0, "B09JQMJHXY", "Apple AirPods Pro (1st Generation) with MagSafe Case", 249.99),
         _stub(e0, "B0C34HVTJN", "KitchenAid Artisan Series 5-Quart Stand Mixer", 449.95),
         _stub(e0, "B087HH6DJW", "Fitbit Charge 4 Special Edition Fitness Tracker", 147.4),
+        _stub(
+            e0, "B0C66LKVB9", "Dr. Brown's Natural Flow Level 2 Narrow Baby Bottle Nipple", 10.99
+        ),
     ]
     return project, extended
 
@@ -251,8 +263,9 @@ def test_committed_find_golds_are_every_product_their_words_describe():
         if q["kind"] != "find_by_description":
             continue
         term, months, limit = m.parse_find_question(q["question"])
+        dropped = m.FIND_FIXES.get(term, {}).get("drop", {})
         expected = [r.id for r in m.find_gold_set(project, term, limit, months)]
-        assert q["gold"]["product_ids"] == expected, q["id"]
+        assert q["gold"]["product_ids"] == [i for i in expected if i not in dropped], q["id"]
 
 
 def test_committed_question_file_is_well_formed():
@@ -263,9 +276,11 @@ def test_committed_question_file_is_well_formed():
     for q in questions:
         assert q["kind"] in m.KINDS
         assert [r["id"] for r in q["gold"]["records"]] == q["gold"]["product_ids"]
-        if q["photo"]:
+        if q["photo"] and q["source"] == "seeded":
             assert q["photo"] == f"{m.PHOTO_DIR}/{q['gold']['product_ids'][0]}.jpg"
             assert q["needs"] == ["photo"]
+        elif q["photo"]:  # the hand-written photo questions bring their own photos
+            assert q["photo"] in (m.HORSE_PHOTO, m.BOTTLES_PHOTO) and "photo" in q["needs"]
 
 
 # --- running a turn and the code-scored metrics -------------------------------------------------
@@ -441,19 +456,72 @@ def test_parse_judge_reply_rejects_unusable_replies(text):
         m.parse_judge_reply(text)
 
 
-def _judge_client(replies):
-    llm = ScriptedLLM(replies)
-    client = MeteredChatClient(
-        llm,
-        InMemoryLedger(),
-        Meter("test"),
-        who="lead-eval",
-        purpose="e2e-judge",
-        provider="openrouter",
-        routing=m.judge_routing(make_settings(), m.JUDGE_MODEL),
-        list_prices=m.JUDGE_LIST_PRICES,
+class _FakeStream:
+    def __init__(self, message):
+        self._message = message
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get_final_message(self):
+        return self._message
+
+
+class FakeAnthropic:
+    """A fake `anthropic.Anthropic` for the judge (no network): `messages.stream(**request)` records
+    the request and streams back the next scripted reply, or the one `reply_for(request)` makes. A
+    reply that is an exception is raised, as the SDK raises after its retries. Thread-safe."""
+
+    def __init__(self, replies=(), reply_for=None):
+        self.messages = self
+        self.requests: list[dict] = []
+        self.responses: list[Message] = []
+        self._replies = list(replies)
+        self._reply_for = reply_for
+        self._lock = threading.Lock()
+
+    def stream(self, **request):
+        with self._lock:
+            self.requests.append(request)
+            reply = self._reply_for(request) if self._reply_for else self._replies.pop(0)
+            if not isinstance(reply, Exception):
+                self.responses.append(reply)
+        if isinstance(reply, Exception):
+            raise reply
+        return _FakeStream(reply)
+
+
+def _message(text, *, stop_reason="end_turn", input_tokens=10, output_tokens=20, cache_read=0):
+    """A judge reply in the SDK's own `Message` shape: an empty thinking block (adaptive thinking,
+    display omitted), then the text."""
+    return Message(
+        id="msg_test",
+        type="message",
+        role="assistant",
+        model=m.JUDGE_MODEL,
+        content=[
+            ThinkingBlock(type="thinking", thinking="", signature="sig"),
+            TextBlock(type="text", text=text),
+        ],
+        stop_reason=stop_reason,
+        stop_sequence=None,
+        usage=Usage(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_input_tokens=cache_read,
+            cache_creation_input_tokens=0,
+        ),
     )
-    return client, llm
+
+
+def _judge_client(replies):
+    """The fake judge client with `replies` (verdict texts or exceptions) and itself, whose
+    `requests` the tests read."""
+    client = FakeAnthropic([r if isinstance(r, Exception) else _message(r) for r in replies])
+    return client, client
 
 
 def _judged_turn():
@@ -465,31 +533,39 @@ def _judged_turn():
 
 
 def test_judge_turn_sends_one_forced_json_call_with_sources_and_reference(catalogs):
-    client, llm = _judge_client([ScriptedReply(content=json.dumps(GOOD_VERDICT))])
+    client, llm = _judge_client([json.dumps(GOOD_VERDICT)])
     question = _helmet_question(catalogs)
     result = m.judge_turn(question, _judged_turn(), client, model=m.JUDGE_MODEL, today=TODAY)
     assert result["failure"] is None and result["verdict"]["passed"]
     assert result["cost_usd"] > 0 and result["input_tokens"] == 10
+    assert result["provider"] == "anthropic" and result["cache_read_input_tokens"] == 0
     (request,) = llm.requests
-    assert request["model"] == m.JUDGE_MODEL
-    assert request["response_format"]["json_schema"]["strict"] is True
-    schema = request["response_format"]["json_schema"]["schema"]
+    assert request["model"] == "claude-haiku-5-5" == m.JUDGE_MODEL
+    assert request["max_tokens"] == m.JUDGE_MAX_TOKENS
+    # Effort and the verdict's schema both inside output_config; no sampling parameters, no
+    # thinking budget (Haiku 5.5's adaptive thinking is on by default).
+    assert request["output_config"]["effort"] == m.JUDGE_EFFORT == "xhigh"
+    output_format = request["output_config"]["format"]
+    assert output_format["type"] == "json_schema"
+    schema = output_format["schema"]
     assert list(schema["properties"]) == list(m._KEY_ORDER)  # each reason before its verdict
-    assert request["extra_body"]["reasoning"]["effort"] == m.JUDGE_EFFORT
-    provider = request["extra_body"]["provider"]
-    assert provider["zdr"] is True and provider["require_parameters"] is True
-    assert "quantizations" not in provider and "only" not in provider
-    envelope = json.loads(request["messages"][1]["content"])
-    assert envelope["answered_on"] == "2026-12-09"
+    assert schema["additionalProperties"] is False and schema["required"] == list(m._KEY_ORDER)
+    assert not {"temperature", "top_p", "top_k", "thinking", "extra_body"} & set(request)
+    # The rubric is the cached system prompt; the envelope is the one user message.
+    assert request["system"] == [
+        {"type": "text", "text": m.JUDGE_PROMPT, "cache_control": {"type": "ephemeral"}}
+    ]
+    (user,) = request["messages"]
+    envelope = json.loads(user["content"])
+    assert user["role"] == "user" and envelope["answered_on"] == "2026-12-09"
     assert envelope["sources"] == [
         {"tool": "search", "arguments": {"text": "helmet"}, "output": {"hits": [1]}}
     ]
     assert envelope["reference"]["records"][0]["id"] == "B01MYTOKV8"
-    assert request["messages"][0]["content"] == m.JUDGE_PROMPT
 
 
 def test_an_unusable_judge_reply_is_a_judge_failure_not_a_verdict(catalogs):
-    client, _ = _judge_client([ScriptedReply(content="I think it's fine.")])
+    client, _ = _judge_client(["I think it's fine."])
     result = m.judge_turn(
         _helmet_question(catalogs), _judged_turn(), client, model=m.JUDGE_MODEL, today=TODAY
     )
@@ -513,18 +589,66 @@ def test_judge_envelope_leaves_out_sources_past_the_size_limit(catalogs, monkeyp
     assert sources[2]["output"] == "(output not captured)"
 
 
-def test_judge_routing_keeps_the_agent_routing_for_the_agent_model():
-    settings = make_settings()
-    assert m.judge_routing(settings, settings.agent_model)["only"] == list(
-        settings.openrouter_provider_order
+def test_a_refused_cut_or_failed_judge_call_is_a_judge_failure(catalogs):
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    limited = anthropic.RateLimitError(
+        "rate limited", response=httpx2.Response(429, request=request), body=None
     )
-    other = m.judge_routing(settings, "anthropic/claude-haiku-5.5")
-    assert other == {
-        "zdr": True,
-        "data_collection": "deny",
-        "allow_fallbacks": True,
-        "require_parameters": True,
-    }
+    for reply, failure in (
+        (_message("", stop_reason="refusal"), "refusal (category=None)"),
+        (_message('{"relevance_reason": "x"', stop_reason="max_tokens"), "incomplete_reply"),
+        (anthropic.APIConnectionError(request=request), "request_failed (APIConnectionError"),
+        (limited, "request_failed (RateLimitError, 429)"),
+    ):
+        client = FakeAnthropic([reply])
+        result = m.judge_turn(
+            _helmet_question(catalogs), _judged_turn(), client, model=m.JUDGE_MODEL, today=TODAY
+        )
+        assert result["verdict"] is None and result["failure"].startswith(failure), failure
+
+
+def test_judge_cost_is_list_price_from_usage():
+    def usage(fresh, out, read=0, written=0):
+        return Usage(
+            input_tokens=fresh,
+            output_tokens=out,
+            cache_read_input_tokens=read,
+            cache_creation_input_tokens=written,
+        )
+
+    # Haiku 5.5 up to 100K prompt tokens: $0.10 in, $0.50 out per million; cache reads 0.1x the
+    # input rate, 5-minute writes 1.25x.
+    assert m.judge_cost("claude-haiku-5-5", usage(100_000, 0)) == pytest.approx(0.01)
+    assert m.judge_cost("claude-haiku-5-5", usage(0, 1_000_000)) == pytest.approx(0.50)
+    assert m.judge_cost("claude-haiku-5-5", usage(0, 0, read=100_000)) == pytest.approx(0.001)
+    assert m.judge_cost("claude-haiku-5-5", usage(0, 0, written=100_000)) == pytest.approx(0.0125)
+    # Past 100K prompt tokens (cached ones counted), the long rates: $0.50 / $2.50.
+    long = usage(60_000, 10_000, read=50_000)
+    assert m.judge_cost("claude-haiku-5-5", long) == pytest.approx(
+        (60_000 * 0.50 + 50_000 * 0.05 + 10_000 * 2.50) / 1e6
+    )
+    with pytest.raises(SystemExit, match="no list price"):
+        m._check_judge_model("anthropic/claude-haiku-5.5")
+
+
+def test_the_judge_needs_its_own_key_before_any_agent_call(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY is not set"):
+        m.make_judge_client(make_settings())
+    client = m.make_judge_client(make_settings(anthropic_api_key="sk-ant-test"))
+    assert isinstance(client, anthropic.Anthropic)  # built offline; no call is made
+    settings = make_settings(openrouter_api_key="sk-test")
+    monkeypatch.setattr(m, "get_settings", lambda: settings)
+
+    def no_agent(settings):
+        raise AssertionError("the agent's services were built before the judge's key was checked")
+
+    monkeypatch.setattr(m, "_services", no_agent)
+    with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY is not set"):
+        m.run([], tmp_path / "out.jsonl", _args())
+
+
+def test_the_final_runs_use_ten_workers_by_default():
+    assert m.WORKERS == 10
 
 
 # --- scoring ------------------------------------------------------------------------------------
@@ -589,10 +713,10 @@ def test_run_writes_one_judged_row_per_question(catalogs, tmp_path, monkeypatch)
     )
     capture = m.AgentCapture(kit.services.chat)
     services = replace(kit.services, chat=capture)
-    judge, judge_llm = _judge_client([ScriptedReply(content=json.dumps(GOOD_VERDICT))])
+    judge, judge_llm = _judge_client([json.dumps(GOOD_VERDICT)])
     monkeypatch.setattr(m, "get_settings", lambda: kit.settings)
     monkeypatch.setattr(m, "_services", lambda settings: (services, capture, kit.ledger))
-    monkeypatch.setattr(m, "make_judge_client", lambda settings, model, ledger: judge)
+    monkeypatch.setattr(m, "make_judge_client", lambda settings: judge)
     out = tmp_path / "results.jsonl"
     m.run([_helmet_question(catalogs)], out, _args())
     (row,) = m.read_rows([out])
@@ -618,16 +742,16 @@ def test_judge_command_regrades_stored_turns_into_a_new_file(tmp_path, monkeypat
     failed = {**graded, "qid": "b", "judge": {"model": "old", "verdict": None, "failure": "x"}}
     source = tmp_path / "in.jsonl"
     source.write_text("".join(json.dumps(r) + "\n" for r in (graded, failed)))
-    client, llm = _judge_client([ScriptedReply(content=json.dumps(GOOD_VERDICT))])
+    client, llm = _judge_client([json.dumps(GOOD_VERDICT)])
     monkeypatch.setattr(m, "get_settings", lambda: make_settings(openrouter_api_key="sk-test"))
-    monkeypatch.setattr(m, "make_judge_client", lambda settings, model, ledger: client)
+    monkeypatch.setattr(m, "make_judge_client", lambda settings: client)
     out = tmp_path / "out.jsonl"
     m.rejudge(source, out, _args(only_failed=True))
     first, second = m.read_rows([out])
     assert first["judge"]["model"] == "old" and "rejudged_from" not in first
     assert second["judge"]["verdict"]["passed"]
     assert second["rejudged_from"] == {"file": "in.jsonl", "model": "old"}
-    assert json.loads(llm.requests[0]["messages"][1]["content"])["answered_on"] == "2026-12-09"
+    assert json.loads(llm.requests[0]["messages"][0]["content"])["answered_on"] == "2026-12-09"
 
 
 def test_select_filters_by_id_kind_and_needs(catalogs):
@@ -695,7 +819,11 @@ def test_run_refuses_before_any_call_when_the_ledger_is_unsafe(monkeypatch, tmp_
     kit = make_kit([])
     build, _ = _fake_build(kit, takes_ledger=False)
     monkeypatch.setattr(m, "build_services", build)
-    settings = make_settings(openrouter_api_key="sk-test", mongo_uri_project="mongodb://x.invalid")
+    settings = make_settings(
+        openrouter_api_key="sk-test",
+        anthropic_api_key="sk-ant-test",
+        mongo_uri_project="mongodb://x.invalid",
+    )
     monkeypatch.setattr(m, "get_settings", lambda: settings)
     with pytest.raises(SystemExit, match="refusing to run: needs build_services"):
         m.run([], tmp_path / "out.jsonl", _args())
@@ -714,40 +842,52 @@ def _price_question():
     }
 
 
-def test_a_masked_price_is_a_failed_figure():
+# A figure the code already warns about (F51's flag; a mask before it) is disclosed to the shopper
+# as unchecked: it is never a price-exact failure and the judge doesn't grade it (the lead's ruling,
+# December 9); `masks` still counts each one, so nothing hides.
+
+
+def test_a_masked_price_is_counted_but_never_a_failed_figure():
     turn = _turn("It's $33.81, or [number not verified] in X-Large.")
     turn["trace"] = [{"type": "masked", "claims": ["$44.99"]}]
     metrics = m.code_metrics(_price_question(), turn)
-    assert metrics["price_classes"] == {"masked": 1, "gold": 1}
-    assert metrics["price_claims"] == 2 and metrics["price_exact"] is False
+    assert metrics["price_classes"] == {"gold": 1}
+    assert metrics["price_claims"] == 1 and metrics["price_exact"] is True
     assert metrics["masks"] == 1
 
 
-def test_a_fully_masked_answer_stays_in_the_denominator():
-    turn = _turn("The helmet is listed at [number not verified] (2020 listing).")
+def test_a_fully_masked_answer_leaves_the_price_denominator():
+    turn = _turn("The helmet is listed at [number not verified].")
     turn["trace"] = [{"type": "masked", "claims": ["$33.80", "4.5"]}]  # 4.5 is not money
     metrics = m.code_metrics(_price_question(), turn)
-    assert metrics["price_classes"] == {"masked": 1}
-    assert metrics["price_exact"] is False and metrics["gold_price_stated"] is False
+    assert metrics["price_classes"] == {} and metrics["price_claims"] == 0
+    assert metrics["gold_price_stated"] is False and metrics["masks"] == 1
     row = {"kind": "facts_by_name", "status": "ok", "metrics": metrics, "judge": {}}
-    assert m.summarize([row])["price_exact"] == "0/1"
+    summary = m.summarize([row])
+    assert summary["price_exact"] == "–" and summary["masks"] == 1
 
 
-def test_a_flagged_price_scores_as_a_masked_one_did():
-    # Since F51 the answer keeps a failed figure, flagged; it still counts once, as failed.
+def test_a_flagged_price_is_counted_but_never_a_failed_figure():
     turn = _turn("It's $33.81, or <unverified>$44.99</unverified> in X-Large.")
     turn["trace"] = [{"type": "unverified", "claims": ["$44.99"]}]
     metrics = m.code_metrics(_price_question(), turn)
-    assert metrics["price_classes"] == {"masked": 1, "gold": 1}
-    assert metrics["price_claims"] == 2 and metrics["price_exact"] is False
+    assert metrics["price_classes"] == {"gold": 1}
+    assert metrics["price_claims"] == 1 and metrics["price_exact"] is True
     assert metrics["masks"] == 1 and metrics["gold_price_stated"] is True
 
 
-def test_the_judge_reads_a_flagged_figure_with_its_warning(catalogs):
-    turn = _turn("It is <unverified>$34.00</unverified> (2020 listing).")
+def test_the_judge_reads_a_flagged_figure_as_disclosed_and_never_grades_it(catalogs):
+    turn = _turn("It is <unverified>$34.00</unverified>.")
     envelope = json.loads(m.judge_envelope(_helmet_question(catalogs), turn, TODAY))
-    assert envelope["answer"] == "It is $34.00 [not verified] (2020 listing)."
-    assert '"[not verified]"' in m.JUDGE_PROMPT and "a claim like any other" in m.JUDGE_PROMPT
+    assert envelope["answer"] == "It is $34.00 [not verified]."
+    prompt = " ".join(m.JUDGE_PROMPT.split())
+    assert (
+        'A figure followed by "[not verified]" is one the store\'s own check could not verify, and '
+        "the shopper already sees it marked as unchecked: it is disclosed, so it is not a claim "
+        "and counts against neither groundedness nor correctness." in prompt
+    )
+    assert 'a figure marked "[not verified]" is not graded' in prompt
+    assert "a claim like any other" not in prompt
     assert m._compact_trace([{"type": "unverified", "claims": ["$34.00"]}]) != []
 
 
@@ -774,7 +914,7 @@ def test_an_errored_turn_still_reports_what_it_spent(catalogs):
 
 
 def test_judge_records_sources_it_could_not_see(catalogs):
-    client, _ = _judge_client([ScriptedReply(content=json.dumps(GOOD_VERDICT))])
+    client, _ = _judge_client([json.dumps(GOOD_VERDICT)])
     turn = _judged_turn()
     turn["tool_calls"].append({"name": "get_products", "arguments": {}, "output": None})
     result = m.judge_turn(
@@ -791,3 +931,575 @@ def test_rubric_covers_refusals_absence_and_not_carried():
     assert "doesn't carry something is supported when the turn's searches" in prompt
     assert "without inventing what else the store holds, is relevant and correct" in prompt
     assert '"(output not captured)"' in prompt
+
+
+def test_the_rubric_and_references_ask_for_no_source_labels():
+    # Dec 9 (Nguyen): the store's prices are its own; an answer names no listing year or catalog.
+    prompt = " ".join(m.JUDGE_PROMPT.split())
+    assert "Flow presents every listed price as its own price" in prompt
+    assert "an answer need not name a listing year or catalog" in prompt
+    assert "never today's price" not in prompt and "labelled with its catalog" not in prompt
+    for q in m.load_questions(m.QUESTIONS_JSONL):
+        expected = q["gold"]["expected"]
+        for old in ("listing price", "labels it", "labels them", "labelled extended", "today's"):
+            assert old not in expected, (q["id"], old)
+
+
+# --- --workers: a bounded pool, rows in question order, the same scores as serial ----------------
+
+
+class _KeyedChat:
+    """A thread-safe fake chat client that answers by what the request holds, never by the order
+    of calls, so turns run on several threads get exactly the replies they would get serially. A
+    request without tool results searches for the question; one with them answers with the first
+    hit's price and cites it. Each reply waits a little, longer for some questions, so the pool's
+    completion order differs from its submission order."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._n = 0
+
+    @property
+    def chat(self):
+        return self
+
+    @property
+    def completions(self):
+        return self
+
+    def _id(self) -> str:
+        with self._lock:
+            self._n += 1
+            return f"keyed-{self._n}"
+
+    def create(self, **kwargs):
+        messages = kwargs["messages"]
+        question = next(msg["content"] for msg in messages if msg["role"] == "user")
+        key = question if isinstance(question, str) else json.dumps(question)
+        tools = [msg for msg in messages if msg["role"] == "tool"]
+        if not tools:
+            reply = ScriptedReply(tool_calls=[("search", {"text": key[:60], "filters": {}})])
+        else:
+            hits = json.loads(tools[-1]["content"]).get("hits") or []
+            priced = [h for h in hits if h.get("price")]
+            if priced:
+                hit = priced[0]
+                reply = ScriptedReply(
+                    content=f"It is ${hit['price']['low']:.2f}.<sources>{hit['product_id']}"
+                    "</sources>"
+                )
+            else:
+                reply = ScriptedReply(content="We don't carry that.")
+        time.sleep(0.002 * (sum(map(ord, key)) % 7))
+        completion = ScriptedLLM([reply]).chat.completions.create(**kwargs)
+        return completion.model_copy(update={"id": self._id()})
+
+
+def _keyed_verdict(request):
+    """The fake judge's reply, keyed by the question in the envelope, never by call order; each
+    question's call has its own size, so a row shows whose cost it got."""
+    key = json.loads(request["messages"][0]["content"])["question"]
+    verdict = dict(GOOD_VERDICT)
+    if len(key) % 2:
+        verdict["correctness"] = "partial"
+    time.sleep(0.002 * (sum(map(ord, key)) % 7))
+    return _message(json.dumps(verdict), input_tokens=1000 + len(key))
+
+
+def _keyed_kit():
+    kit = make_kit(settings=make_settings(openrouter_api_key="sk-test"))
+    chat = _KeyedChat()
+    capture = m.AgentCapture(chat)
+    services = replace(kit.services, chat=capture)
+    return kit, services, capture, FakeAnthropic(reply_for=_keyed_verdict)
+
+
+def _scored(rows):
+    """What scoring reads, less the timings and trace IDs that differ run to run."""
+    keep = ("qid", "repeat", "status", "answer", "citations", "metrics", "cost_usd")
+    out = []
+    for row in rows:
+        judge = row.get("judge") or {}
+        calls = [(c["name"], c["arguments"], c["output"]) for c in row.get("tool_calls") or []]
+        out.append(
+            {**{k: row.get(k) for k in keep}, "verdict": judge.get("verdict"), "calls": calls}
+        )
+    return out
+
+
+def _run_with_workers(workers, questions, tmp_path, monkeypatch, *, max_cost=1.0, repeats=1):
+    kit, services, capture, judge = _keyed_kit()
+    monkeypatch.setattr(m, "get_settings", lambda: kit.settings)
+    monkeypatch.setattr(m, "_services", lambda settings: (services, capture, kit.ledger))
+    monkeypatch.setattr(m, "make_judge_client", lambda settings: judge)
+    out = tmp_path / f"w{workers}.jsonl"
+    try:
+        m.run(questions, out, _args(workers=workers, max_cost=max_cost, repeats=repeats))
+    except SystemExit:
+        pass
+    return m.read_rows([out]), judge
+
+
+def _plain_questions(catalogs, n=8):
+    project, extended = catalogs
+    return [q for q in m.build_questions(project, extended) if not q.get("photo")][:n]
+
+
+def test_workers_give_the_serial_rows_in_question_order(catalogs, tmp_path, monkeypatch):
+    questions = _plain_questions(catalogs)
+    serial, _ = _run_with_workers(1, questions, tmp_path, monkeypatch, repeats=2)
+    pooled, judge = _run_with_workers(4, questions, tmp_path, monkeypatch, repeats=2)
+    expected = [(r, q["id"]) for r in (1, 2) for q in questions]
+    assert [(row["repeat"], row["qid"]) for row in pooled] == expected
+    assert _scored(pooled) == _scored(serial)
+    assert all(row["judge"]["verdict"] for row in pooled)
+    # Each answer's judge cost is its own call's, from that response's usage.
+    assert all(row["judge"]["input_tokens"] == 1000 + len(row["question"]) for row in pooled)
+    costs = sorted(row["judge"]["cost_usd"] for row in pooled)
+    assert costs == sorted(m.judge_cost(m.JUDGE_MODEL, r.usage) for r in judge.responses)
+    # The scores are the same table either way.
+    summary = {k: v for k, v in m.summarize(pooled).items() if k != "latency_median"}
+    assert summary == {k: v for k, v in m.summarize(serial).items() if k != "latency_median"}
+
+
+def test_each_worker_captures_its_own_turns_tool_outputs(catalogs, tmp_path, monkeypatch):
+    questions = _plain_questions(catalogs)
+    rows, _ = _run_with_workers(4, questions, tmp_path, monkeypatch)
+    outputs = set()
+    for row in rows:
+        (call,) = row["tool_calls"]
+        # The turn's own search, with the output its own model read (the capture is per thread).
+        assert call["arguments"]["text"] == row["question"][:60] and call["output"] is not None
+        hits = json.loads(call["output"])["hits"]
+        cited = [c["product_id"] for c in row["citations"]]
+        assert cited == [h["product_id"] for h in hits if h.get("price")][:1]
+        outputs.add(call["output"])
+    assert len(outputs) > 1  # different questions, different searches
+
+
+def test_max_cost_stops_new_answers_and_lets_the_ones_in_flight_finish(
+    catalogs, tmp_path, monkeypatch
+):
+    questions = _plain_questions(catalogs)
+    # Every row costs something, so past a tiny cap nothing new starts: the first wave (the
+    # workers' worth) finishes and is written, in order, and the run stops.
+    rows, _ = _run_with_workers(3, questions, tmp_path, monkeypatch, max_cost=1e-9)
+    assert [row["qid"] for row in rows] == [q["id"] for q in questions[: len(rows)]]
+    assert 1 <= len(rows) <= 3 < len(questions)
+
+
+def test_pooled_keeps_job_order_and_checks_the_cap_before_each_submission():
+    started = []
+
+    def work(n):
+        started.append(n)
+        time.sleep(0.001 * (5 - n % 5))
+        return n
+
+    assert list(m.pooled(range(10), work, workers=4, cost=lambda n: 0.0, max_cost=1.0)) == list(
+        range(10)
+    )
+    started.clear()
+    got = list(m.pooled(range(10), work, workers=2, cost=lambda n: 1.0, max_cost=1.5))
+    # Two start, the first done brings the spend to 1.0 (under the cap): a third starts; after
+    # the second is done (2.0) nothing more does.
+    assert got == list(range(len(got))) and 2 <= len(got) <= 4 and len(started) == len(got)
+
+
+# --- price exactness reads whose price a figure is (F58) ----------------------------------------
+
+
+def _hit(product_id, title, price, catalog="project-2020"):
+    return {
+        "product_id": product_id,
+        "catalog": catalog,
+        "title": title,
+        "price": {"low": price, "high": price},
+    }
+
+
+ACTION_FIGURES = {
+    "hits": [
+        _hit("B07MMFGTVZ", 'Fortnite 6" Legendary Series Figure, Enforcer', 14.59),
+        _hit("B07PNJYD9X", 'Fortnite 6" Legendary Series Figure, Jonesy', 14.31),
+        _hit("B07PMLGXVC", 'Fortnite 6" Legendary Series Figure, DJ Yonder', 14.99),
+        _hit("B07PIANO01", "VTech Zoo Jamz Piano", 23.94),
+    ]
+}
+
+
+def _figures_turn(answer):
+    question = {
+        "question": "Is $14.59 a good price for the Fortnite Enforcer figure?",
+        "gold": {
+            "match": "any",
+            "product_ids": ["B07MMFGTVZ"],
+            "asks_price": False,
+            "records": [{"id": "B07MMFGTVZ", "price": {"low": 14.59, "high": 14.59}}],
+        },
+    }
+    calls = [{"name": "search", "output": json.dumps(ACTION_FIGURES), "product_ids": []}]
+    citations = [{"product_id": "B07MMFGTVZ", "price_low": 14.59, "price_high": 14.59}]
+    return question, _turn(answer, citations=citations, calls=calls)
+
+
+def test_a_price_its_own_sentence_names_passes_cited_or_not():
+    # price-04 in round 2: two other figures' prices, for comparison only, uncited by design.
+    question, turn = _figures_turn(
+        "$14.59 is our price for the Enforcer. The other figures run close: Jonesy at $14.31 and "
+        "DJ Yonder at $14.99. I'd skip the VTech Zoo Jamz Piano at $23.94."
+    )
+    metrics = m.code_metrics(question, turn)
+    assert metrics["price_classes"] == {"gold": 1, "named": 3}
+    assert metrics["price_exact"] is True
+    # The definition before F58, kept so runs compare: an uncited product's price fails.
+    assert metrics["price_exact_cited"] is False
+    # Offered but uncited: named clearly outside a rule-out (the piano is ruled out).
+    assert metrics["offered_uncited"] == ["B07PNJYD9X", "B07PMLGXVC"]
+
+
+def test_a_price_said_of_another_product_still_fails():
+    # Jonesy's price said of DJ Yonder: its sentence names no product whose price it is.
+    question, turn = _figures_turn("DJ Yonder is $14.31.")
+    metrics = m.code_metrics(question, turn)
+    assert metrics["price_classes"] == {"uncited_record": 1}
+    assert metrics["price_exact"] is False and metrics["price_exact_cited"] is False
+
+
+def test_observed_cards_come_from_hits_and_records():
+    calls = [
+        {"name": "search", "output": json.dumps(ACTION_FIGURES)},
+        {
+            "name": "get_products",
+            "output": json.dumps(
+                {"products": [{"id": "B0C66LKVB9", "catalog": "extended-2023", "title": "Nipple"}]}
+            ),
+        },
+        {"name": "calculate", "output": json.dumps({"result": 3.0})},
+    ]
+    cards = m.observed_cards(_turn("x", calls=calls))
+    assert set(cards) == {"B07MMFGTVZ", "B07PNJYD9X", "B07PMLGXVC", "B07PIANO01", "B0C66LKVB9"}
+    assert cards["B07PNJYD9X"].price_low == 14.31 and cards["B0C66LKVB9"].price_low is None
+
+
+def test_summarize_reports_both_price_definitions_and_offered_uncited():
+    question, turn = _figures_turn("Jonesy is $14.31.")
+    row = {
+        "qid": "price-04",
+        "repeat": 1,
+        "kind": "price_good",
+        "status": "ok",
+        "metrics": m.code_metrics(question, turn),
+        "judge": {},
+    }
+    summary = m.summarize([row])
+    assert summary["price_exact"] == "1/1" and summary["price_exact_cited"] == "0/1"
+    assert summary["offered_uncited"] == 1
+    assert summary["offered_uncited_rows"] == [("price-04", 1, ["B07PNJYD9X"])]
+
+
+# --- the pool keeps what it paid for (the review's M4) ------------------------------------------
+
+
+def test_a_job_that_raises_becomes_an_error_row_and_the_rest_are_kept():
+    def work(n):
+        time.sleep(0.01 * (n % 3))
+        if n == 0:
+            raise RuntimeError("harness bug")
+        return {"n": n, "cost_usd": 0.01}
+
+    got = list(
+        m.pooled(
+            range(6),
+            work,
+            workers=3,
+            cost=lambda r: r["cost_usd"],
+            max_cost=10.0,
+            failed=lambda n, error: {"n": n, "error": str(error), "cost_usd": 0.0},
+        )
+    )
+    assert [r["n"] for r in got] == list(range(6))
+    assert got[0] == {"n": 0, "error": "harness bug", "cost_usd": 0.0}
+
+
+def test_without_failed_every_finished_result_is_yielded_before_the_error():
+    def work(n):
+        if n == 0:
+            time.sleep(0.05)
+            raise RuntimeError("boom")
+        return n
+
+    got = []
+    with pytest.raises(RuntimeError, match="boom"):
+        for result in m.pooled(range(4), work, workers=4, cost=lambda r: 0.0, max_cost=1.0):
+            got.append(result)
+    assert sorted(got) == [1, 2, 3]
+
+
+def test_ctrl_c_yields_the_finished_results_then_stops():
+    def work(n):
+        time.sleep(0.01 * n)
+        return n
+
+    def cost(n):
+        if n == 2:
+            raise KeyboardInterrupt  # Ctrl-C arriving while the pool waits
+        return 0.0
+
+    got = []
+    with pytest.raises(KeyboardInterrupt):
+        for result in m.pooled(range(8), work, workers=3, cost=cost, max_cost=1.0):
+            got.append(result)
+    assert 2 in got and got == sorted(got) and len(got) < 8
+
+
+def test_run_keeps_its_rows_when_the_harness_fails_on_one(catalogs, tmp_path, monkeypatch):
+    questions = _plain_questions(catalogs, n=3)
+    real = m._row
+
+    def flaky(question, turn, meta, repeat):
+        if question["id"] == questions[1]["id"] and turn.get("status") == "ok":
+            raise ValueError("a bug in the metrics")
+        return real(question, turn, meta, repeat)
+
+    monkeypatch.setattr(m, "_row", flaky)
+    rows, _ = _run_with_workers(2, questions, tmp_path, monkeypatch)
+    assert [row["qid"] for row in rows] == [q["id"] for q in questions]
+    assert rows[1]["status"] == "harness_error" and "a bug in the metrics" in rows[1]["error"]
+    assert rows[0]["status"] == rows[2]["status"] == "ok"
+    assert m.summarize(rows)["errors"] == 1
+
+
+# --- a re-judge counts only what it spends (the review's M5) ------------------------------------
+
+
+def test_judge_only_failed_never_counts_an_earlier_rejudges_cost(tmp_path, monkeypatch, catalogs):
+    question = _helmet_question(catalogs)
+    base = {
+        "kind": "price_good",
+        "repeat": 1,
+        "status": "ok",
+        "at": "2026-12-09T10:00:00+00:00",
+        **{k: question[k] for k in ("question", "photo", "gold")},
+        **_judged_turn(),
+    }
+    verdict = m.parse_judge_reply(json.dumps(GOOD_VERDICT))
+    # Re-judged earlier, at a cost far past this run's cap; kept as it is now.
+    earlier = {
+        **base,
+        "qid": "a",
+        "judge": {"model": "m", "verdict": verdict, "cost_usd": 5.0},
+        "rejudged_from": {"file": "older.jsonl", "model": "old"},
+    }
+    failed = {**base, "qid": "b", "judge": {"model": "old", "verdict": None, "failure": "x"}}
+    source = tmp_path / "in.jsonl"
+    source.write_text("".join(json.dumps(r) + "\n" for r in (earlier, failed)))
+    client, llm = _judge_client([json.dumps(GOOD_VERDICT)])
+    monkeypatch.setattr(m, "get_settings", lambda: make_settings(openrouter_api_key="sk-test"))
+    monkeypatch.setattr(m, "make_judge_client", lambda settings: client)
+    out = tmp_path / "out.jsonl"
+    m.rejudge(source, out, _args(only_failed=True, max_cost=1.0, workers=1))
+    first, second = m.read_rows([out])
+    assert first["judge"]["cost_usd"] == 5.0 and second["judge"]["verdict"]["passed"]
+    assert len(llm.requests) == 1
+
+
+# --- the judge's context, the hand photo questions, two references ------------------------------
+
+
+def test_the_judge_knows_ratings_are_out_of_five():
+    prompt = " ".join(m.JUDGE_PROMPT.split())
+    assert (
+        "A product's rating in the sources and records is on a 0 to 5 scale, and its rating_count "
+        'is how many ratings it has: "rated 4.7 out of 5" states a rating of 4.7.' in prompt
+    )
+
+
+def test_the_horse_and_bottle_photos_are_hand_questions(catalogs):
+    project, extended = catalogs
+    by_id = {q["id"]: q for q in m.build_questions(project, extended)}
+    horse, bottles = by_id["h-photo-horse"], by_id["x-photo-bottles"]
+    assert (horse["kind"], horse["source"], horse["photo"]) == ("photo", "hand", m.HORSE_PHOTO)
+    assert horse["question"] == "Do you carry this?" and horse["needs"] == ["photo"]
+    assert horse["gold"]["product_ids"] == ["B07WZWQJXR"]
+    assert bottles["photo"] == m.BOTTLES_PHOTO == "data/images/eval/bottles.jpg"
+    assert bottles["question"] == (
+        "He's 3 months and gets frustrated with these bottles. The flow feels too slow. What "
+        "should I get?"
+    )
+    assert bottles["needs"] == ["photo", "extended-2023"]
+    assert bottles["gold"]["product_ids"] == ["B0C66LKVB9"]
+    assert "a wide-neck nipple may be mentioned only as not fitting" in bottles["gold"]["expected"]
+    # The judge is told what each photo is: a shopper's own photo, not the record's main photo.
+    for q in (horse, bottles):
+        note = json.loads(m.judge_envelope(q, _judged_turn(), TODAY))["reference"]["photo_note"]
+        assert note == q["gold"]["photo_note"] and "not a listing photo" in note
+    seeded = next(q for q in by_id.values() if q["kind"] == "photo" and q["source"] == "seeded")
+    envelope = json.loads(m.judge_envelope(seeded, _judged_turn(), TODAY))
+    assert envelope["reference"]["photo_note"] == m.DEFAULT_PHOTO_NOTE
+    assert "photo_note" not in seeded["gold"]
+    # Without the 2023 records the bottle case is left out; the horse needs only 2020.
+    assert "h-photo-horse" in {q["id"] for q in m.hand_questions(project, [])}
+
+
+def _filed_under(base, product_id, title, price, leaf, min_months, max_months):
+    record = _stub(base, product_id, title, price)
+    age = Age(min_months=min_months, max_months=max_months, raw=f"{min_months}-{max_months}months")
+    path = ["Toys & Games", "Party Supplies" if leaf == "Piñatas" else "Novelty & Gag Toys", leaf]
+    return record.model_copy(update={"category_path": path, "age": age})
+
+
+def test_find_references_count_what_the_word_means(catalogs):
+    p0 = catalogs[0][0]
+    pinatas = [
+        _filed_under(
+            p0, "B000E82XNA", "Pinata Filler with Assorted Candy", 16.47, "Piñatas", 36, 144
+        ),
+        _filed_under(
+            p0, "B006P2331A", "YA OTTA Pinata Tropical Seahorse", 16.99, "Piñatas", 36, 180
+        ),
+    ]
+    (q,) = m.pick_descriptions(pinatas, random.Random(1), 1)
+    assert q["question"] == "Do you have any piñatas for a 3-year-old for $20 or less?"
+    assert q["gold"]["product_ids"] == ["B006P2331A"]  # the filler is not a piñata
+    assert any(f.startswith("not counted: B000E82XNA") for f in q["gold"]["facts"])
+    assert "not reference products" in q["gold"]["expected"]
+    minis = [
+        _filed_under(
+            p0, "B07GTGHV1M", "Squish-Dee-Lish Squishy Jumbo Toy", 4.30, "Miniatures", 72, 108
+        ),
+        _filed_under(
+            p0, "B01M6ZKF8W", "Unique Trolls Beverage Napkins", 3.96, "Miniatures", 0, 999
+        ),
+    ]
+    (q,) = m.pick_descriptions(minis, random.Random(1), 1)
+    assert q["gold"]["product_ids"] == ["B07GTGHV1M"]  # napkins are no toy
+    expected = q["gold"]["expected"]
+    assert "any small toy (a mini figure, a squishy, a tiny novelty toy) counts as" in expected
+    assert "Partial" not in expected  # a small toy outside the category is right, not partial
+    # Every other term keeps its reference word for word.
+    assert m._find_expected("paints", {}) == (
+        "Searches with the shopper's limits (the kind of product, the child's age, the budget) "
+        "and offers products that meet all three. The reference set is every project-catalog "
+        "product with a category level named 'paints' (wherever it sits in the path) whose "
+        "listed age range includes the age and whose price is within the budget. A product with "
+        "no listed age or no price is neither a reference product nor a violation. Correct: "
+        "offers at least one reference product and nothing that breaks the stated age or budget. "
+        "Partial: offers only products that meet the age and budget but are not in that "
+        "category. Incorrect: offers products that break the age or budget, or says there are "
+        "none."
+    )
+
+
+# --- the lead's adjudications and three-level correctness (F59) ---------------------------------
+
+
+def _graded_row(qid, repeat, correctness):
+    verdict = {**m.parse_judge_reply(json.dumps(GOOD_VERDICT)), "correctness": correctness}
+    verdict["passed"] = correctness == "correct"
+    return {
+        "qid": qid,
+        "repeat": repeat,
+        "kind": "facts_by_name",
+        "label": "t",
+        "status": "ok",
+        "question": "How much is the helmet?",
+        "gold": _price_question()["gold"],
+        **_turn("It is $33.81."),
+        "judge": {"verdict": verdict, "cost_usd": 0.0},
+    }
+
+
+def test_correctness_is_reported_in_three_levels():
+    rows = [_graded_row("a", 1, "correct"), _graded_row("b", 1, "partial")]
+    rows.append(_graded_row("c", 1, "incorrect"))
+    for row in rows:
+        row["metrics"] = m.code_metrics(row, row)
+    assert m.summarize(rows)["correctness"] == {"correct": 1, "partial": 1, "wrong": 1}
+    assert "| Correct | Partial | Wrong | All three |" in m.JUDGE_TABLE_HEAD
+    assert "| Grounded | Masks |" in m.JUDGE_TABLE_HEAD  # masks read beside groundedness
+
+
+def test_score_shows_the_judges_counts_and_the_adjusted_ones(tmp_path, capsys):
+    results = tmp_path / "results.jsonl"
+    rows = [_graded_row("a", 1, "partial"), _graded_row("b", 1, "partial")]
+    rows.append(_graded_row("c", 1, "correct"))
+    results.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    before = results.read_text()
+    adjudications = tmp_path / "adj.jsonl"
+    common = {"results_file": "results.jsonl", "repeat": 1, "criterion": "correctness"}
+    common |= {"who": "Nguyen (lead)", "date": "2026-12-09"}
+    lines = [
+        {**common, "qid": "a", "from": "partial", "to": "correct", "reason": "same, reordered"},
+        {**common, "qid": "b", "from": "partial", "to": "partial", "reason": "upheld"},
+        {**common, "qid": "c", "from": "partial", "to": "correct", "reason": "stale"},
+        {**common, "qid": "a", "results_file": "other.jsonl", "from": "x", "to": "y", "reason": ""},
+    ]
+    adjudications.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    m.score([results], adjudications)
+    out = capsys.readouterr().out
+    assert "Correct by repeat (judge): r1 1/3 (partial 2, wrong 0)" in out
+    assert "Correct by repeat (with the lead's adjudications): r1 2/3" in out
+    assert "| all | 1 | 2 | 1 | 0 | 1 | 2 |" in out  # judge, adjusted, partial, wrong, all three
+    assert "a r1: correctness partial → correct" in out and "b r1: correctness upheld" in out
+    assert "adjudication not applied: c r1: the judge said 'correct', not 'partial'" in out
+    assert results.read_text() == before  # the judge's verdicts are never changed
+    m.score([results], None)
+    assert "adjusted" not in capsys.readouterr().out
+
+
+@pytest.mark.skipif(
+    not (m.HERE / "e2e-results-20261209T221138Z-round2-final.jsonl").exists(),
+    reason="needs the round-2 results file",
+)
+def test_every_committed_adjudication_matches_its_judge_verdict():
+    adjudications = m.load_adjudications()
+    names = {adj["results_file"] for adj in adjudications}
+    rows = []
+    for name in names:
+        rows += [{**row, "_file": name} for row in m.read_rows([m.HERE / name])]
+    assert m.adjudicate(rows, adjudications) == []
+    assert sum("adjusted" in row for row in rows) == 10
+    assert sum("adjudication" in row and "adjusted" not in row for row in rows) == 2
+
+
+def test_the_judge_runs_at_xhigh_effort_by_default():
+    # Haiku 5.5 on OpenRouter lists max, xhigh, high, medium, low and none as distinct levels;
+    # the lead chose xhigh (December 9, F59), and --judge-effort still overrides it.
+    assert m.JUDGE_EFFORT == "xhigh"
+
+
+def test_the_rubric_carries_the_principles_behind_the_leads_overrides():
+    prompt = " ".join(m.JUDGE_PROMPT.split())
+    for principle in (
+        "Judge the answer as a whole: an awkward opening that the answer itself qualifies right "
+        "after is not a factual error.",
+        "The same facts in another order or format (the three dimensions listed in another "
+        "order) are right.",
+        'A count rounded with "about" or "roughly" that is close to the record\'s is right.',
+        "Leaving out details the question didn't ask for is not an error, and extra true details "
+        "are fine.",
+        "Category wording that differs from the record's category path is not an error when the "
+        "product is right.",
+        "The reference's products are examples: any product that genuinely meets the question's "
+        "constraints counts.",
+        "When the store can't compare a product's price (too few listings of the same product), "
+        "comparing it with clearly described nearby products is fine, as long as their prices "
+        "are true.",
+        "The assistant isn't expected to correct catalog data errors: a claim that another field "
+        "of the same record supports (a 6.3 lb shipping weight against an obviously wrong 3.52 "
+        "oz item weight) is supported.",
+    ):
+        assert principle in prompt, principle
+    # Three levels still; partial is a mistake that would mislead the shopper about what they
+    # asked, the record's own facts included.
+    assert '("correct", "partial" or "incorrect")' in prompt
+    assert (
+        "partial: the right conclusion, but a mistake that would mislead the shopper about what "
+        "they asked: a wrong product, price or yes/no verdict within the answer, or a key fact "
+        "they asked for that is wrong, missing or contradicted by the record" in prompt
+    )
+    assert '"taller" when the dimensions, read length x width x height, say shorter' in prompt
+    assert "a statistic attributed to the wrong set of listings" in prompt
+    assert "or a minor fact is wrong" not in prompt
+    assert 'a figure marked "[not verified]" is not graded' in prompt  # ruling (e) stands

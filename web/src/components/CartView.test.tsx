@@ -21,28 +21,30 @@ const changedCart = cartsOf(cartChangeTurn()).at(-1)!;
 const ZEST = "Triple Eight Sweatsaver Liner Skateboarding Helmet, Zest Rubber, Small";
 const RAMP = "Triple Eight Sweatsaver Helmet - Black Rubber (Small)";
 const LEDE = "NACK filled this from your conversation. Ask NACK to add or remove anything.";
-const MIXED = "Simulated. It mixes 2020 listing and today’s partner prices, so it isn’t a quote. Nothing is charged or sent to a merchant.";
 
 const view = (cart: Cart, props: { busy?: boolean; onPlaceOrder?: () => void } = {}) =>
   <CartView cart={cart} busy={props.busy ?? false} onPlaceOrder={props.onPlaceOrder ?? (() => {})} />;
 const place = () => screen.getByRole("button", { name: "Place order" }) as HTMLButtonElement;
 
 describe("CartView", () => {
-  test("the cart lists each line with its label, quantity and unit price, and the simulated total", () => {
+  test("the cart lists each line with its quantity and unit price, a partner's merchant, and the total", () => {
     const { container } = render(view(checkoutCart));
     expect(screen.getByText(LEDE)).toBeTruthy();
     const lines = screen.getAllByRole("listitem");
     expect(lines).toHaveLength(2);
     const [zest, ramp] = lines;
     expect(within(zest).getByText(ZEST)).toBeTruthy();
-    expect(within(zest).getByText("2020 listing").className).toBe("line-src");
+    // A store line says nothing about where its price comes from: the store's price is simply its price.
+    expect(zest.querySelector(".line-src")).toBeNull();
     expect(within(zest).getByText("$33.81")).toBeTruthy();
     expect(within(ramp).getByText(RAMP)).toBeTruthy();
-    expect(within(ramp).getByText("partner, today, from Ramp Life").className).toBe("line-src partner");
+    expect(within(ramp).getByText("Sold by Ramp Life").className).toBe("line-src partner");
     expect(within(ramp).getByText("$39.95")).toBeTruthy();
-    expect(screen.getByText("Simulated total")).toBeTruthy();
+    expect(screen.getByText("Total")).toBeTruthy();
     expect(screen.getByText("$73.76").className).toBe("total-num");
-    expect(screen.getByText(MIXED)).toBeTruthy();
+    // No hedging and no source labels anywhere in the cart.
+    expect(container.querySelector(".total-note")).toBeNull();
+    expect(container.textContent).not.toMatch(/simulated|listing|today|charged|quote/i);
     // Each line's photo, on its mount: the card's own URL, decorative beside the title.
     const photos = [...container.querySelectorAll<HTMLImageElement>("img.line-photo")];
     expect(photos.map((img) => img.getAttribute("src"))).toEqual(checkoutCart.lines.map((l) => l.card.image_url));
@@ -75,7 +77,7 @@ describe("CartView", () => {
     expect(screen.getByText("Your cart is empty. Ask NACK to add something.")).toBeTruthy();
     expect(screen.queryByText(LEDE)).toBeNull();
     expect(screen.queryByRole("list")).toBeNull();
-    expect(screen.queryByText("Simulated total")).toBeNull();
+    expect(screen.queryByText("Total")).toBeNull();
     expect(place().disabled).toBe(true);
     expect(place().getAttribute("aria-disabled")).toBe("true");
   });

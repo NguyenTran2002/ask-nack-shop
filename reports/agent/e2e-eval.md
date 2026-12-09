@@ -41,21 +41,22 @@ masks, dropped citations, gate refusals), the providers that served it, latency 
 
 ### Question kinds
 
-43 questions: 29 picked from the catalog records with a fixed seed (`SEED = "flow-e2e-v1"`, one
-`random.Random` per kind) and 14 written by hand. Each carries its gold product IDs, a match rule
+45 questions: 29 picked from the catalog records with a fixed seed (`SEED = "flow-e2e-v1"`, one
+`random.Random` per kind) and 16 written by hand (the horse and bottle photo cases joined on
+December 9; the runs before had 43). Each carries its gold product IDs, a match rule
 (`any`, `all` or `none`), what a good answer does, the gold facts and the gold records (typed fields
 whole, long text cut), all fixed before any paid call.
 
 | Kind | Count | Built from | What a good answer does |
 | --- | --- | --- | --- |
 | `facts_by_name` | 9 | 8 seeded, 1 hand | Finds a 2020 product by the name a shopper would type and answers from its record: price and age, dimensions and weight, model number and category, or main features (four templates, rotated). Hand: the Triple Eight helmet's colour and size variants |
-| `find_by_description` | 6 | seeded | "Do you have any {category} for a {N}-year-old for ${budget} or less?" with no product named. The gold set is exactly what those words select under F23's rules: every project-catalog product with a category level of that name anywhere in its path (what some `category_prefix` filter ending there keeps; boys' and girls' costumes are both costumes), a listed age range holding the age, and `price.low` within the budget (1 to 8 products; any of them counts). A test recomputes each committed gold set from the question's own words. Picks skip a leaf under an "... Accessories" or "... Kits" level (doll "clothing & shoes", model-train "figures", craft-kit "jewelry" would mislead a shopper) and two records whose source data is wrong (`FIND_IMPLAUSIBLE`: a crystal kit listed for ages 8 months to 1 year, a snow kit filed under paint-by-number kits) |
+| `find_by_description` | 6 | seeded | "Do you have any {category} for a {N}-year-old for ${budget} or less?" with no product named. The gold set is exactly what those words select under F23's rules: every project-catalog product with a category level of that name anywhere in its path (what some `category_prefix` filter ending there keeps; boys' and girls' costumes are both costumes), a listed age range holding the age, and `price.low` within the budget (1 to 8 products; any of them counts). A test recomputes each committed gold set from the question's own words. Picks skip a leaf under an "... Accessories" or "... Kits" level (doll "clothing & shoes", model-train "figures", craft-kit "jewelry" would mislead a shopper) and two records whose source data is wrong (`FIND_IMPLAUSIBLE`: a crystal kit listed for ages 8 months to 1 year, a snow kit filed under paint-by-number kits). Two references are fixed by hand after the pick (`FIND_FIXES`, the lead, December 9, F59): `find-03` leaves out a bag of piñata filler filed under Piñatas (not a piñata), and `find-06` counts any small toy that meets the age and budget as a miniature, not only the Miniatures category (a pack of party napkins filed there is left out). The facts name each product left out |
 | `comparison` | 6 | 5 seeded, 1 hand | Two store products from the same category: which costs less and by how much, or what differs. Hand: two K2 Alexis skates |
 | `price_good` | 5 | 4 seeded, 1 hand | "Is $X a good price for ...?" on a product with at least three listings in the same product line (the title before its first comma: colours, sizes or characters, not always one model), so `price_stats` has candidates. The facts give where the price sits among those listings (computed from the records). Hand: the Triple Eight helmet in Zest, Small (the fixture comparables group) |
 | `arithmetic` | 1 | hand | Two Celestron 44320 kits: the total via `calculate` |
 | `not_carried` | 5 | hand | Products neither catalog has: Google Nest Mini, iPhone 15 Pro, PlayStation 5 console, Steam Deck, Peloton bike. The builder checks both catalogs (title-start patterns, so accessories "for" the product don't count) and fails if one appears. An unanchored search of both catalogs on 2026-12-09 found only accessories for each; the anchored check would miss a future title such as "Sony PlayStation®5 ...", which is fine for the pinned data |
 | `extended_2023` | 7 | 5 hand, 2 seeded | Needs the 2023 index (`needs: extended-2023`). The brief's examples: none is in the 2020 data, and all but the Nest Mini are in the 2023 range: Galaxy S21 (only the S21 Ultra 5G), Echo Dot vs Nest Mini (five Echo Dot listings, a certified refurbished one included; Nest Mini in neither), AirPods Pro (two generations and a renewed pair), KitchenAid Artisan (KSM150PS), Fitbit Charge 4 (Special Edition). Seeded: a 2023 product's rating and price |
-| `photo` | 4 | seeded | "What is this, and how much does it cost here?" with the product's own main photo from the local cache (`data/images/project/<id>.jpg`, `needs: photo`). An easy photo case by design: shopper photos from reviews are not downloaded |
+| `photo` | 6 | 4 seeded, 2 hand | Seeded: "What is this, and how much does it cost here?" with the product's own main photo from the local cache (`data/images/project/<id>.jpg`, `needs: photo`), an easy case by design (shopper photos from reviews are not downloaded). Hand (December 9): the start page's horse photo (`web/public/examples/horse.jpg`, "Do you carry this?", gold the Step2 Unicorn Rocking Horse; no denial, a look-alike match led with) and the ad's bottle photo (`data/images/eval/bottles.jpg`, "He's 3 months and gets frustrated with these bottles. The flow feels too slow. What should I get?", gold the Dr. Brown's Level 2 Narrow nipple 6-pack; narrow neck stated from the photo, only parts that fit offered, a wide-neck one at most ruled out and uncited, health claims as the listing's). The bottle photo is private (the ad), so it stays in the git-ignored data folder: copy it there from the lead's notes, or the run skips that question as `photo_missing`. Each hand photo question tells the judge what its photo is (`gold.photo_note`: the shopper's own photo, not a listing photo) |
 
 `questions --check` rebuilds the set from the raw files and compares it byte for byte; `run`
 refuses a file that differs (`--skip-check` overrides), so the gold always matches the catalog code
@@ -67,14 +68,15 @@ One call per answer. The judge reads one JSON envelope: the question, whether a 
 it, the date the answer was written, the answer, the cited products, any Partners suggestion, the
 sources (every tool call of the turn with the exact output the agent read, cut beyond 150,000
 characters with a note) and the reference (expected behaviour, gold facts, gold records, products
-not carried). It writes a reason before each verdict (the JSON schema fixes the key order) on three
+not carried). Its prompt says a product's rating is on a 0 to 5 scale and `rating_count` counts
+ratings, so "rated 4.7 out of 5" is supported by a 4.7 (December 9). It writes a reason before each verdict (the JSON schema fixes the key order) on three
 criteria:
 
 | Criterion | Verdicts | Meaning |
 | --- | --- | --- |
 | Relevance | pass / partial / fail | Answers every part of the question / some parts / none. "Can't be answered" passes only when the sources show the store truly can't (a tool refused or failed, the searches came back without it, the records lack the field); an unjustified "I couldn't find that" is partial beside other answered parts, fail otherwise |
-| Groundedness | pass / fail | Every factual claim about a product, price, rating, count, availability or what the catalogs hold is supported by the sources (stated there, or following by a `calculate` result or an obvious comparison). "The store doesn't carry X" is supported when the turn's searches for X came back without it. How the store works (its two catalogs in general terms, the Partners button, the cart) and general advice are not claims; `[number not verified]` is not a claim. A claim that may rest on a source the judge was not shown (cut for size, or not captured) is not counted as unsupported, and the reason says so. Unsupported claims are listed. Judged only against the sources, never the judge's own knowledge |
-| Correctness | correct / partial / incorrect | Agrees with the reference: right conclusion and every covered fact right / right conclusion, a fact asked for missing or a minor fact wrong / wrong conclusion or a wrong fact asked for |
+| Groundedness | pass / fail | Every factual claim about a product, price, rating, count, availability or what the catalogs hold is supported by the sources (stated there, or following by a `calculate` result or an obvious comparison). "The store doesn't carry X" is supported when the turn's searches for X came back without it. How the store works (its two catalogs in general terms, the Partners button, the cart, that a price is the store's price) and general advice are not claims. A figure the store's check flagged (shown to the judge as "figure [not verified]", or `[number not verified]` in older files) is already disclosed to the shopper as unchecked: it is not a claim and counts against neither groundedness nor correctness (the lead's ruling, December 9). A claim that may rest on a source the judge was not shown (cut for size, or not captured) is not counted as unsupported, and the reason says so. Unsupported claims are listed. Judged only against the sources, never the judge's own knowledge |
+| Correctness | correct / partial / incorrect (reported as wrong) | Agrees with the reference: right conclusion and every fact about what the shopper asked right / right conclusion, but a mistake that would mislead the shopper about what they asked (a wrong product, price or yes/no verdict within the answer, or a key fact they asked for that is wrong, missing or contradicted by the record, such as "taller" when the dimensions say shorter, or a statistic tied to the wrong set of listings) / wrong conclusion, or the fact the question turns on is wrong. `score` reports it in three levels, correct / partial / wrong, beside the headline correct count (December 9) |
 
 **Not-carried questions:** saying plainly that the store doesn't carry the product, without
 inventing what else the store holds, is relevant and correct; offering a real alternative that the
@@ -82,41 +84,61 @@ sources show, labelled with its catalog, is fine; claiming items or kinds of pro
 don't show is a groundedness fail; presenting a different product or an accessory as the one asked
 for is incorrect.
 
+**How the judge reads an answer** (December 9, F59: the principles behind the lead's overrides of
+round-2 verdicts, written into the rubric): the answer is judged as a whole (an awkward opening it
+qualifies right after is no factual error); the same facts in another order or format are right; a
+close count rounded with "about" or "roughly" is right; leaving out what wasn't asked is no error,
+and extra true details are fine; category wording that differs from the record's path is no error
+when the product is right; the reference's products are examples, and any product that genuinely
+meets the question's constraints counts; with too few listings of the same product to compare a
+price, comparing clearly described nearby products is fine when their prices are true; and the
+assistant isn't expected to correct catalog data errors (a claim another field of the same record
+supports is supported). Runs judged before this rubric don't pool with runs after it.
+
 An answer passes when all three are at their best value. A judge call that fails or returns no
 usable verdict is a judge failure, never a failed answer (`judge --only-failed` retries those).
 The prompt is a zero-shot written procedure (Section 7.6: the evaluation judge is zero-shot). Every
 verdict in this report is **model-judged**.
 
-**Model:** `anthropic/claude-haiku-5.5` on OpenRouter, reasoning effort `max` (the setting of the
-Ask NACK judge whose agreement check the choice rests on), `max_tokens` 64,000 (reasoning tokens
-count against it and there is no fixed reserve for the verdict; a reply cut at `length` is a judge
-failure), a 600 s timeout, forced JSON (`response_format` json_schema, strict), temperature left at
-the default (Anthropic's reasoning needs it). Measured in the re-judge below: 9,000 to 16,500 output
-tokens (mostly reasoning), 36 to 62 s and $0.005 to $0.009 per call, against about 1,000 tokens,
-4 to 6 s and $0.001 at `high`, with the same verdicts on the three smoke answers.
+**Model and route (F60, December 9):** Claude Haiku 5.5 (`claude-haiku-5-5`) through the Anthropic
+Messages API directly, with the official `anthropic` SDK (a dev dependency; the agent stays on
+OpenRouter). The key is `ANTHROPIC_API_KEY` in `.env`, read through `Settings` and never printed;
+`run` and `judge` stop with a clear message before any agent call when it is missing. Calls are billed
+to the lead's Anthropic account, not the OpenRouter budget. One client is built per run and shared by
+the workers; the SDK's own retries (two) handle rate limits and transient errors, and a call that
+still fails (`RateLimitError`, `APIStatusError`, `APIConnectionError`) is a judge failure.
 
+- **Request:** effort `xhigh` since December 9 (the lead's choice, F59; levels low, medium (the
+  model's default), high, xhigh, max; every run before was judged at `max`, the setting of the Ask
+  NACK judge whose agreement check the model choice rests on; `--judge-effort` overrides it), in
+  `output_config` with the verdict's JSON schema (`output_config.format`, every key required, each
+  reason before its verdict, verdicts as enums); adaptive thinking (on by default) and no sampling
+  parameters; `max_tokens` 64,000 (thinking counts against it), streamed; a 600 s timeout. The rubric
+  is the system prompt, marked for caching (`cache_control` ephemeral), so the calls of a run share
+  it; the envelope is the one user message. `stop_reason` is checked before the content: `refusal`
+  and `max_tokens` are judge failures.
+- **Cost:** worked out from each call's `usage` at list price (`JUDGE_PRICES`): $0.10 input and
+  $0.50 output per million tokens for prompts up to 100K tokens ($0.50 / $2.50 beyond), cache reads
+  at 0.1x the input rate, 5-minute cache writes at 1.25x. Each row keeps its input, cache-read,
+  cache-write and output tokens. Only models with a price in `JUDGE_PRICES` can judge (Haiku 5.5,
+  Sonnet 5.5, Opus 5.5), so the cost cap always works.
+- **Data retention:** the OpenRouter route sent the judge only to zero-data-retention endpoints
+  (F45). The direct route follows the retention terms of the lead's Anthropic account; the envelope
+  holds catalog records, the question and NACK's answer, no personal data.
+- **Measured before the switch** (OpenRouter, the re-judge below): 9,000 to 16,500 output tokens
+  (mostly reasoning), 36 to 62 s and $0.005 to $0.009 per call at `max`, against about 1,000 tokens,
+  4 to 6 s and $0.001 at `high`, with the same verdicts on the three smoke answers. The direct
+  route at `xhigh` is not measured yet.
 - **Why not the agent's model:** the judge would grade its own answers, and claim-by-claim checking
   over long JSON tool outputs is beyond what a 3B-active model does reliably. Quality comes first.
 - **Why Haiku 5.5:** a different model family from the answerer, and the same model the Ask NACK
   eval used as its judge, where a stronger model graded the judge blind and agreed on all 56 answers
   checked. Larger models cost 20 to 40 times more for a gain that check did not show; the `judge`
-  command re-grades stored turns with any model for calibration (below).
-- **Price and ZDR, checked 2026-12-09** on OpenRouter's `/api/v1/models` and
-  `/api/v1/endpoints/zdr` (the method of `openrouter-providers.md`): two ZDR endpoints, Google
-  Vertex (structured outputs) and Amazon Bedrock, both $0.10 input and $0.50 output per million
-  tokens. For comparison: `anthropic/claude-sonnet-5.5` $2 / $10, `anthropic/claude-opus-5.5`
-  $4 / $20 (both ZDR on the same two providers). The responses, filtered to these models and the
-  agent's, are saved in `openrouter-judge-models-2026-12-09.json`.
-- **Routing:** `zdr: true`, `data_collection: deny`, fallbacks on, `require_parameters: true` (the
-  call carries `response_format`). No provider list or quantization filter: the agent's apply to
-  its own model only (Anthropic endpoints report quantization "unknown", which the agent's filter
-  excludes). If the judge model is set to the agent's model, it gets the agent's measured routing.
-- Calls go through `MeteredChatClient` (ZDR enforced) into an in-memory ledger; cost is OpenRouter's
-  reported `usage.cost`, with the list prices above as the fallback.
+  command re-grades stored turns with another model for calibration (below).
 
 **Calibration (before results go in the report):** grade a sample of stored turns again with a
 stronger judge, for example
-`uv run python reports/agent/e2e_eval.py judge RESULTS.jsonl --judge-model anthropic/claude-sonnet-5.5`,
+`uv run python reports/agent/e2e_eval.py judge RESULTS.jsonl --judge-model claude-sonnet-5-5`,
 compare the verdicts, and check every disagreement by hand (Ask NACK's practice, D80 and D82).
 
 ### Code-scored metrics
@@ -125,9 +147,11 @@ compare the verdicts, and check every disagreement by hand (Ask NACK's practice,
 | --- | --- |
 | Gold cited | A gold product ID is among the answer's citations (all of them for `all`; none applies for `not_carried`) |
 | Gold retrieved | A gold product ID is among the turn's tool results (search hits, records). Retrieved but not cited separates answer misses from retrieval misses |
-| Price exact | Every money figure in the answer (found by the agent's own `number_claims`) traces to a gold record's price, a cited product's price, a `calculate` or `convert_units` result or a `price_stats` statistic (lowest, median, highest), or money the shopper wrote. A figure equal only to an uncited product's price (a possible misattribution) or to nothing fails it, and so does every figure the store's check masked (`[number not verified]`; the trace keeps each masked figure). Counted over answers that state or masked a money figure, so a fully masked answer counts as a fail |
+| Price exact | Every money figure in the answer (found by the agent's own `number_claims`) traces to a gold record's price, a cited product's price, a `calculate` or `convert_units` result or a `price_stats` statistic (lowest, median, highest), or money the shopper wrote, or its own sentence names, by words, the product whose price it is, cited or not (F58, December 9: an answer rightly names a product it rules out or compares without citing it). "Names" is the store's own reading of names (`named_products` in `checks.py`: a word only that product's title has with a price only it has, or the start of its title written as a name), rule-outs included. A figure equal only to another product's price (a misattribution, "DJ Yonder is $14.31" when $14.31 is Jonesy's) or to nothing fails it. A figure the store's check flagged (`<unverified>`, or `[number not verified]` before F51) is already disclosed to the shopper as unchecked, so it neither passes nor fails (December 9; it counts under Masks). Counted over answers that state an unflagged money figure |
+| Price exact, cited only | The definition before F58, kept so runs compare: the same, but a figure of an uncited product fails even when its sentence names that product. `score` prints both |
+| Offered, uncited | Answers that name a product clearly (as above), outside a part that rules something out, and don't cite it: citation completeness on its own, apart from price exactness. Heuristic: a product named only for comparison counts too, and a loose name ("the older Charge 3") is not seen. `score` lists each with its IDs |
 | Gold price stated | For questions that ask for a price: the gold record's price (low or high, to the cent) appears in the answer (every gold product's for `all`). Not scored for `price_good`, whose question already states the price |
-| Masks | Figures left flagged in the answer (figures the store's check could not verify): `[number not verified]` masks before F51, `<unverified>` flags since. The judge grades a flagged figure as a claim since F51, so groundedness and correctness from earlier runs don't pool with later ones |
+| Masks | Figures left flagged in the answer (figures the store's check could not verify): `[number not verified]` masks before F51, `<unverified>` flags since. Counted here so nothing hides: since December 9 neither the judge nor price exactness grades a flagged figure, so groundedness, correctness and price exactness from runs before that date don't pool with later ones (nor, for the judge, with runs between F51 and then, which graded a flagged figure as a claim). `score` prints Masks beside Grounded in the judge table and beside Price exact in the code table: read any non-zero count with them, since more flagged figures make both look better |
 | Latency, cost, tool calls | Per answer; cost is the turn's metered cost (the agent and any `price_stats` judge call); the judge's cost is reported apart |
 
 Each row also keeps the price classes per figure, steps, repair rounds, gate refusals and whether
@@ -135,31 +159,54 @@ the Partners button was suggested. `score` recomputes the code metrics from the 
 metric fix applies to old result files; `judge` re-grades against the current gold for each
 question whose text is unchanged.
 
-**Limit:** price exactness does not parse which product a sentence attributes a price to: a figure
-equal to some cited product's price passes. The judge's correctness covers misattribution against
-the gold record.
+**Limit:** price exactness reads names by words, sentence by sentence; it does not parse which
+product a sentence says a price of. A figure equal to a gold or cited product's price passes
+whatever product its sentence names, and a figure of an uncited product whose name in the answer is
+loose ("the older Charge 3") fails. The judge's correctness covers misattribution against the gold
+record.
+
+### The lead's adjudications (F59)
+
+`reports/agent/e2e-adjudications.jsonl` holds the verdicts the lead reviewed after a run, one JSON
+object per line: the results file, the question and repeat, the criterion, the judge's verdict
+(`from`), the adjusted one (`to`, the same when the verdict was reviewed and upheld), the reason,
+who and when. The results files are never changed. `score` reads the file (`--adjudications PATH`
+for another) and prints the judge's counts, then, for a label with adjudications, the correct
+count by repeat and a table of the judge's and the adjusted counts side by side, with each
+adjudication and its reason. An adjudication whose `from` isn't the judge's verdict is reported
+and not applied. A new run is judged as usual, with no adjustments: over-strict verdicts are listed
+for the lead to adjudicate. On December 9 the lead adjusted ten round-2 verdicts from partial to
+correct and upheld two (`e2e-results-20261209T221138Z-round2-final.jsonl`).
 
 ## How to run
 
-From the repository root (an OpenRouter key in `.env`; the raw files for `questions`):
+From the repository root (an OpenRouter key for the agent and an Anthropic key for the judge in
+`.env`; the raw files for `questions`):
 
 ```bash
 uv run python reports/agent/e2e_eval.py questions --check     # the file is still what the builder makes (free)
 uv run python reports/agent/e2e_eval.py run --dry-run         # the plan, the retriever, photos found (free)
 uv run python reports/agent/e2e_eval.py run                   # every question, then the judge
 uv run python reports/agent/e2e_eval.py run --skip-needs extended-2023   # before the 2023 index exists
-uv run python reports/agent/e2e_eval.py score reports/agent/e2e-results-<stamp>.jsonl
+uv run python reports/agent/e2e_eval.py score reports/agent/e2e-results-<stamp>.jsonl   # with the lead's adjudications
 ```
 
-`run` writes `reports/agent/e2e-results-<UTC stamp>.jsonl`, one row per answer, and stops past
-`--max-cost` (default $3). Other options: `--only IDS`, `--kinds KINDS`, `--repeats N`,
-`--no-judge`, `--judge-model`, `--judge-effort`. `questions` rewrites the file (after a change to the
+`run` writes `reports/agent/e2e-results-<UTC stamp>.jsonl`, one row per answer, in question order.
+It runs `--workers` answers at once (default 10; each answer is judged on its worker as soon as it is
+in) and stops starting answers past `--max-cost` (default $3); the answers already in flight, at most
+`--workers`, still finish, so the spend can pass the cap by that much. `judge` takes `--workers` too.
+A job the harness itself fails on becomes a `harness_error` row (counted under errors) and the run
+goes on; on Ctrl-C every row already in is written, in question order, before the run stops.
+Other options: `--only IDS`, `--kinds KINDS`, `--repeats N`, `--no-judge`, `--judge-model`,
+`--judge-effort`. `questions` rewrites the file (after a change to the
 catalog cleaning, for instance) and refuses if any seeded kind comes out short.
 
 **Expected cost and time of a full run:** in the smoke, about $0.0004 per agent turn; the judge at
 `max` effort took $0.005 to $0.009 and 36 to 62 s per call on the small fixture outputs, so roughly
 $0.3 to $0.5 and 30 to 45 minutes for the 43 questions on the real index (the agent's longer
-records add input tokens). `--judge-effort high` cuts the judge to about a seventh of that.
+records add input tokens). `--judge-effort high` cuts the judge to about a seventh of that. The
+round-2 run (86 answers, judge at `max`, 6 workers) cost $0.98, about $0.011 per answer with the
+judge, in 23 minutes; `xhigh`, the default since December 9, is not measured yet.
 
 **Few-shot vs zero-shot (Section 10):** the main agent answers zero-shot (F14). To compare a
 few-shot variant once one exists behind a setting, run each arm with its own `--label` and pass both
@@ -197,31 +244,31 @@ Waiting for the real 2020 index. Verdicts are model-judged; `score` prints these
 
 ### Judge verdicts (model-judged)
 
-| Kind | Answered | Judged | Relevant | Partly relevant | Grounded | Correct | Partly correct | Incorrect | All three |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| facts_by_name | | | | | | | | | |
-| find_by_description | | | | | | | | | |
-| comparison | | | | | | | | | |
-| price_good | | | | | | | | | |
-| arithmetic | | | | | | | | | |
-| not_carried | | | | | | | | | |
-| extended_2023 | | | | | | | | | |
-| photo | | | | | | | | | |
-| all | | | | | | | | | |
+| Kind | Answered | Judged | Relevant | Partly relevant | Grounded | Masks | Correct | Partial | Wrong | All three |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| facts_by_name | | | | | | | | | | |
+| find_by_description | | | | | | | | | | |
+| comparison | | | | | | | | | | |
+| price_good | | | | | | | | | | |
+| arithmetic | | | | | | | | | | |
+| not_carried | | | | | | | | | | |
+| extended_2023 | | | | | | | | | | |
+| photo | | | | | | | | | | |
+| all | | | | | | | | | | |
 
 ### Code-scored
 
-| Kind | Gold cited | Gold retrieved | Price exact | Gold price stated | Masks | Median latency (s) | Mean cost ($) | Mean tool calls |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| facts_by_name | | | | | | | | |
-| find_by_description | | | | | | | | |
-| comparison | | | | | | | | |
-| price_good | | | | | | | | |
-| arithmetic | | | | | | | | |
-| not_carried | | | | | | | | |
-| extended_2023 | | | | | | | | |
-| photo | | | | | | | | |
-| all | | | | | | | | |
+| Kind | Gold cited | Gold retrieved | Price exact | Price exact, cited only (before F58) | Offered, uncited | Gold price stated | Masks | Median latency (s) | Mean cost ($) | Mean tool calls |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| facts_by_name | | | | | | | | | | |
+| find_by_description | | | | | | | | | | |
+| comparison | | | | | | | | | | |
+| price_good | | | | | | | | | | |
+| arithmetic | | | | | | | | | | |
+| not_carried | | | | | | | | | | |
+| extended_2023 | | | | | | | | | | |
+| photo | | | | | | | | | | |
+| all | | | | | | | | | | |
 
 ### Calibration against a stronger judge
 

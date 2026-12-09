@@ -51,9 +51,13 @@ the model takes is visible, but quietly, and the final answer stays the focal po
   state each turn. The UI keeps the conversation in memory only; a reload starts fresh.
 - Product photos load on demand from each record's `main_image_url` (F29; Amazon's photo CDN
   served 74,991 of 75,000 in our download). A photo that fails to load shows a paper placeholder.
-- Labels the data requires: every price with its listing year ("$89.99 · 2020 listing"; partner
-  prices "today"); the extended range labelled "2023 range"; colors labelled as judged by a model
-  from the photo (F6); partner fields Shopify marks "Inferred" labelled (7.4).
+- Labels the data requires: colors labelled as judged by a model from the photo (F6); partner
+  fields Shopify marks "Inferred" labelled (7.4). Since December 9 (Nguyen): the store reads as
+  real. Answers, cart lines, the order confirmation and the steps name no listing year or range,
+  and every store price reads as the store's own; nothing calls the cart or the order simulated,
+  and nothing claims a payment, charge, shipping or delivery either. Where a product comes from
+  (2020 data, 2023 data, Shopify) is the product detail view's to show; the product tags keep
+  their listing year and "2023 range" note until that view lands.
 - Image assets, if any, may use OpenAI's image model within the $50 cap shared with the ad;
   default to CSS and SVG.
 
@@ -106,8 +110,8 @@ keyboard shortcut) lists the recorded replays.
   those labels and pieces rather than as tool names and arguments in monospace (Nguyen, December
   9, F52); the result's words stay text for screen readers. Never cost or tokens.
 - The **answer** is the focal point: Markdown prose, then the cited products as **paper tags**
-  (photo, title, price with listing year, quiet labels), in citation order, at most six with
-  "+N more".
+  (photo, title, price, quiet labels), in citation order, at most six with "+N more". A product
+  the answer mentions only to rule it out gets no tag (December 9).
 - If the agent emits `suggest_partners`, a one-line paper note under the answer offers the
   Partners pill (pointing at it); the pill itself gets a gentle nudge.
 
@@ -125,8 +129,9 @@ keyboard shortcut) lists the recorded replays.
   working line shows "Searching partner merchants" (the subagent returns a finished report, so
   this is one step; its own searches stay inside the Prices & Partners seat's entry point), then
   the `partner_report` slides the **sheet** over from the right: what the subagent understood it
-  searched for (its opening line), offers grouped by product (photo, title, merchant, price
-  "today", condition, "Inferred" labels), each offer linking out to the merchant in a new tab.
+  searched for (its opening line), offers grouped by product (photo, title, merchant, price,
+  condition, "Inferred" labels), each offer linking out to the merchant in a new tab. No source
+  line or "live today" label: where the offers came from is the product detail view's to say.
 - Then the conversation continues in the main thread: in the same `/api/partners` request, the
   main agent writes a short follow-up (one to three sentences) comparing the partner offers with
   what the store carries, under the same checks as any answer (my call: one more model call, but
@@ -140,9 +145,9 @@ keyboard shortcut) lists the recorded replays.
 - NACK decides what goes in the cart from the conversation: what the shopper chose or clearly
   favoured, partner items included; never what they rejected; if nothing is clear, it asks. It
   adds the lines with cart tools, says what it added in one or two lines, and invites changes.
-- The **sheet** shows the cart: each line's photo, title, quantity, unit price and its label
-  ("2020 listing", "2023 listing" or "partner, today" with the merchant), and the total, computed
-  in code and labelled **simulated** (it mixes years and merchants, F22's spirit).
+- The **sheet** shows the cart: each line's photo, title, quantity and unit price (a partner line
+  also names the merchant that sells it, "Sold by Ramp Life"), and the **Total**, computed in
+  code. No listing year, source label or note on the total (December 9).
 - The shopper keeps chatting to change it ("drop the blue one", "two of those"); each change
   updates the sheet with a small animation.
 - One slide-over slot: when both a partner report and a cart exist, the sheet has two tabs
@@ -152,8 +157,10 @@ keyboard shortcut) lists the recorded replays.
 - **Place order** (in the cart sheet) asks for no name, address or payment and sends nothing to
   any merchant (ARCHITECTURE 7.4's "no checkout" holds; the order is simulated in the browser).
 - Micro-animations take over the screen: the conversation's sheets gather and lift away, and a
-  receipt prints out on a cleared page: a simulated order number, the lines, the simulated total,
-  "No payment taken. Nothing was sent to any merchant."
+  receipt prints out on a cleared page, read like a store's: "Order placed", "Thank you for
+  shopping with Flow.", the order number and date, the lines (a partner line with its merchant)
+  and the Total. It claims no payment, charge, shipping or delivery, and doesn't say the order is
+  simulated (December 9).
 - **Continue chatting** clears the receipt and starts a brand-new conversation: empty cart,
   partners off again (new conversations start off, 7.4).
 
@@ -207,7 +214,7 @@ slip of toned washi with a torn edge and a soft shadow (the question, the produc
 composer, the sheet, the confirmation); NACK's answer is set straight onto the page in a calm
 Mincho serif, so it stays the focal point; ink plus one verdigris accent. One motion vocabulary:
 ink soaks in, paper drifts and settles, paper lifts away, the seal is pressed. The confirmation
-is one sheet that lands, inks in line by line and takes a pressed "Flow · simulated" seal; the
+is one sheet that lands, inks in line by line and takes a pressed "Flow · received" seal; the
 return lifts it away and the start page inks in.
 
 **Dark mode is optional (Nguyen): built last, only if time allows.** If built, it is the
@@ -228,8 +235,8 @@ All in the lead's contracts (`src/nackshop/contracts/`); the agent and API core 
 - **`CitationEvent.card: ProductCard`** (required): set by the citation check from this turn's
   tool results.
 - **Cart**: `CartLine` (`card: ProductCard`, `quantity` 1 to 10, `unit_price`, `label`: one of
-  `"2020 listing"`, `"2023 listing"`, `"partner, today"`; a partner line's merchant is on its
-  card), `Cart` (`lines`, at most 20; `subtotal` computed in code), carried in the signed
+  `"2020 listing"`, `"2023 listing"`, `"partner, today"`, kept as data: since December 9 neither
+  the shopper nor the model reads it; a partner line's merchant is on its card), `Cart` (`lines`, at most 20; `subtotal` computed in code), carried in the signed
   conversation state next to the partner flag and reports.
 - **Cart tools** (main agent, both prompts): `cart_add(product_id, quantity=1)`,
   `cart_remove(product_id, quantity=None)` (None removes the line), `cart_view()`. A catalog

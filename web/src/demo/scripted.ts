@@ -11,7 +11,7 @@ import type { Recording } from "./types";
 
 export const HELMET_Q = "A skateboard helmet under $40?";
 export const HELMET_ANSWER =
-  "Two Triple Eight Sweatsaver helmets fit under $40: the **Zest Rubber** one at $33.81 and the **All Black Rubber** one at $38.13, both 2020 listings. For a younger rider, the Mongoose Kids Mountain Bike Helmet is $22.99 (2020 listing).";
+  "Two Triple Eight Sweatsaver helmets fit under $40: the **Zest Rubber** one at $33.81 and the **All Black Rubber** one at $38.13. For a younger rider, the Mongoose Kids Mountain Bike Helmet is $22.99.";
 
 // --- catalog cards (fixture records and colors) ------------------------------------------------
 
@@ -149,13 +149,13 @@ export function helmetTurn(): TimedEvent[] {
     result(2500, "c2", "price_stats", "3 comparable listings", ["B01MYTOKV8", "B00M553N6G", "B0039TJYSS"]),
     ...a.rows,
     ...c,
-    [end + 300, { type: "suggest_partners", reason: "Partners may have these helmets new today." }],
+    [end + 300, { type: "suggest_partners", reason: "Partners may have these helmets new." }],
     ...finish(end + 600, "helmet"),
   ]);
 }
 
 export function photoTurn(): TimedEvent[] {
-  const a = answer(3300, "Your photo looks closest to the Royal Blue Rubber Sweatsaver at $41.92 and the Zest Rubber one at $33.81, which sit $8.11 apart. Both are 2020 listings.");
+  const a = answer(3300, "Your photo looks closest to the Royal Blue Rubber Sweatsaver at $41.92 and the Zest Rubber one at $33.81, which sit $8.11 apart.");
   const end = a.end + 300 + 200;
   return rows([
     step(300, "Searching by your photo"),
@@ -174,12 +174,12 @@ export function photoTurn(): TimedEvent[] {
 }
 
 export function extendedTurn(): TimedEvent[] {
-  const a = answer(2700, "Our 2023 range has the Gothic Mothman plush at $18.99 (2023 listing). Nothing in the 2020 range matched.", 2);
+  const a = answer(2700, "We have the Gothic Mothman plush at $18.99: a stuffed moth doll with bright red eyes.", 2);
   return rows([
     step(300, 'Searching the store for "mothman plush"'),
     call(600, "c1", "search", { text: "mothman plush" }),
     result(1100, "c1", "search", "No products found"),
-    step(1500, "Searching our extended range…"),
+    step(1500, 'Searching further for "mothman plush"'),
     call(1800, "c2", "search", { text: "mothman plush", filters: { catalogs: ["extended-2023"] } }),
     result(2300, "c2", "search", "1 product found", ["B09X9XW42H"]),
     ...a.rows,
@@ -189,7 +189,7 @@ export function extendedTurn(): TimedEvent[] {
 }
 
 export function partnersTurn(): TimedEvent[] {
-  const a = answer(1100, "Partners have the All Black Sweatsaver new today: $39.95 at Ramp Life and $42.00 at Skate Supply Co. Flow's 2020 listing for it was $38.13.");
+  const a = answer(1100, "Partners have the All Black Sweatsaver new: $39.95 at Ramp Life and $42.00 at Skate Supply Co. Ours is $38.13.");
   return rows([
     step(200, "Searching partner merchants"),
     // A fresh copy per stream, as the live API's parsed JSON is: a second search brings a new report, not the same object.
@@ -204,7 +204,7 @@ export function partnersTurn(): TimedEvent[] {
 export function checkoutTurn(): TimedEvent[] {
   const first = cartOf([catalogLine("B01MYTOKV8", 1)]);
   const second = cartOf([catalogLine("B01MYTOKV8", 1), partnerLine("fx-p2", 1)]);
-  const a = answer(2900, "I added the Zest Rubber Sweatsaver (2020 listing, $33.81) and the All Black one from Ramp Life (partner, today, $39.95). Want to change anything?");
+  const a = answer(2900, "I added the Zest Rubber Sweatsaver ($33.81) and the All Black one from Ramp Life ($39.95). Want to change anything?");
   return rows([
     step(300, "Adding to your cart"),
     call(600, "c1", "cart_add", { product_id: "B01MYTOKV8", quantity: 1 }),
@@ -251,7 +251,7 @@ export function manyCardsTurn(): TimedEvent[] {
 export function compareTurn(): TimedEvent[] {
   const found = ["B0714JQV6D", "B07944PNH6", "B01MYTOKV8", "B00M553N6G", "B0039TJYSS"];
   const read = found.slice(0, 3);
-  const a = answer(5600, "For a young rider, the Mongoose Kids Mountain Bike Helmet is $22.99, the lowest of the three I compared (2020 listings). The Hornit Mini Lids lists from $29.44 to $49.99, and the Zest Rubber Sweatsaver is $33.81.");
+  const a = answer(5600, "For a young rider, the Mongoose Kids Mountain Bike Helmet is $22.99, the lowest of the three I compared. The Hornit Mini Lids runs from $29.44 to $49.99, and the Zest Rubber Sweatsaver is $33.81.");
   return rows([
     step(300, 'Searching the store for "kids helmet"'),
     call(600, "c1", "search", { text: "kids helmet", filters: {} }),
@@ -270,7 +270,7 @@ export function compareTurn(): TimedEvent[] {
 
 /** A unit conversion and a calculation called together, as one tool step. */
 export function figuresTurn(): TimedEvent[] {
-  const a = answer(2900, "22 inches is 55.88 cm. The Royal Blue Rubber Sweatsaver costs $8.11 more than the Zest Rubber one: $41.92 against $33.81, both 2020 listings.");
+  const a = answer(2900, "22 inches is 55.88 cm. The Royal Blue Rubber Sweatsaver costs $8.11 more than the Zest Rubber one: $41.92 against $33.81.");
   return rows([
     step(300, "Converting units"),
     call(600, "c1", "convert_units", { value: 22, from_unit: "in", to_unit: "cm" }),
@@ -304,7 +304,7 @@ export function colorsTurn(): TimedEvent[] {
 export function cartCheckTurn(): TimedEvent[] {
   const before = cartOf([catalogLine("B01MYTOKV8", 1), partnerLine("fx-p2", 1)]);
   const after = cartOf([catalogLine("B01MYTOKV8", 1)]);
-  const a = answer(2900, "Done: the Ramp Life helmet is out. Your cart has the Zest Rubber Sweatsaver at $33.81 (2020 listing).", 2);
+  const a = answer(2900, "Done: the Ramp Life helmet is out. Your cart has the Zest Rubber Sweatsaver at $33.81.", 2);
   return rows([
     step(300, "Checking your cart"),
     call(600, "c1", "cart_view", {}),
@@ -320,7 +320,7 @@ export function cartCheckTurn(): TimedEvent[] {
 
 /** With partners on, a typed turn that asks partners itself (ask_partners), its report after the result. */
 export function askPartnersTurn(): TimedEvent[] {
-  const a = answer(2600, "Little Riders has a blue kids' multi-sport helmet new today for $44.99.", 2);
+  const a = answer(2600, "Little Riders has a blue kids' multi-sport helmet, new, for $44.99.", 2);
   return rows([
     step(300, "Searching partner merchants"),
     call(600, "c1", "ask_partners", { request: "a blue kids helmet" }),
@@ -337,7 +337,7 @@ export const UNVERIFIED_Q = "How much is the Zest one in a medium?";
 /** An answer with one figure the store's checks couldn't verify, even after the repair round: the server keeps it,
  *  flagged in <unverified> tags (F51), and the UI shows it with its warning (the `unverified` scene). */
 export function unverifiedTurn(): TimedEvent[] {
-  const a = answer(2600, "The **Zest Rubber** Sweatsaver is $33.81 in small (2020 listing). The medium was listed at <unverified>$35.99</unverified> (2020 listing).", 2);
+  const a = answer(2600, "The **Zest Rubber** Sweatsaver is $33.81 in small. The medium is <unverified>$35.99</unverified>.", 2);
   return rows([
     step(300, 'Searching the store for "Triple Eight Sweatsaver Zest"'),
     call(600, "c1", "search", { text: "Triple Eight Sweatsaver Zest" }),

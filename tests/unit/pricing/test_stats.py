@@ -99,10 +99,9 @@ def test_conflicting_records_cannot_choose_a_price_by_input_order(reverse):
 def test_mixed_periods_refuse_even_when_a_shared_id_or_majority_could_hide_them(other_source):
     records = [listing(i) for i in "abc"] + [listing("a", source=other_source)]
     result = compute_price_stats(records, [judgment(i) for i in "abc"], "new")
-    # The same neutral wording for a 2020 vs 2023 store mix as for a partner listing.
-    assert result.refused == (
-        "Cannot combine prices from different listing years; compare one year at a time."
-    )
+    # The same neutral wording for a 2020 vs 2023 store mix as for a partner listing, and no
+    # listing year: the main agent reads it and never gives a store price a year (Dec 9).
+    assert result.refused == "These listings can't be pooled into one price comparison."
     assert "partner" not in result.refused
     assert result.kept_ids == [] and result.count == 0 and result.listed_year is None
     assert (result.lowest, result.median, result.highest) == (None, None, None)

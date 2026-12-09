@@ -102,6 +102,8 @@ def run(records, *, labels=None, context=None, store=None, llm=None):
 def assert_refused(result):
     assert result.refused and result.refused.strip()
     assert (result.lowest, result.median, result.highest) == (None, None, None)
+    # The main agent reads the reason and never gives a store price a year (Dec 9).
+    assert "2020" not in result.refused and "2023" not in result.refused
 
 
 def test_existing_interfaces_prices_and_single_judge_call():

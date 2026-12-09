@@ -14,6 +14,7 @@ import openai
 import pytest
 
 from nackshop.agent.atlas import RetrievalUnavailable
+from nackshop.agent.cards import card_from_partner
 from nackshop.agent.cart import add_to_cart, resolve_card
 from nackshop.agent.loop import (
     GAVE_UP_TEXT,
@@ -597,6 +598,158 @@ def test_uncited_product_is_repaired_then_dropped():
     assert note["role"] == "user" and "B07KMVJJK7" in note["content"]
     assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
     assert {"type": "dropped_citation", "product_ids": ["B07KMVJJK7"]} in trace
+
+
+# An answer that names products cites them (Dec 9): the saved case named three products with
+# prices and cited none, so the shopper saw no cards.
+ZEST_NAMED = "The Zest Rubber Sweatsaver helmet is $33.81."
+
+
+def test_an_answer_naming_products_without_sources_is_repaired():
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=ZEST_NAMED),
+            ScriptedReply(content=f"{ZEST_NAMED}\n<sources>B01MYTOKV8</sources>"),
+        ]
+    )
+    events = run(kit, trace=trace)
+    assert len(kit.llm.requests) == 3
+    assert of(events, "step")[-1].label == "Double-checking the numbers and sources"
+    note = kit.llm.requests[2]["messages"][-1]["content"]
+    assert "cites none of them" in note and 'B01MYTOKV8 ("Triple Eight Sweatsaver' in note
+    [repair] = [r for r in trace if r["type"] == "repair"]
+    assert repair["uncited"] == {"product_ids": ["B01MYTOKV8"]} and repair["claims"] == []
+    assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
+    assert not [r for r in trace if r["type"] == "attached_citation"]
+
+
+def test_an_answer_still_citing_nothing_is_cited_by_code_for_what_it_clearly_names():
+    trace: list[dict] = []
+    named = f"{ZEST_NAMED} For a younger rider, the Mongoose Kids Mountain Bike Helmet is $22.99."
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=named),
+            ScriptedReply(content=named),  # the repair still cites nothing
+        ]
+    )
+    events = run(kit, trace=trace)
+    assert len(kit.llm.requests) == 3  # one repair round, no more
+    assert text_of(events) == named
+    citations = of(events, "citation")
+    assert [c.product_id for c in citations] == ["B01MYTOKV8", "B0714JQV6D"]
+    assert [c.card.price_low for c in citations] == [33.81, 22.99]
+    assert {"type": "attached_citation", "product_ids": ["B01MYTOKV8", "B0714JQV6D"]} in trace
+
+
+def test_a_price_alone_earns_the_repair_but_never_a_citation_from_code():
+    # $33.81 is the Zest helmet's price, but "Triple Eight" names five listings: precision first.
+    vague = "The one at $33.81 is the cheapest Triple Eight helmet."
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=vague),
+            ScriptedReply(content=vague),
+        ]
+    )
+    events = run(kit)
+    assert len(kit.llm.requests) == 3 and of(events, "citation") == []
+
+
+def test_a_cart_reply_naming_its_lines_is_not_sent_back():
+    # Products only the cart shows are not observed: a checkout reply needn't cite its lines.
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("cart_add", {"product_id": "B01MYTOKV8"})]),
+            ScriptedReply(content="Added the Zest Rubber Sweatsaver helmet. The total is $33.81."),
+        ]
+    )
+    events = run(kit, "Add the Zest helmet to my cart")
+    assert len(kit.llm.requests) == 2 and of(events, "citation") == []
+
+
+def partner_report_state(kit) -> ConversationState:
+    """Partners on, with an earlier signed report of the two fixture partner helmets (fx-p1 from
+    Skate Supply Co at $42.00, fx-p2 from Ramp Life at $39.95)."""
+    earlier = PartnerReport(
+        query_understood="a Triple Eight helmet",
+        records=fixture_partner_products()[:2],
+        text="Two partner helmets.",
+        created_at=datetime(2026, 12, 8, tzinfo=UTC),
+        catalog_calls=1,
+    )
+    return partners_on().with_report(kit.services.signer.sign_report(earlier))
+
+
+def checkout_turn(kit, state, trace=None) -> list:
+    messages = [
+        ChatMessage(role="user", content="Find the Triple Eight helmet at partner stores"),
+        ChatMessage(role="assistant", content="Ramp Life has it new for $39.95."),
+        ChatMessage(role="user", content="", kind="checkout"),
+    ]
+    return list(
+        run_turn(
+            messages,
+            state=state,
+            photo=None,
+            services=kit.services,
+            settings=kit.settings,
+            trace=trace,
+        )
+    )
+
+
+def test_partners_then_checkout_naming_the_partner_line_is_not_sent_back():
+    # The signed report puts fx-p2 among the products this turn's evidence shows; once Checkout
+    # puts it in the cart, the reply naming it needn't cite it (no repair round, no code card).
+    reply = (
+        "I added the Triple Eight Sweatsaver Helmet - Black Rubber (Small) from Ramp Life. The "
+        "total is $39.95. Want to change anything?"
+    )
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("cart_add", {"product_id": "fx-p2"})]),
+            ScriptedReply(content=reply),
+        ],
+        partner_search=fake_partner_search(),
+    )
+    trace: list[dict] = []
+    events = checkout_turn(kit, partner_report_state(kit), trace)
+    assert len(kit.llm.requests) == 2 and text_of(events) == reply
+    assert of(events, "citation") == [] and "step" not in types(events)[-4:]
+    assert not [r for r in trace if r["type"] in ("repair", "attached_citation")]
+
+
+def test_a_reply_naming_a_partner_line_already_in_the_cart_is_not_sent_back():
+    reply = (
+        "Your cart already holds the Triple Eight Sweatsaver Helmet - Black Rubber (Small) from "
+        "Ramp Life. The total is $39.95."
+    )
+    kit = make_kit([ScriptedReply(content=reply)], partner_search=fake_partner_search())
+    state = partner_report_state(kit)
+    card = card_from_partner(state.partner_reports[0].report.records[1])
+    state = state.with_cart(add_to_cart(Cart(), card, 1))
+    events = checkout_turn(kit, state)
+    assert len(kit.llm.requests) == 1 and of(events, "citation") == []
+
+
+def test_a_rewrite_with_an_empty_sources_block_gets_no_card_from_code():
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=ZEST_NAMED),
+            ScriptedReply(content=f"{ZEST_NAMED}\n<sources></sources>"),  # none on purpose
+        ]
+    )
+    events = run(kit, trace=trace)
+    assert len(kit.llm.requests) == 3
+    note = kit.llm.requests[2]["messages"][-1]["content"]
+    assert "end with an empty <sources></sources>" in note
+    assert text_of(events) == ZEST_NAMED and of(events, "citation") == []
+    assert not [r for r in trace if r["type"] == "attached_citation"]
 
 
 def test_suggestion_while_partners_are_off():

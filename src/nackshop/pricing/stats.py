@@ -35,7 +35,7 @@ def compute_price_stats(
     refused = None
     if len({listing.listed_year for listing in matching}) > 1:
         # This function has no target year with which to choose one of the periods.
-        refused = "Cannot combine prices from different listing years; compare one year at a time."
+        refused = "These listings can't be pooled into one price comparison."
         matching = []
 
     unique: dict[str, Listing] = {}

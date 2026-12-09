@@ -135,7 +135,6 @@ def test_cart_add_prices_from_the_record_and_returns_the_cart():
                 "quantity": 1,
                 "unit_price": 33.81,
                 "line_total": 33.81,
-                "label": "2020 listing",
                 "merchant": None,
             }
         ],

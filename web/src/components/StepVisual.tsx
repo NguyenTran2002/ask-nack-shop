@@ -9,7 +9,7 @@
 // arriving again. A step's place among the turn's drawn steps (`index`) picks its row's tilt and its pieces' torn edges, so
 // it looks the same in both. The result's words (its caption) ink in the moment its pieces start to land, never after.
 import type { CSSProperties, ReactNode } from "react";
-import { formatMoney, priceYear } from "../format";
+import { formatMoney, lineSource } from "../format";
 import { deckle } from "../paper/deckle";
 import { Paper } from "../paper/Paper";
 import type { Step } from "../state/conversation";
@@ -80,7 +80,6 @@ function SearchVisual({ step, seed, photo }: VisualProps) {
         {slip.photo && photo && <img className="t-photo" src={photo} alt="" />}
         {slip.text && <span className="t-text">{slip.text}</span>}
         {slip.photo && !photo && !slip.text && <span className="t-text">your photo</span>}
-        {slip.range && <span className="t-range">2023 range</span>}
       </Paper>
       <span className="t-found">
         {step.done ? Array.from({ length: shown }, (_, k) => <Tag key={k} k={k} />) : <Ghosts n={3} />}
@@ -236,6 +235,8 @@ function PartnersVisual({ step, seed }: VisualProps) {
 
 function CartVisual({ step, seed }: VisualProps) {
   const line = step.line ?? null;
+  // No listing year beside a store line's price (the store's price is simply its price); a partner line names its seller.
+  const source = line ? lineSource(line) : null;
   const viewing = step.tool === "cart_view";
   // The direction is the tool's: a removal always slides its line out of the cart (with what is left, or struck through
   // when nothing is); an add slides it in. The content is the cart's.
@@ -252,8 +253,8 @@ function CartVisual({ step, seed }: VisualProps) {
                 <span className="ls-title">{line.card.title}</span>
                 <span className="ls-meta">
                   <span className="ls-qty">× {line.quantity}</span>{" "}
-                  <span className="ls-price">{formatMoney(line.unit_price)}</span>{NBSP}
-                  <span className="ls-year">{priceYear(line.card)}</span>
+                  <span className="ls-price">{formatMoney(line.unit_price)}</span>
+                  {source && <>{NBSP}<span className="ls-src">{source}</span></>}
                 </span>
               </span>
             </>

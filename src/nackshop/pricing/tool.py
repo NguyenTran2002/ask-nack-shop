@@ -166,7 +166,7 @@ def price_stats(
             break
     if len(candidates) < MIN_COMPARABLES:
         return _refused(
-            f"Only {len(candidates)} distinct single-price listings were available in {year}; "
+            f"Only {len(candidates)} distinct single-price listings were available; "
             f"at least {MIN_COMPARABLES} are needed before judging comparability.",
             year,
         )

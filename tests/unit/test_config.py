@@ -12,6 +12,7 @@ KEYS = (
     "mongo_uri_extended",
     "voyage_api_key",
     "openrouter_api_key",
+    "anthropic_api_key",
     "li_api_key",
 )
 

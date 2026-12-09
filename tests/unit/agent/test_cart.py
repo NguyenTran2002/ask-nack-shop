@@ -1,6 +1,6 @@
-"""The simulated cart, in code (checkout backend plan, Task 3): one price per line from a record or
-a signed partner report, quantities that add up within the limits, removal, the product lookup
-behind `cart_add`, and the cart as the model reads it."""
+"""The cart, in code (checkout backend plan, Task 3; simulated, decision F31): one price per line
+from a record or a signed partner report, quantities that add up within the limits, removal, the
+product lookup behind `cart_add`, and the cart as the model reads it."""
 
 import re
 from datetime import UTC, datetime
@@ -140,11 +140,15 @@ def test_refusals_and_the_note_hold_no_checked_figures():
     assert str(MAX_LINE_QUANTITY) in LINE_FULL and str(MAX_CART_LINES) in CART_FULL
 
 
-def test_the_note_names_every_label_and_no_screen_position():
+def test_the_note_speaks_like_a_store_and_names_no_screen_position():
     # The cart opens as a side panel or full-screen, depending on the screen: never say where.
-    assert all(f'"{label}"' in CART_NOTE for label in CART_LABELS.values())
     assert not any(word in CART_NOTE.lower() for word in ("beside", "panel", "right", "left"))
-    assert "simulated total" in CART_NOTE
+    # A store's cart: the total, no listing years or source labels, no hedging (Dec 9).
+    assert "call it the total" in CART_NOTE and "merchant" in CART_NOTE
+    assert not any(f'"{label}"' in CART_NOTE for label in CART_LABELS.values())
+    for word in ("simulated", "listing", "2020", "2023", "today", "payment", "charged"):
+        assert word not in CART_NOTE.lower(), word
+    assert "Place order" in CART_NOTE
 
 
 # --- adding and removing -----------------------------------------------------------------------
@@ -270,7 +274,6 @@ def test_render_cart_has_line_totals_subtotal_and_note():
                 "quantity": 2,
                 "unit_price": 33.81,
                 "line_total": 67.62,
-                "label": "2020 listing",
                 "merchant": None,
             },
             {
@@ -279,7 +282,6 @@ def test_render_cart_has_line_totals_subtotal_and_note():
                 "quantity": 1,
                 "unit_price": 42.0,
                 "line_total": 42.0,
-                "label": "partner, today",
                 "merchant": "Skate Supply Co",
             },
             {
@@ -288,7 +290,6 @@ def test_render_cart_has_line_totals_subtotal_and_note():
                 "quantity": 3,
                 "unit_price": 8.7,
                 "line_total": 26.1,
-                "label": "2023 listing",
                 "merchant": None,
             },
         ],
@@ -296,3 +297,5 @@ def test_render_cart_has_line_totals_subtotal_and_note():
         "note": CART_NOTE,
     }
     assert render_cart(Cart()) == {"lines": [], "subtotal": 0.0, "note": CART_NOTE}
+    # The line's label (its listing year) stays on the line, never in what the model reads.
+    assert cart.lines[0].label == "2020 listing" and "listing" not in str(body["lines"])

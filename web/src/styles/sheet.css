@@ -14,8 +14,8 @@
 /* The open sheet makes room: the thread and the composer, its pills with it, move left. */
 .stage[data-sheet] .thread, .stage[data-sheet] .composer { translate: var(--shift) 0; }
 
-/* Inside the sheet: a panel per kind of content. A panel's head row (title, chip, Close) and its foot stay put; only the
-   body between them scrolls, with no scrollbar. */
+/* Inside the sheet: a panel per kind of content. A panel's head row (title and Close) and the cart's foot stay put;
+   only the body scrolls, with no scrollbar. */
 .sheet-inner { position: relative; z-index: 1; display: flex; flex-direction: column; height: 100%; padding: 30px 32px 28px; }
 
 /* A panel fills the sheet, so its foot sits at the bottom. One that a tab brings in soaks in (0.5 s soak). */
@@ -26,7 +26,6 @@
 .sheet-head { flex: none; display: flex; align-items: center; gap: 10px; }
 .sheet-head h2 { flex: 1; font: 600 24px/1 var(--serif); }
 .sheet-panel h2:focus { outline: none; } /* focus lands here when the sheet opens: a place to start reading, not a control */
-.chip { font: 400 12px/1 var(--sans); color: var(--accent); }
 .sheet-close { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; color: var(--ink2); transition: background .3s; }
 .sheet-close:hover { background: var(--accent-2); }
 .sheet-close svg { display: block; }
@@ -41,7 +40,6 @@
 .sheet-body::-webkit-scrollbar { display: none; }
 .sheet-lede { margin: 0 0 22px; font: 400 13.5px/1.6 var(--sans); color: var(--ink2); overflow-wrap: anywhere; }
 .lede-lead { color: var(--ink3); }
-.sheet-foot { flex: none; padding-top: 12px; font: 400 11.5px/1.5 var(--sans); color: var(--ink3); }
 
 /* With both a report and a cart, the tab row is the title: the two names set like the heading, the open one in ink and
    the other in quiet ink, with a short stroke of verdigris under the open one (so the choice is not shown by color
@@ -86,7 +84,6 @@
 .offer a.m:hover .m-out { translate: 1.5px -1.5px; }
 .o-cost { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
 .offer .o-price { font: 600 15px/1 var(--serif); }
-.offer .year { color: var(--ink3); } /* "today": quieter in the sheet, where every price says it */
 .offer .o-meta { grid-column: 1 / -1; font-size: 11.5px; color: var(--ink3); }
 .o-cond + .inferred { margin-left: 6px; }
 .offers-none { padding: 18px 0; border-top: 1px solid var(--line); font: 400 13.5px/1.6 var(--sans); color: var(--ink3); }

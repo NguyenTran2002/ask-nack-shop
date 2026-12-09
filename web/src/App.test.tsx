@@ -153,7 +153,7 @@ describe("App", () => {
     const u = await askHelmet();
     await u.click(screen.getByRole("button", { name: "Checkout" }));
     const sheet = await screen.findByRole("complementary", { name: "Your cart" }, { timeout: 4000 });
-    expect(await within(sheet).findByText("Simulated total", undefined, { timeout: 4000 })).toBeTruthy();
+    expect(await within(sheet).findByText("Total", undefined, { timeout: 4000 })).toBeTruthy();
     expect(await within(sheet).findByText("$73.76", undefined, { timeout: 4000 })).toBeTruthy();
     await waitFor(() => expect((within(sheet).getByRole("button", { name: "Place order" }) as HTMLButtonElement).disabled).toBe(false), { timeout: 4000 });
     await u.click(within(sheet).getByRole("button", { name: "Place order" }));

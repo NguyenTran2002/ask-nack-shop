@@ -1,7 +1,8 @@
 // The cart, the sheet's cart panel under its head (styles/cart.css; mockup markup 425–440, CSS 166–178): a line that
-// says NACK filled it, then one line per product (its photo on a white mount, its title, where its price comes from,
-// and its price, with the quantity when there is more than one), then the simulated total, a note on what that total
-// mixes, and Place order. The total is the server's `subtotal`, as given: nothing here adds anything up.
+// says NACK filled it, then one line per product (its photo on a white mount, its title, the merchant that sells a
+// partner product, and its price, with the quantity when there is more than one), then the total and Place order. The
+// total is the server's `subtotal`, as given: nothing here adds anything up. No listing year or catalog label: to the
+// shopper a store price is simply the store's (the product detail view will name the source).
 //
 // The lede and the lines are the panel's scrolling body (the Sheet resets it to the top on each cart change, through
 // `bodyRef`); the total and Place order follow the last line, and stay in view at the sheet's foot when the lines
@@ -10,7 +11,7 @@
 // before it leaves. The lines the cart opens with arrive with the sheet, without any of this.
 import { useEffect, useState, type AnimationEvent, type Ref } from "react";
 import type { Cart, CartLine } from "../api/types";
-import { formatMoney, linePrice, lineSource, safeHref, totalNote } from "../format";
+import { formatMoney, linePrice, lineSource, safeHref } from "../format";
 import { useCalm } from "../hooks/useCalm";
 import "../styles/sheet.css";
 import "../styles/cart.css";
@@ -113,6 +114,7 @@ export function CartView({ cart, busy, onPlaceOrder, bodyRef }: CartViewProps) {
             {rows.map(({ line, leaving: gone }) => {
               const id = idOf(line);
               const partner = line.label === "partner, today";
+              const source = lineSource(line);
               const photo = line.card.image_url ? safeHref(line.card.image_url) : null;
               return (
                 <li
@@ -126,7 +128,7 @@ export function CartView({ cart, busy, onPlaceOrder, bodyRef }: CartViewProps) {
                   <ProductPhoto url={photo} alt="" className="line-photo" />
                   <div>
                     <p className="line-title">{line.card.title}</p>
-                    <p className={partner ? "line-src partner" : "line-src"}>{lineSource(line)}</p>
+                    {source && <p className={partner ? "line-src partner" : "line-src"}>{source}</p>}
                   </div>
                   {/* Keyed by what it says, so a second change while the first still inks in starts afresh. */}
                   <p
@@ -147,7 +149,7 @@ export function CartView({ cart, busy, onPlaceOrder, bodyRef }: CartViewProps) {
         {!empty && (
           <>
             <p className="total">
-              <span>Simulated total</span>
+              <span>Total</span>
               <span
                 key={cart.subtotal}
                 className="total-num"
@@ -157,7 +159,6 @@ export function CartView({ cart, busy, onPlaceOrder, bodyRef }: CartViewProps) {
                 {formatMoney(cart.subtotal)}
               </span>
             </p>
-            <p className="total-note">{totalNote(cart)}</p>
           </>
         )}
         <button

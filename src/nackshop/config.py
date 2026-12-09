@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     # Embeddings, the chat model, and Local Intelligence on Roar (home LAN only)
     voyage_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
+    # The end-to-end eval's judge only (reports/agent/e2e_eval.py, F60): Claude through the
+    # Anthropic API. The API and the agent never read it.
+    anthropic_api_key: SecretStr | None = None
     li_api_key: SecretStr | None = None
     li_base_url: str = "http://192.168.1.89:8080"
 

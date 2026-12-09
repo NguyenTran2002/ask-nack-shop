@@ -56,7 +56,7 @@ describe("Sheet", () => {
     expect(sheet.hasAttribute("data-open")).toBe(true);
     expect(document.activeElement).toBe(heading("Partner offers"));
     expect(heading("Partner offers").tabIndex).toBe(-1);
-    expect(screen.getByText("Live today")).toBeTruthy();
+    expect(screen.queryByText("Live today")).toBeNull(); // no source or time label on the partner panel
     expect(screen.getByRole("button", { name: "Close partner offers" })).toBeTruthy();
   });
 
@@ -221,9 +221,8 @@ describe("Sheet", () => {
     const { rerender } = render(<Page />);
     rerender(<Page open />);
     const body = () => document.querySelector(".sheet-panel:not([hidden]) .sheet-body") as HTMLElement;
-    // The head row and the provenance foot stay put: only the body between them scrolls.
+    // The head row stays put: only the body under it scrolls.
     expect(body().contains(heading("Partner offers"))).toBe(false);
-    expect(body().contains(screen.getByText(/Found through Shopify/))).toBe(false);
     expect(body().contains(screen.getByText(/Searched partner merchants for/))).toBe(true);
 
     act(() => { body().scrollTop = 300; });
@@ -247,8 +246,8 @@ describe("Sheet", () => {
     const { rerender } = render(<Page {...props} open />);
     const body = () => document.querySelector(".sheet-panel:not([hidden]) .sheet-body") as HTMLElement;
     expect(body().contains(screen.getByText(/^NACK filled this from your conversation/))).toBe(true);
-    expect(body().contains(screen.getByText("partner, today, from Ramp Life"))).toBe(true);
-    expect(body().contains(screen.getByText("Simulated total"))).toBe(false);
+    expect(body().contains(screen.getByText("Sold by Ramp Life"))).toBe(true);
+    expect(body().contains(screen.getByText("Total"))).toBe(false);
     expect(body().contains(screen.getByRole("button", { name: "Place order" }))).toBe(false);
 
     act(() => { body().scrollTop = 180; });

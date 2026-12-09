@@ -5,8 +5,10 @@ Each step calls the model through the turn's metered client. A reply with tool c
 step: the calls run (`run_tool_calls`) and their results go back to the model. A reply without
 them is the final answer, checked in code (`check_answer`) before the shopper sees any of it: a
 failed check earns a repair round (`answer_repairs`), and whatever still fails is flagged (a
-figure, kept in `<unverified>` tags, F51) or dropped (`finalize`). A rewrite that brings no answer
-keeps the draft it was asked to fix.
+figure, kept in `<unverified>` tags, F51) or dropped (`finalize`); an answer that still cites
+nothing gets code's citations for the products it names clearly outside a rule-out, unless it ends
+with an empty sources block (none on purpose). A rewrite that brings no answer keeps the draft it
+was asked to fix.
 The last step `max_steps` allows, or the first one past `turn_timeout_s`, offers no tools
 (`tool_choice="none"`), so every turn ends with an answer; tool calls on that step are no answer
 (`GAVE_UP_TEXT`). Each model call waits at most `model_timeout_s` or what is left of the turn,
@@ -114,7 +116,7 @@ FOLLOWUP_EXCLUDED_TOOLS = frozenset({"ask_partners", "cart_add", "cart_remove", 
 # report with offers, the second after one with none (neither names a screen position, since the
 # offers open beside the chat or full-screen).
 FOLLOWUP_FALLBACK_TEXT = (
-    "I found these offers at partner merchants today. Ask me to compare them with what we carry."
+    "I found these offers at partner merchants. Ask me to compare them with what we carry."
 )
 FOLLOWUP_NOTHING_FOUND_TEXT = "Partner merchants had nothing matching this right now."
 # The follow-up gets what is left of `turn_timeout_s` after the partner search, but never less.
@@ -232,6 +234,8 @@ def run_turn(
                 search_failed=bool(unsearched),
                 partners_suggestable=suggestable,
                 shopper_text=next((m.content for m in reversed(messages) if m.role == "user"), ""),
+                observed=evidence.cards,
+                in_cart=evidence.in_cart,
             )
             if not result.ok and repairs_left > 0 and not last and not fallback:
                 repairs_left -= 1
@@ -244,11 +248,13 @@ def run_turn(
                         "product_ids": result.bad_citations,
                         "absence_after_failed_search": result.absence_after_failed_search,
                         "partner_prose_without_tag": result.partner_prose_without_tag,
+                        "uncited": {"product_ids": result.uncited},
                     }
                 )
                 yield StepEvent(label=REPAIR_LABEL)
                 convo.append({"role": "assistant", "content": message.content or ""})
-                convo.append({"role": "user", "content": REPAIR_PREFIX + repair_note(result)})
+                note = repair_note(result, evidence.cards)
+                convo.append({"role": "user", "content": REPAIR_PREFIX + note})
                 continue
             final = finalize(
                 draft,
@@ -261,6 +267,8 @@ def run_turn(
                 records.append({"type": "unverified", "claims": final.flagged})
             if final.dropped:
                 records.append({"type": "dropped_citation", "product_ids": final.dropped})
+            if final.attached:  # cited by code: the answer named them but cited nothing
+                records.append({"type": "attached_citation", "product_ids": final.attached})
             yield TextEvent(delta=final.text)
             yield from final.citations
             if final.suggest is not None:

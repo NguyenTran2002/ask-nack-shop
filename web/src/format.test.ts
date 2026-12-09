@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   COLOR_PROVENANCE, COLOR_SWATCH, colorNote, conditionLabel, formatMoney, linePrice, lineSource,
-  priceText, priceYear, rangeLabel, safeHref, stepLabel, stepsCount, totalNote, visibleCards, workingLabel,
+  priceText, priceYear, rangeLabel, safeHref, stepLabel, stepsCount, visibleCards, workingLabel,
 } from "./format";
 import type { CartLine, Color, ProductCard } from "./api/types";
 
@@ -63,8 +63,8 @@ describe("format", () => {
 
   test("workingLabel and stepLabel add or strip one ellipsis", () => {
     expect(workingLabel("Comparing prices")).toBe("Comparing prices…");
-    expect(workingLabel("Searching our extended range…")).toBe("Searching our extended range…");
-    expect(stepLabel("Searching our extended range…")).toBe("Searching our extended range");
+    expect(workingLabel("Searching the store…")).toBe("Searching the store…");
+    expect(stepLabel("Searching the store…")).toBe("Searching the store");
     expect(stepLabel("Comparing prices")).toBe("Comparing prices");
   });
 
@@ -83,18 +83,11 @@ describe("format", () => {
   test("linePrice and lineSource", () => {
     expect(linePrice(ZEST)).toBe("$33.81");
     expect(linePrice({ ...ZEST, quantity: 2 })).toBe("2 × $33.81");
-    expect(lineSource(ZEST)).toBe("2020 listing");
-    expect(lineSource(RAMP)).toBe("partner, today, from Ramp Life");
-  });
-
-  test("totalNote names the kinds of price the cart mixes", () => {
-    const tail = "so it isn’t a quote. Nothing is charged or sent to a merchant.";
-    expect(totalNote({ lines: [ZEST, RAMP], subtotal: 73.76 }))
-      .toBe(`Simulated. It mixes 2020 listing and today’s partner prices, ${tail}`);
-    expect(totalNote({ lines: [ZEST, MOTH, RAMP], subtotal: 92.75 }))
-      .toBe(`Simulated. It mixes 2020 listing, 2023 listing and today’s partner prices, ${tail}`);
-    expect(totalNote({ lines: [ZEST], subtotal: 33.81 })).toBe(`Simulated, from 2020 listing prices, ${tail}`);
-    expect(totalNote({ lines: [], subtotal: 0 })).toBe("");
+    // A store line names no source (its price is simply the store's); a partner line names who sells it.
+    expect(lineSource(ZEST)).toBeNull();
+    expect(lineSource(MOTH)).toBeNull();
+    expect(lineSource(RAMP)).toBe("Sold by Ramp Life");
+    expect(lineSource({ ...RAMP, card: { ...RAMP.card, merchant: null } })).toBeNull();
   });
 
   test("conditionLabel", () => {

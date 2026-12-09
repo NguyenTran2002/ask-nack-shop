@@ -8,7 +8,7 @@ import { Confirmation } from "./Confirmation";
 
 afterEach(cleanup);
 
-/** The scripted Checkout turn's last cart: the Zest helmet (2020 listing) and the Ramp Life one (partner), $73.76. */
+/** The scripted Checkout turn's last cart: the Zest helmet and the Ramp Life one (partner), $73.76. */
 const checkoutCart = checkoutTurn().flatMap(({ event }) => (event.type === "cart" ? [event.cart] : [])).at(-1) as Cart;
 const order = makeOrder(checkoutCart, new Date(2026, 11, 8, 14, 16), () => 0);
 
@@ -19,12 +19,12 @@ const view = (props: { leaving?: boolean; onContinue?: () => void } = {}) =>
   <Confirmation order={order} leaving={props.leaving ?? false} onContinue={props.onContinue ?? (() => {})} />;
 
 describe("Confirmation", () => {
-  test("the confirmation shows the order number, date, every line with its label, the simulated total and the no-payment note", () => {
+  test("the confirmation reads like a store's: thanks, the order number, date, every line and the total", () => {
     render(view());
     const receipt = screen.getByRole("region", { name: "Order confirmation" });
     expect(within(receipt).getByText("Flow", { selector: "p" })).toBeTruthy(); // the seal reads "Flow" too
     expect(within(receipt).getByRole("heading", { name: "Order placed" })).toBeTruthy();
-    expect(within(receipt).getByText("A simulated order")).toBeTruthy();
+    expect(within(receipt).getByText("Thank you for shopping with Flow.").className).toBe("rc-thanks");
     expect(within(receipt).getByText("FLOW-222222")).toBeTruthy();
     expect(within(receipt).getByText("December 8, 2026, 2:16 PM")).toBeTruthy();
     const lines = within(receipt).getAllByRole("listitem");
@@ -32,14 +32,15 @@ describe("Confirmation", () => {
     const [zest, ramp] = lines;
     expect(within(zest).getByText(ZEST)).toBeTruthy();
     expect(within(zest).getByText("$33.81")).toBeTruthy();
-    expect(within(zest).getByText("2020 listing").classList.contains("partner")).toBe(false);
+    expect(zest.querySelector("small")).toBeNull(); // a store line names no source
     expect(within(ramp).getByText(RAMP)).toBeTruthy();
     expect(within(ramp).getByText("$39.95")).toBeTruthy();
-    // A partner line's label is in the accent, as in the cart.
-    expect(within(ramp).getByText("partner, today, from Ramp Life").classList.contains("partner")).toBe(true);
-    expect(within(receipt).getByText("Simulated total")).toBeTruthy();
+    // A partner line names the merchant that sells it, in the accent, as in the cart.
+    expect(within(ramp).getByText("Sold by Ramp Life").classList.contains("partner")).toBe(true);
+    expect(within(receipt).getByText("Total")).toBeTruthy();
     expect(within(receipt).getByText("$73.76")).toBeTruthy();
-    expect(within(receipt).getByText("No payment taken. Nothing was sent to any merchant.")).toBeTruthy();
+    // No hedging, and no claim the other way: nothing about payment, charges, shipping or delivery.
+    expect(receipt.textContent).not.toMatch(/simulated|listing|payment|paid|charged|sent to|ship|deliver/i);
   });
 
   test("a line with more than one of a product shows the quantity with its unit price", () => {
@@ -58,8 +59,9 @@ describe("Confirmation", () => {
 
   test("the seal is labelled for screen readers", () => {
     const { container } = render(view());
-    const seal = screen.getByRole("img", { name: "Flow seal, simulated" });
+    const seal = screen.getByRole("img", { name: "Flow seal: order received" });
     expect(seal.className).toBe("seal");
+    expect(seal.textContent).toBe("Flowreceived");
     // Its ink bloom is decoration only.
     expect(container.querySelector(".seal-bloom")?.getAttribute("aria-hidden")).toBe("true");
   });

@@ -1,8 +1,8 @@
 // The side sheet: one slot, a large washi sheet at the right, for the partner offers and the cart (styles/sheet.css).
 // Always mounted: closed, it waits off the page, inert and hidden from assistive technology; opened, it drifts in and
-// settles while the thread and composer slide left. Each panel is a head row that stays put (title, chip, Close), a
-// body that scrolls, and a foot: the provenance line for partner offers, the total and Place order for the cart
-// (CartView). With both a report and a cart, the tab row is the title (each panel's h2 stays for screen readers and
+// settles while the thread and composer slide left. Each panel is a head row that stays put (title and Close) and a
+// body that scrolls; the cart adds a foot, its total and Place order (CartView). The partner panel carries no source or
+// "live today" label: where offers come from is the product detail view's to say. With both a report and a cart, the tab row is the title (each panel's h2 stays for screen readers and
 // focus), and a panel a tab brings in soaks in. A panel starts at its top whenever the sheet opens, its tab is chosen,
 // or its content is replaced. When the shopper opens it (a pill), focus moves to the visible panel's heading, unless
 // they are typing a message; when NACK opens it (a report or cart arriving in a turn), focus stays where it is (the
@@ -16,7 +16,7 @@ import type { SheetOpener, SheetTab } from "../state/conversation";
 import "../styles/sheet.css";
 import { CartView } from "./CartView";
 import { CloseIcon } from "./Icons";
-import { PartnerOffers, PartnerOffersFoot } from "./PartnerOffers";
+import { PartnerOffers } from "./PartnerOffers";
 
 export interface SheetProps {
   open: boolean; tab: SheetTab; report: SignedPartnerReport | null; cart: Cart | null; busy: boolean;
@@ -133,7 +133,6 @@ export function Sheet({
     tabButtons.current[next]?.focus();
   };
 
-  const chip = (t: SheetTab) => (t === "partners" && report ? <span className="chip">Live today</span> : null);
   const close = (t: SheetTab) => (
     <button type="button" className="sheet-close" aria-label={CLOSE_NAME[t]} onClick={onClose}>
       <CloseIcon />
@@ -173,7 +172,6 @@ export function Sheet({
                 </button>
               ))}
             </div>
-            {chip(tab)}
             {close(tab)}
           </div>
         )}
@@ -191,14 +189,11 @@ export function Sheet({
               hidden={t !== tab}
               data-enter={entering === t || undefined}
             >
-              {both ? title : <header className="sheet-head">{title}{chip(t)}{close(t)}</header>}
+              {both ? title : <header className="sheet-head">{title}{close(t)}</header>}
               {t === "partners" ? (
-                <>
-                  <div className="sheet-body" ref={(el) => { bodies.current.partners = el; }}>
-                    {report ? <PartnerOffers report={report} /> : <p className="sheet-lede">No partner offers yet.</p>}
-                  </div>
-                  {report && <PartnerOffersFoot />}
-                </>
+                <div className="sheet-body" ref={(el) => { bodies.current.partners = el; }}>
+                  {report ? <PartnerOffers report={report} /> : <p className="sheet-lede">No partner offers yet.</p>}
+                </div>
               ) : (
                 // The cart draws its own scrolling body (lede and lines) and, under it, the total and Place order.
                 <CartView cart={cart ?? NO_CART} busy={busy} onPlaceOrder={onPlaceOrder} bodyRef={(el) => { bodies.current.cart = el; }} />

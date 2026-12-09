@@ -1,5 +1,7 @@
-// Display helpers. Every price carries its listing year; nothing here adds numbers up (Principle 3).
-import type { Cart, CartLine, Color, Condition, ProductCard } from "./api/types";
+// Display helpers. Nothing here adds numbers up (Principle 3). A store price is simply the store's: cart lines and the
+// order confirmation name no listing year or catalog (only a product tag still shows one, until the product detail view
+// takes the source).
+import type { CartLine, Color, Condition, ProductCard } from "./api/types";
 
 export const COLOR_PROVENANCE = "judged by a model from the photo";
 
@@ -66,26 +68,11 @@ export function linePrice(line: CartLine): string {
   return line.quantity === 1 ? unit : `${line.quantity} × ${unit}`;
 }
 
-export function lineSource(line: CartLine): string {
+/** Who sells a partner product's line ("Sold by Ramp Life"); null for a store product, whose price is simply the
+ *  store's. */
+export function lineSource(line: CartLine): string | null {
   const merchant = line.card.merchant;
-  return line.label === "partner, today" && merchant ? `${line.label}, from ${merchant}` : line.label;
-}
-
-const KIND_ORDER: CartLine["label"][] = ["2020 listing", "2023 listing", "partner, today"];
-const KIND_PHRASE: Record<CartLine["label"], string> = {
-  "2020 listing": "2020 listing", "2023 listing": "2023 listing", "partner, today": "today’s partner",
-};
-
-function joinList(items: string[]): string {
-  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-}
-
-export function totalNote(cart: Cart): string {
-  const kinds = KIND_ORDER.filter((k) => cart.lines.some((l) => l.label === k)).map((k) => KIND_PHRASE[k]);
-  if (kinds.length === 0) return "";
-  const tail = "so it isn’t a quote. Nothing is charged or sent to a merchant.";
-  const head = kinds.length === 1 ? `Simulated, from ${kinds[0]} prices` : `Simulated. It mixes ${joinList(kinds)} prices`;
-  return `${head}, ${tail}`;
+  return line.label === "partner, today" && merchant ? `Sold by ${merchant}` : null;
 }
 
 export function conditionLabel(c: Condition): string | null {

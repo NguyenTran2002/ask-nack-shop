@@ -22,7 +22,7 @@ describe("the reducer", () => {
     expect(t.answer).toBe(HELMET_ANSWER);
     expect(t.cards.map((k) => k.product_id)).toEqual(["B01MYTOKV8", "B00M553N6G", "B0714JQV6D"]);
     expect(t.citations).toEqual(["B01MYTOKV8", "B00M553N6G", "B0714JQV6D"]);
-    expect(t.suggestPartners).toBe("Partners may have these helmets new today.");
+    expect(t.suggestPartners).toBe("Partners may have these helmets new.");
     expect(c.state).toBe("scripted-helmet");
     expect(JSON.stringify(c)).not.toContain("cost");
   });

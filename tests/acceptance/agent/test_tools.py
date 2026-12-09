@@ -122,8 +122,12 @@ def test_step_labels():
     assert (
         step_label(call("search", text="helmet", filters={})) == 'Searching the store for "helmet"'
     )
+    # The extended range is more of the store to the shopper: no label names a range.
     extended = call("search", text="mothman", filters={"catalogs": ["extended-2023"]})
-    assert step_label(extended) == "Searching our extended range…"
+    assert step_label(extended) == 'Searching further for "mothman"'
+    assert step_label(call("search", filters={"catalogs": ["extended-2023"]})) == (
+        "Searching further"
+    )
     photo = call("search", use_shopper_photo=True, filters={})
     assert step_label(photo) == "Searching by your photo"
     assert step_label(call("get_products", ids=["B01MYTOKV8", "B00M553N6G"])) == (
@@ -156,7 +160,9 @@ def test_search_returns_citable_hits_without_urls():
     body = json.loads(out.content)
     assert body["catalogs"] == ["project-2020"]
     triple = next(h for h in body["hits"] if h["product_id"] == "B01MYTOKV8")
-    assert triple["price"]["low"] == 33.81 and triple["price"]["listed_year"] == 2020
+    # No listing year for the model (a store price is the store's); the card keeps it.
+    assert triple["price"] == {"low": 33.81, "high": 33.81, "raw": "$33.81"}
+    assert out.cards["B01MYTOKV8"].listed_year == 2020 and "listed_year" not in out.content
     assert triple["catalog"] == "project-2020"
     assert triple["category"].startswith("Sports & Outdoors > Outdoor Recreation")
     assert triple["color"]["note"] == COLOR_PROVENANCE and triple["color"]["primary"]
@@ -236,7 +242,8 @@ def test_extended_search_after_a_project_search_in_an_earlier_step_runs():
     assert not out.is_error
     assert out.citable["B09X9XW42H"] == "extended-2023" and out.searched == ["extended-2023"]
     hit = json.loads(out.content)["hits"][0]
-    assert hit["product_id"] == "B09X9XW42H" and hit["price"]["listed_year"] == 2023
+    assert hit["product_id"] == "B09X9XW42H" and "listed_year" not in hit["price"]
+    assert out.cards["B09X9XW42H"].listed_year == 2023
 
 
 def test_both_catalogs_in_the_first_call_are_refused():
@@ -289,7 +296,8 @@ def test_get_products_truncates_text_and_lists_unknown_ids():
     [product] = body["products"]
     assert product["about"] == record.about[:50] + "…"
     assert product["title"] == record.title[:50] + "…"
-    assert product["price"]["low"] == 33.81 and product["price"]["listed_year"] == 2020
+    assert product["price"]["low"] == 33.81 and "listed_year" not in product["price"]
+    assert out.cards["B01MYTOKV8"].listed_year == 2020
     assert not {"extras", "main_image_url", "source_url"} & set(product)
     assert body["not_found"] == ["B000000000"]
     assert out.citable == {"B01MYTOKV8": "project-2020"} and out.product_ids == ["B01MYTOKV8"]
@@ -327,7 +335,8 @@ def test_get_products_by_extended_id_needs_no_project_search():
     [out] = run_tool_calls([call("get_products", ids=["B09X9XW42H"])], ctx(kit), evidence(), 0)
     assert not out.is_error
     assert out.citable == {"B09X9XW42H": "extended-2023"}
-    assert json.loads(out.content)["products"][0]["price"]["listed_year"] == 2023
+    assert "listed_year" not in json.loads(out.content)["products"][0]["price"]
+    assert out.cards["B09X9XW42H"].listed_year == 2023
 
 
 # --- bad calls ---------------------------------------------------------------------------------
@@ -411,7 +420,8 @@ def test_price_stats_gets_a_scoped_metered_client():
     assert seen["model"] == kit.settings.agent_model
     assert seen["req"].product_id == "B01MYTOKV8" and seen["req"].context == "for a child"
     body = json.loads(out.content)
-    assert body["median"] == 38.13 and body["note"] == "every number is a 2020 listing price"
+    # The kept listings' year stays off: the model never gives a store price a year.
+    assert body["median"] == 38.13 and not {"listed_year", "note"} & set(body)
     assert out.citable == {}  # price_stats IDs are not citable
 
 

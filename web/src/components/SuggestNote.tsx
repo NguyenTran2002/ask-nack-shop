@@ -7,7 +7,7 @@ import { SETTLE_MS } from "../motion/landing";
 import { Paper } from "../paper/Paper";
 import "../styles/answer.css";
 
-export const SUGGEST_FALLBACK = "Partner merchants may carry this today.";
+export const SUGGEST_FALLBACK = "Partner merchants may carry this.";
 
 export interface SuggestNoteProps {
   reason: string; onSearchPartners: () => void;

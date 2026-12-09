@@ -1,5 +1,5 @@
 // Figures the store's checks couldn't verify (F51). The server keeps such a figure in the answer, wrapped in tags:
-// "It is <unverified>$34.00</unverified> (2020 listing)." (src/nackshop/contracts/events.py says why tags, not spans).
+// "It is <unverified>$34.00</unverified>." (src/nackshop/contracts/events.py says why tags, not spans).
 // The tags are inline HTML, so Markdown reads each one as a node of its own; `remarkUnverified` pairs them, before the
 // tree becomes HTML, into one node that renders as a span the answer's components turn into the flagged figure
 // (Answer.tsx, Unverified.tsx). Anything else stays as it was, and a tag left unpaired (a figure whose closing tag is

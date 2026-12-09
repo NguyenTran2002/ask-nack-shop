@@ -62,7 +62,6 @@
 .t-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .t-photo { flex: none; width: 34px; height: 34px; margin: -5px 0 -5px -8px; object-fit: cover; border: 3px solid var(--mount);
   transform: rotate(-2.5deg); box-shadow: 0 1px 2px rgba(var(--sh), .2); }
-.t-range { flex: none; font: 400 12px/1 var(--sans); color: var(--accent); }
 
 /* A product as a blank tag (40 × 52): torn washi with the paper's shadow at half size, a deckled 32 × 22 white photo
    window and two lines of ink for its words (100 % and 60 % wide). Always blank: no photo, title or price. */
@@ -177,7 +176,7 @@
 .ls-meta { white-space: nowrap; line-height: 1; }
 .ls-qty { margin-right: 3px; font: 400 12px/1 var(--sans); color: var(--ink3); }
 .ls-price { font: 600 15px/1 var(--serif); color: var(--ink); }
-.ls-year { font: 400 11.5px/1 var(--sans); color: var(--ink2); }
+.ls-src { font: 400 11.5px/1 var(--sans); color: var(--ink2); }
 .line-slip.gone .ls-title { text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: rgba(var(--sh), .5); }
 
 /* A tool the page doesn't know: a blank written page, and its summary. */

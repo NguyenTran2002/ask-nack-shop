@@ -107,11 +107,13 @@ Total 0.68 s, then the confirmation lands. The cart sheet drifts back out (1.05 
 
 ### The confirmation: one sheet lands, its ink soaks in, the seal is pressed
 
-No roll, no scroll, no slot. A single deckled washi sheet, 440 px wide, carries: Flow, "Order placed", "A
-simulated order", the order number FL-1208-4817 and the date, the three items with their labels ("2020
-listing", "2023 listing", "partner, today" in the accent), "Simulated total $75.86" and "No payment taken.
-Nothing was sent to any merchant." A square verdigris seal reading "Flow / simulated" sits at the top right,
-knocked out in the sheet color. **Continue chatting** sits below the sheet.
+No roll, no scroll, no slot. A single deckled washi sheet, 440 px wide, carries six blocks: Flow, "Order
+placed", "Thank you for shopping with Flow." (in the accent), the order number and the date, the items (a
+partner item names its merchant, "Sold by Ramp Life", in the accent; a store item names no source), and "Total
+$75.86". A square verdigris seal reading "Flow / received" sits at the top right, knocked out in the sheet
+color. **Continue chatting** sits below the sheet. (Until December 9 it said "A simulated order", labelled each
+item "2020 listing", "2023 listing" or "partner, today", said "Simulated total" and "No payment taken. Nothing
+was sent to any merchant.", and the seal read "Flow / simulated": Nguyen ruled the store should read as real.)
 
 | Name | What moves | Duration, easing, delay (from the receipt state) |
 |---|---|---|

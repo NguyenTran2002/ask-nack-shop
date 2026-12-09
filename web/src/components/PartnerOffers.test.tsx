@@ -2,7 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import type { PartnerOffer, PartnerProduct, SignedPartnerReport } from "../api/types";
 import { partnersTurn } from "../demo/scripted";
-import { PartnerOffers, PartnerOffersFoot } from "./PartnerOffers";
+import { PartnerOffers } from "./PartnerOffers";
 
 afterEach(cleanup);
 
@@ -32,7 +32,7 @@ function offerRow(merchant: string): HTMLElement {
 }
 
 describe("PartnerOffers", () => {
-  test("partner offers show what NACK searched for, each product with its offers, prices 'today' and Inferred labels", () => {
+  test("partner offers show what NACK searched for, each product with its offers, prices and Inferred labels", () => {
     const report = scriptedReport();
     report.report.records[0].offers[1].inferred_fields = ["condition"];
     render(<PartnerOffers report={report} />);
@@ -54,20 +54,19 @@ describe("PartnerOffers", () => {
 
     const skate = offerRow("Skate Supply Co");
     expect(within(skate).getByText("$42.00")).toBeTruthy();
-    expect(within(skate).getByText("today")).toBeTruthy();
+    expect(within(skate).queryByText("today")).toBeNull(); // a price is the merchant's price: no "today" beside it
     expect(within(skate).getByText("New")).toBeTruthy();
     expect(within(skate).queryByText(/Inferred/)).toBeNull();
 
     const lap = offerRow("Second Lap Sports");
     expect(within(lap).getByText("$24.50")).toBeTruthy();
-    expect(within(lap).getByText("today")).toBeTruthy();
     expect(within(lap).getByText("Used")).toBeTruthy();
     expect(within(lap).getByText("Inferred: condition")).toBeTruthy();
   });
 
-  test("the provenance foot says where the offers came from", () => {
-    render(<PartnerOffersFoot />);
-    expect(screen.getByText("Found through Shopify’s catalog. Prices are today’s; nothing is bought here.").className).toBe("sheet-foot");
+  test("the offers carry no source label or hedging: where they came from is the product detail view's to say", () => {
+    const { container } = render(<PartnerOffers report={scriptedReport()} />);
+    expect(container.textContent).not.toMatch(/Shopify|today|nothing is bought/i);
   });
 
   test("a lede that already ends a sentence gets no second period", () => {
@@ -182,7 +181,7 @@ describe("PartnerOffers", () => {
 
   test("a report with no products says so", () => {
     render(<PartnerOffers report={withRecords([])} />);
-    expect(screen.getByText("No partner merchant had a match today.")).toBeTruthy();
+    expect(screen.getByText("No partner merchant had a match.")).toBeTruthy();
     expect(screen.queryAllByRole("article")).toHaveLength(0);
   });
 });

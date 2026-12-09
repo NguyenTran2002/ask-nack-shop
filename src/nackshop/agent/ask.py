@@ -107,7 +107,9 @@ def _no_llm(
     _say(console, f"{outcome.summary} (no model call)")
     for hit in hits:
         price = hit["price"]
-        shown = "no price" if price is None else f"{price['raw']} ({price['listed_year']} listing)"
+        # The model's hits carry no listing year; the developer's view takes it from the card.
+        year = outcome.cards[hit["product_id"]].listed_year
+        shown = "no price" if price is None else f"{price['raw']} ({year} listing)"
         _say(console, f"{hit['product_id']}  {shown}  {hit['title']}")
     return 0
 

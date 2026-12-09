@@ -1,6 +1,7 @@
 """One turn's evidence (ARCHITECTURE.md 7.1): the numbers an answer may state, the product IDs it
-may cite (each with its product card), and the order rule's memory of which catalogs were searched
-in which step.
+may cite (each with its product card), the products the cart held this turn (`in_cart`: the check
+that an answer naming products cites them leaves those out), and the order rule's memory of which
+catalogs were searched in which step.
 
 The loop builds it from the shopper's messages and, from the verified signed state, the cart and
 the partner reports, then adds each tool outcome after its step. The tool runtime only reads it.
@@ -74,6 +75,13 @@ class TurnEvidence:
         self.pool = NumberPool()
         self.citable: dict[str, CitationCatalog] = {}
         self.cards: dict[str, ProductCard] = {}  # the same IDs as `citable`
+        # Every product the cart held this turn, in the state or in a cart tool's result. A reply
+        # about the cart names its lines, and the shopper sees them in the cart, so the check
+        # that an answer naming products cites them leaves these out (`check_answer`'s
+        # `in_cart`). A partner product reaches the cart only from a report, which the signed
+        # state carries into every later turn, so without this a Checkout reply naming it would
+        # be sent back.
+        self.in_cart: set[str] = set()
         self._project_opened_at: int | None = None  # the first step with a project search
         self.counts: set[Decimal] = set()  # counts the shopper wrote in words
         for text in shopper_texts:
@@ -100,6 +108,7 @@ class TurnEvidence:
         for line in cart.lines:
             self.citable[line.card.product_id] = line.card.source
             self.cards[line.card.product_id] = line.card
+            self.in_cart.add(line.card.product_id)
 
     def input_support(
         self, values: Iterable[float], *, also: Sequence["ToolOutcome"] = ()
@@ -134,13 +143,18 @@ class TurnEvidence:
         return ORDER_RULE_MESSAGE
 
     def add(self, outcome: "ToolOutcome", step: int) -> None:
-        """Take in a tool outcome from `step`: its numbers, its citable IDs with their cards, and
-        the catalogs it searched. Error outcomes (refusals included) add nothing."""
+        """Take in a tool outcome from `step`: its numbers, its citable IDs with their cards (in
+        the cart, when a cart tool returned them), and the catalogs it searched. Error outcomes
+        (refusals included) add nothing."""
         if outcome.is_error:
             return
         _add_numbers(self.pool, outcome)
         self.citable.update(outcome.citable)
         self.cards.update(outcome.cards)
+        if outcome.from_cart:
+            self.in_cart.update(outcome.cards)
+            if outcome.cart is not None:
+                self.in_cart.update(line.card.product_id for line in outcome.cart.lines)
         if _PROJECT in outcome.searched and (
             self._project_opened_at is None or step < self._project_opened_at
         ):
