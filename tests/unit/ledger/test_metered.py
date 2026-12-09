@@ -237,3 +237,55 @@ def test_an_invalid_provider_cost_falls_back_to_list_price(bad_cost, caplog):
     assert entry.cost_source == "list_price"
     assert entry.cost_usd == pytest.approx((10 * 0.06 + 5 * 0.36) / 1e6)
     assert "invalid provider cost" in caplog.text
+
+
+# --- deadlines (a tool's budget carried by its scoped client) -----------------------------------
+
+
+def test_no_deadline_adds_no_timeout_and_reports_no_budget():
+    llm = ScriptedLLM([ScriptedReply(content="a")])
+    client = _client(llm, InMemoryLedger())
+    assert client.remaining_s() is None
+    client.chat.completions.create(model="m", messages=[])
+    assert "timeout" not in llm.requests[0]
+
+
+def test_a_scoped_deadline_caps_each_calls_timeout(monkeypatch):
+    from nackshop.ledger import metered
+
+    now = [100.0]
+    monkeypatch.setattr(metered, "_monotonic", lambda: now[0])
+    llm = ScriptedLLM([ScriptedReply(content="a"), ScriptedReply(content="b")])
+    root = _client(llm, InMemoryLedger())
+    pricing = root.scoped(who="pricing", purpose="price_stats", deadline=115.0)
+    assert pricing.remaining_s() == 15.0 and root.remaining_s() is None
+    pricing.chat.completions.create(model="m", messages=[], timeout=60)
+    now[0] = 110.0
+    pricing.chat.completions.create(model="m", messages=[])
+    assert [r["timeout"] for r in llm.requests] == [15.0, 5.0]
+
+
+def test_a_shorter_requested_timeout_is_kept_and_children_never_outlive_parents(monkeypatch):
+    from nackshop.ledger import metered
+
+    monkeypatch.setattr(metered, "_monotonic", lambda: 0.0)
+    llm = ScriptedLLM([ScriptedReply(content="a")])
+    parent = _client(llm, InMemoryLedger()).scoped(who="partners", purpose="p", deadline=60.0)
+    assert parent.scoped(who="partners", purpose="judge").remaining_s() == 60.0
+    assert parent.scoped(who="partners", purpose="judge", deadline=99.0).remaining_s() == 60.0
+    child = parent.scoped(who="partners", purpose="judge", deadline=8.0)
+    assert child.remaining_s() == 8.0
+    child.chat.completions.create(model="m", messages=[], timeout=3)
+    assert llm.requests[0]["timeout"] == 3
+
+
+def test_a_passed_deadline_makes_no_call_and_records_nothing(monkeypatch):
+    from nackshop.ledger import metered
+
+    monkeypatch.setattr(metered, "_monotonic", lambda: 20.0)
+    llm, ledger = ScriptedLLM([]), InMemoryLedger()
+    client = _client(llm, ledger).scoped(who="pricing", purpose="price_stats", deadline=20.0)
+    with pytest.raises(metered.DeadlinePassed) as caught:
+        client.chat.completions.create(model="m", messages=[])
+    assert isinstance(caught.value, TimeoutError)
+    assert not llm.requests and not ledger.entries and not client.meter.entries

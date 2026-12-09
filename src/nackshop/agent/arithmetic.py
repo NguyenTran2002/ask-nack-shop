@@ -101,6 +101,8 @@ CALCULATE_DESCRIPTION = (
     "discount (exactly 2, [price, percent_off]: price * (1 - percent_off / 100), percent_off "
     "from 0 to 100); "
     "min, max, mean, median (1 or more values: as named). "
+    "Give only numbers from this turn's tool results or the shopper's messages: the store checks "
+    "a result against its inputs, and a result over any other number can't be stated. "
     "Returns the result unrounded; round it when you write it. A call that cannot be answered "
     "comes back as an error that says why."
 )

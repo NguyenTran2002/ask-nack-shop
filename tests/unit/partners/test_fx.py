@@ -116,17 +116,17 @@ def test_bad_rate_dates_are_excluded_without_losing_valid_currencies(day, reason
     assert set(snapshot.rates) == {"CAD"}  # Three-day boundary allows an ordinary weekend.
 
 
-def test_cached_rows_are_rechecked_for_staleness_and_utc_dates():
+def test_rows_are_rechecked_for_staleness_and_utc_dates():
     clock = [datetime(2026, 12, 9, 23, 59, tzinfo=UTC)]
     client, calls, _ = client_for([row(day="2026-12-06")], cache_ttl_s=3600)
     client.clock = lambda: clock[0]
     assert client.get_rates(["EUR"]).rates
-    clock[0] += timedelta(minutes=2)
+    clock[0] += timedelta(minutes=2)  # a new UTC day: the table is fetched again, still too old
     assert client.get_rates(["EUR"]).unavailable == {"EUR": "stale_rate"}
-    assert len(calls) == 1
+    assert len(calls) == 2
     client.clock = lambda: NOW.astimezone(timezone(timedelta(hours=-6)))
     assert client.get_rates(["EUR"]).rates  # A clock rollback refreshes rather than extending TTL.
-    assert len(calls) == 2
+    assert len(calls) == 3
 
 
 @pytest.mark.parametrize("rate", [0, -1, True, None, "2.5"])
@@ -243,3 +243,114 @@ def test_invalid_currency_codes_and_naive_clocks_fail_before_network():
     with pytest.raises(ValueError, match="timezone-aware"):
         client.get_rates(["EUR"])
     assert not calls
+
+
+# --- F37: rates cached per day, and a short, whole-request timeout ------------------------------
+
+
+def test_a_successful_table_serves_the_whole_utc_day_and_only_that_day():
+    clock = [datetime(2026, 12, 9, 0, 5, tzinfo=UTC)]
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(200, json=[row(rate=len(calls) + 1, day="2026-12-08")])
+
+    client = FrankfurterClient(
+        httpx.Client(transport=httpx.MockTransport(respond)), clock=lambda: clock[0]
+    )
+    first = client.get_rates(["EUR"]).rates["EUR"]
+    clock[0] = datetime(2026, 12, 9, 23, 59, tzinfo=UTC)  # hours later, the same day
+    assert client.get_rates(["EUR"]).rates["EUR"] == first and len(calls) == 1
+    clock[0] = datetime(2026, 12, 10, 0, 1, tzinfo=UTC)
+    assert client.get_rates(["EUR"]).rates["EUR"].units_per_usd == 3 and len(calls) == 2
+
+
+def test_the_default_timeout_fits_well_inside_a_tool_budget():
+    assert FrankfurterClient().timeout_s <= 3
+
+
+class _SlowBody(httpx.SyncByteStream):
+    def __init__(self, chunks, pause):
+        self.chunks, self.pause = chunks, pause
+
+    def __iter__(self):
+        import time
+
+        for chunk in self.chunks:
+            time.sleep(self.pause)
+            yield chunk
+
+
+def test_a_trickling_response_is_cut_off_at_the_whole_request_timeout():
+    import json
+    import time
+
+    body = json.dumps([row()]).encode()
+    pieces = [body[i : i + 4] for i in range(0, len(body), 4)]
+    http = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, stream=_SlowBody(pieces, 0.05))
+        )
+    )
+    client = FrankfurterClient(http, clock=lambda: NOW, timeout_s=0.3)
+    started = time.monotonic()
+    assert client.get_rates(["EUR"]).unavailable == {"EUR": "service_unavailable"}
+    assert time.monotonic() - started < 1.0
+
+
+def test_an_oversized_response_is_refused():
+    from nackshop.partners import fx
+
+    big = b"[" + b" " * (fx.MAX_RESPONSE_BYTES + 1) + b"]"
+    http = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, content=big)))
+    snapshot = FrankfurterClient(http, clock=lambda: NOW).get_rates(["EUR"])
+    assert snapshot.unavailable == {"EUR": "invalid_response"}
+
+
+def test_a_server_that_never_answers_is_cut_off_at_the_timeout():
+    import threading
+    import time
+
+    release = threading.Event()
+
+    def stalls(request):
+        release.wait(5)  # no headers until released: connect/header time, not body time
+        return httpx.Response(200, json=[row()])
+
+    client = FrankfurterClient(
+        httpx.Client(transport=httpx.MockTransport(stalls)), clock=lambda: NOW, timeout_s=0.3
+    )
+    started = time.monotonic()
+    try:
+        assert client.get_rates(["EUR"]).unavailable == {"EUR": "service_unavailable"}
+        assert time.monotonic() - started < 1.0
+    finally:
+        release.set()
+
+
+def test_the_lock_is_free_while_a_refresh_is_on_the_network():
+    import threading
+    import time
+
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(request):
+        entered.set()
+        release.wait(5)
+        return httpx.Response(200, json=[row()])
+
+    client = FrankfurterClient(
+        httpx.Client(transport=httpx.MockTransport(slow)), clock=lambda: NOW, timeout_s=2
+    )
+    worker = threading.Thread(target=lambda: client.get_rates(["EUR"]))
+    worker.start()
+    try:
+        assert entered.wait(2)
+        assert client._lock.acquire(timeout=0.2)  # not held across the network call
+        client._lock.release()
+    finally:
+        release.set()
+        worker.join(3)
+    assert client.get_rates(["EUR"]).rates["EUR"].units_per_usd == 2
+    del time

@@ -131,3 +131,14 @@ def test_build_services_wires_the_color_tables(tmp_path, caplog):
     with caplog.at_level("WARNING"):
         assert build_services(make_settings(color_tables=[missing])).colors is None
     assert "missing.jsonl" in caplog.text
+
+
+def test_an_unusable_profile_url_leaves_partners_off_with_a_warning(caplog):
+    example = "https://shopify.dev/ucp/agent-profiles/examples/basic.json"
+    for url in (example, "http://example.test/profile"):
+        with caplog.at_level("WARNING"):
+            services = build_services(make_settings(partner_profile_url=url))
+        assert services.partner_catalog is None and not services.partners_wired
+        assert "PARTNER_PROFILE_URL" in caplog.text and "partner search stays off" in caplog.text
+        assert url not in caplog.text
+        caplog.clear()

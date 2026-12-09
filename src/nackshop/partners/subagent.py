@@ -19,19 +19,44 @@ from nackshop.partners.fx import FrankfurterClient
 from nackshop.partners.pricing import prepare_partner_listings
 from nackshop.partners.prompts import PARTNER_PROMPT, tool_specs
 from nackshop.partners.reporting import Comparison, qualitative_text
-from nackshop.pricing.judge import judge_comparables
+from nackshop.pricing.judge import run_judge
 from nackshop.pricing.stats import compute_price_stats
 
 _clock = time.monotonic
 _FX_CLIENT = FrankfurterClient()  # Lazy, thread-safe reference-rate cache; no import-time HTTP.
 _MAX_RECORD_BYTES = 128_000
 _MAX_REPORT_CHARS = 24_000
+# A number followed by one of these is a quantity or size ("1 TB", "42 piece"), not a house
+# number. Only multi-letter units and counts that don't double as street names or letters: never
+# "W", "K", "M", "Bay", "Port", "Car", "Seat" ("100 W Madison Street", "12 Bay Road").
+_QUANTITY_WORDS = (
+    "kb|mb|gb|tb|mm|cm|in|inch|inches|ft|feet|yd|yds|oz|lb|lbs|kg|ml|liter|liters|litre|litres|"
+    "gallon|gallons|gal|qt|quart|quarts|pack|packs|pk|piece|pieces|pc|pcs|count|ct|set|sets|"
+    "player|players|person|people|volt|volts|watt|watts|mah|hz|amp|amps|channel|channels"
+)
+# "drive" after one of these is a device or a drivetrain ("hard drive", "4 wheel drive").
+_DEVICE_DRIVE = "".join(
+    rf"(?<!{word}\s)"
+    for word in ("hard", "flash", "disk", "disc", "thumb", "pen", "usb", "ssd", "wheel", "optical")
+    + ("tape", "zip", "external", "portable", "state", "network", "floppy")
+)
+# A street word followed by one of these names a toy or a product ("10 car track lane set").
+_PRODUCT_AFTER = (
+    r"(?!\s+(?:sets?|tracks?|race|racer|racing|playsets?|bikes?|maps?|signs?|kits?|toys?|games?|"
+    r"pieces?|tiles?|mats?|trucks?|cars?|rc)\b)"
+)
 _PRIVATE_QUERY = re.compile(
     r"@|https?://|\b(?:\d{1,3}\.){3}\d{1,3}\b|"
     r"\b(?:ship(?:ping)?\s+to|deliver(?:y)?\s+to|near\s+me|postal|zip\s*code|my\s+address)\b|"
-    r"\b\d+\s+[\w .-]+\s+(?:street|avenue|road|lane|boulevard|drive)\b|"
+    rf"\b\d+\s+(?!(?:{_QUANTITY_WORDS})\b)[\w .-]+\s+"
+    rf"(?:street|avenue|road|lane|boulevard|{_DEVICE_DRIVE}drive)\b{_PRODUCT_AFTER}|"
     r"\+\d[\d ()-]{7,}|\b\d{3}[-.) ]\s*\d{3}[-. ]\d{4}\b",
     re.I,
+)
+_JUDGE_FAILED = object()  # the default judge call gave no usable answer
+COULD_NOT_COMPARE_NOTE = (
+    "Couldn't compare prices right now: the comparables check did not finish; "
+    "no comparison numbers were computed."
 )
 
 
@@ -287,11 +312,22 @@ class _Run:
             candidate_copies = [li.model_copy(deep=True) for li in candidates]
             if self.judge is not None:
                 return self.judge(target_copy, candidate_copies, self.question)
-            return judge_comparables(
-                target_copy, candidate_copies, self.question, self.llm, model=self.model
+            # The default judge is bounded by what is left of the run, so an abandoned call
+            # cannot keep running past it, and a failed call is told apart from real labels.
+            run = run_judge(
+                target_copy,
+                candidate_copies,
+                self.question,
+                self.llm,
+                model=self.model,
+                timeout_s=max(0.1, self.deadline - _clock()),
             )
+            return _JUDGE_FAILED if run.failure is not None else run.judgments
 
         judged = _bounded(judge_call, self.deadline, "partner-judge")
+        if judged is _JUDGE_FAILED:
+            self.note(COULD_NOT_COMPARE_NOTE)
+            return {"status": "error", "message": "The comparison could not be completed."}
         if not isinstance(judged, list) or any(not isinstance(j, JudgedListing) for j in judged):
             raise ValueError("judge did not return shared JudgedListing records")
         stats = tuple(compute_price_stats(candidates, judged, basis) for basis in ("new", "used"))

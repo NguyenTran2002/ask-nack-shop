@@ -41,7 +41,7 @@ from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
@@ -150,8 +150,9 @@ GET_PRODUCTS_DESCRIPTION = (
 )
 PRICE_STATS_DESCRIPTION = (
     "Is this a good price? Compares one product's listed price with the other listings of the "
-    "same product in our catalogs: a judge picks the comparable listings and code computes the "
-    "numbers. Give product_id, and optionally context (the shopper's needs; never prices). "
+    "same product in our catalogs (other colours and sizes of the same model count; another "
+    "capacity, pack or bundle doesn't): a judge picks the comparable listings and code computes "
+    "the numbers. Give product_id, and optionally context (the shopper's needs; never prices). "
     "Returns {basis, listed_year, count, lowest, median, highest, kept_ids, refused, note}: the "
     "kept listings are all new or all used (basis) and all from one listing year; when refused "
     "says why, the numbers are null. Say the listing year with every number."
@@ -259,7 +260,10 @@ class ToolOutcome:
     and `cards` holds each one's product card (always the same IDs: a citation carries its
     card). `searched` lists the catalogs a successful `search` or `facets` covered (the order
     rule). `refused` names the gate that stopped the call (module docstring), else None. `cart`
-    is the whole cart after a cart call changed it (None for `cart_view` and errors)."""
+    is the whole cart after a cart call changed it (None for `cart_view` and errors).
+    `numbers` says what the result's numbers count as in the turn's evidence: "exact" (the
+    rule), "approximate" (a calculation over a converted partner amount, F37) or "none" (a
+    calculation over an input found nowhere in the evidence)."""
 
     content: str
     is_error: bool
@@ -271,6 +275,7 @@ class ToolOutcome:
     refused: str | None = None
     cards: dict[str, ProductCard] = field(default_factory=dict)
     cart: Cart | None = None
+    numbers: Literal["exact", "approximate", "none"] = "exact"
 
 
 @dataclass
@@ -485,12 +490,14 @@ def _price_stats(ctx: TurnContext, request: PriceStatsRequest) -> ToolOutcome:
     price_stats = ctx.services.price_stats
     if price_stats is None:  # checked at the start of the step; kept for type checkers
         return error_outcome(PRICE_STATS_UNAVAILABLE, refused="unavailable")
-    stats = price_stats(
-        request,
-        ctx.services.retriever,
-        ctx.llm.scoped(who="pricing", purpose="price_stats"),
-        model=ctx.settings.agent_model,
+    # The client carries the tool's budget, so the seat's code can fit its judge call inside it
+    # and no call through it outlives the tool (F33).
+    budget = ctx.llm.scoped(
+        who="pricing",
+        purpose="price_stats",
+        deadline=time.monotonic() + ctx.settings.tool_timeout_s,
     )
+    stats = price_stats(request, ctx.services.retriever, budget, model=ctx.settings.agent_model)
     body = stats.model_dump(mode="json")
     if stats.listed_year is not None:
         body["note"] = f"every number is a {stats.listed_year} listing price"
@@ -502,9 +509,37 @@ def _price_stats(ctx: TurnContext, request: PriceStatsRequest) -> ToolOutcome:
     return _ok(body, summary, product_ids=stats.kept_ids)  # IDs here are not citable
 
 
+APPROXIMATE_RESULT_NOTE = (
+    'approximate: an input is a converted partner amount, so give the result with "about"'
+)
+
+
 def _calculate(request: CalculateInput) -> ToolOutcome:
     out = calculate(request)
     return _ok(out.model_dump(), f"Result: {out.result:.10g}")
+
+
+def _settle_calculations(
+    jobs: dict[int, "_Job"], outcomes: dict[int, ToolOutcome], evidence: "TurnEvidence"
+) -> None:
+    """Decide what each `calculate` result counts as, once the step's other calls have run (a
+    model may calculate over prices it fetches in the same step): its inputs against the turn's
+    evidence plus those results (`TurnEvidence.input_support`). Over a converted partner amount
+    the result is approximate (F37) and says so; over a number found nowhere it adds no
+    evidence. The result's shape is otherwise unchanged."""
+    pending = {index: job.inputs for index, job in jobs.items() if job.inputs is not None}
+    if not pending:
+        return
+    others = [outcome for index, outcome in outcomes.items() if index not in pending]
+    for index, inputs in pending.items():
+        outcome = outcomes.get(index)
+        if outcome is None or outcome.is_error:
+            continue
+        support = evidence.input_support(inputs, also=others)
+        content = outcome.content
+        if support == "approximate":
+            content = _dumps({**json.loads(content), "note": APPROXIMATE_RESULT_NOTE})
+        outcomes[index] = replace(outcome, content=content, numbers=support)
 
 
 def _convert_units(request: ConvertUnitsInput) -> ToolOutcome:
@@ -662,6 +697,7 @@ class _Job:
     name: str
     run: Callable[[], ToolOutcome]
     timeout_s: float
+    inputs: tuple[float, ...] | None = None  # a calculation's values, settled after the step
 
 
 def _guarded(name: str, fn: Callable[[], ToolOutcome]) -> Callable[[], ToolOutcome]:
@@ -715,6 +751,7 @@ def _prepare(
         return _CartCall(name, inp)
 
     timeout = settings.tool_timeout_s
+    inputs: tuple[float, ...] | None = None
     run: Callable[[], ToolOutcome]
     if isinstance(inp, SearchToolInput | FacetsToolInput):
         refusal = evidence.order_refusal(inp.filters.catalogs, step)
@@ -741,6 +778,7 @@ def _prepare(
         run = partial(_price_stats, ctx, inp)
     elif isinstance(inp, CalculateInput):
         run = partial(_calculate, inp)
+        inputs = tuple(inp.values)  # what the result counts as is settled after the step
     elif isinstance(inp, ConvertUnitsInput):
         run = partial(_convert_units, inp)
     elif isinstance(inp, AskPartnersInput):
@@ -754,7 +792,7 @@ def _prepare(
         timeout = partner_timeout_s(settings)
     else:  # not reachable: every name in TOOL_NAMES has a branch
         raise TypeError(f"no runner for {name}")
-    return _Job(name, _guarded(name, run), timeout)
+    return _Job(name, _guarded(name, run), timeout, inputs)
 
 
 def partner_timeout_s(settings: Settings) -> float:
@@ -875,6 +913,13 @@ def run_tool_calls(
         outcomes.update(_run_jobs(jobs))
     except Exception:
         log.exception("tool calls could not be run")
+    try:
+        _settle_calculations(jobs, outcomes, evidence)
+    except Exception:  # a calculation that can't be settled proves nothing
+        log.exception("calculations could not be settled")
+        for index, job in jobs.items():
+            if job.inputs is not None and index in outcomes:
+                outcomes[index] = replace(outcomes[index], numbers="none")
     try:
         _apply_cart_calls(cart_calls, outcomes, ctx)
     except Exception:  # never leave an interim lookup in place of a cart call's result

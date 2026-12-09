@@ -127,7 +127,10 @@ def build_services(settings: Settings) -> Services:
 
     partner_catalog = None
     if not is_stub(ShopifyCatalogClient) and settings.partner_profile_url:
-        partner_catalog = ShopifyCatalogClient(settings.partner_profile_url)
+        try:
+            partner_catalog = ShopifyCatalogClient(settings.partner_profile_url)
+        except ValueError as error:  # the reason, never the configured value
+            log.warning("PARTNER_PROFILE_URL is not usable (%s): partner search stays off", error)
 
     retriever, retriever_kind = _build_retriever(settings)
     return Services(

@@ -5,12 +5,32 @@ import json
 import math
 from collections import Counter
 from dataclasses import dataclass
-from decimal import Decimal, DecimalException, localcontext
+from decimal import ROUND_HALF_UP, Decimal, DecimalException, localcontext
 
 from nackshop.contracts.partners import PartnerOffer, PartnerProduct
 from nackshop.contracts.pricing import Listing
-from nackshop.partners.fx import FrankfurterClient, FxRate
-from nackshop.partners.normalize import comparison_title
+from nackshop.partners.fx import RATE_SOURCE, FrankfurterClient, FxRate, approx_usd
+from nackshop.partners.normalize import MINOR_EXPONENTS, comparison_title
+
+
+def merchant_price(amount: Decimal, currency: str) -> str:
+    """A merchant's own quote, written to its currency's minor unit: `EUR 30.00`, `JPY 4500`,
+    `JOD 7.090` (two places for a code outside the ISO table)."""
+    places = MINOR_EXPONENTS.get(currency, 2)
+    return f"{currency} {amount.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)}"
+
+
+def converted_note(entry: "ConvertedListing") -> str:
+    """The merchant's quote first, then the approximate figure with its rate's date:
+    `EUR 30.00 (≈USD 33.33 at the Frankfurter reference rate of 2026-12-08)`. A native USD offer
+    is just its quote."""
+    quote = merchant_price(entry.original_amount, entry.original_currency)
+    if entry.fx_rate is None:
+        return quote
+    return (
+        f"{quote} ({approx_usd(entry.usd_amount)} at the Frankfurter reference rate of "
+        f"{entry.fx_rate.rate_date.isoformat()})"
+    )
 
 
 @dataclass(frozen=True)
@@ -55,18 +75,18 @@ class PreparedPartnerListings:
         ]
         if converted:
             parts.append(
-                "Converted amounts are approximate USD equivalents using Frankfurter reference "
-                "rates (https://frankfurter.dev/), not merchant USD or checkout prices. "
+                f"Converted amounts (marked ≈) are approximate USD equivalents using {RATE_SOURCE} "
+                "(https://frankfurter.dev/), not merchant USD or checkout prices. "
                 "Shipping, tax and payment fees are not added."
             )
+            # No rate values or retrieval timestamps: their digits would vouch for unrelated
+            # figures in the main agent's number checks. The entries keep them.
             for entry in converted:
-                rate = entry.fx_rate
                 parts.append(
-                    f"{entry.listing.listing_id}: {entry.original_amount} "
-                    f"{entry.original_currency} is approximately USD "
-                    f"{entry.listing.price:.2f}; 1 USD = {rate.units_per_usd} "
-                    f"{rate.currency}, reference date {rate.rate_date.isoformat()}, "
-                    f"retrieved {rate.fetched_at.isoformat()}."
+                    f"{entry.listing.listing_id}: "
+                    f"{merchant_price(entry.original_amount, entry.original_currency)} converts "
+                    f"to {approx_usd(entry.usd_amount)} at the Frankfurter reference rate of "
+                    f"{entry.fx_rate.rate_date.isoformat()}."
                 )
         counts = Counter((item.currency, item.reason) for item in self.excluded)
         details = "; ".join(f"{n} {c} ({reason})" for (c, reason), n in sorted(counts.items()))

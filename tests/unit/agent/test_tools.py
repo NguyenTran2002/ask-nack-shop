@@ -1,0 +1,173 @@
+"""The tool runtime's F33/F37 duties: price_stats runs on the tool budget, and a calculation over
+an approximate figure is approximate itself."""
+
+import json
+import time
+from decimal import Decimal
+
+import pytest
+
+from nackshop.agent.checks import number_claims
+from nackshop.agent.evidence import TurnEvidence
+from nackshop.agent.state import ConversationState
+from nackshop.agent.tools import APPROXIMATE_RESULT_NOTE, ToolCall, TurnContext, run_tool_calls
+from nackshop.contracts.pricing import PriceStats
+from nackshop.testing.services import make_kit, make_settings
+
+
+def ctx(kit) -> TurnContext:
+    return TurnContext(
+        kit.services,
+        kit.settings,
+        kit.services.turn_client(kit.settings, "trace-1"),
+        None,
+        history=[],
+        state=ConversationState(),
+    )
+
+
+def call(name: str, **args) -> ToolCall:
+    return ToolCall("call-1", name, json.dumps(args))
+
+
+def test_price_stats_gets_a_client_carrying_the_tool_budget():
+    seen = {}
+
+    def fake(req, retriever, llm, *, model):
+        seen["remaining"] = llm.remaining_s()
+        return PriceStats(
+            basis="new",
+            listed_year=2020,
+            count=0,
+            lowest=None,
+            median=None,
+            highest=None,
+            kept_ids=[],
+            refused="Couldn't compare prices right now.",
+        )
+
+    kit = make_kit(settings=make_settings(tool_timeout_s=15.0), price_stats=fake)
+    turn = ctx(kit)
+    started = time.monotonic()
+    [out] = run_tool_calls(
+        [call("price_stats", product_id="B01MYTOKV8")],
+        turn,
+        TurnEvidence(shopper_texts=[], partner_reports=[]),
+        0,
+    )
+    assert not out.is_error
+    assert 14.0 < seen["remaining"] <= 15.0 + (time.monotonic() - started)
+    assert turn.llm.remaining_s() is None  # the turn's own client is unchanged
+
+
+def calculated(evidence, *values, op="sum"):
+    [out] = run_tool_calls(
+        [call("calculate", op=op, values=list(values))], ctx(make_kit()), evidence, 0
+    )
+    assert not out.is_error
+    return out
+
+
+def test_a_calculation_over_an_approximate_figure_is_approximate():
+    evidence = TurnEvidence(shopper_texts=[], partner_reports=[])
+    evidence.pool.add_approximate([Decimal("33.33")])
+    evidence.pool.add_text("5.00")
+    over_approx, exact = calculated(evidence, 33.33, 5), calculated(evidence, 5, 5)
+    assert over_approx.numbers == "approximate"
+    assert json.loads(over_approx.content)["note"] == APPROXIMATE_RESULT_NOTE
+    assert exact.numbers == "exact" and "note" not in json.loads(exact.content)
+
+
+@pytest.mark.parametrize(
+    ("values", "op"),
+    [
+        ([30, 1.111], "product"),  # the model converting a currency itself
+        ([33.3, 0], "sum"),  # a converted figure, rounded
+        ([99.99], "sum"),  # plain laundering
+    ],
+)
+def test_a_calculation_over_an_unsupported_input_adds_no_evidence(values, op):
+    evidence = TurnEvidence(shopper_texts=["Is EUR 30.00 a good price?"], partner_reports=[])
+    evidence.pool.add_approximate([Decimal("33.33")])
+    out = calculated(evidence, *values, op=op)
+    assert out.numbers == "none"
+    body = json.loads(out.content)
+    assert set(body) == {"op", "values", "result"}  # the tool still answers, unchanged
+    [claim] = number_claims(f"${Decimal(repr(body['result'])):.2f}")
+    approximately_before = evidence.pool.supports_approximately(claim)
+    evidence.add(out, 1)
+    assert not evidence.pool.supports(claim)
+    assert evidence.pool.supports_approximately(claim) == approximately_before
+    for value in values:  # its inputs don't become evidence either
+        assert evidence.pool.classify(Decimal(repr(value))) != "exact" or value in (0, 30)
+
+
+def test_a_calculation_over_prices_fetched_in_the_same_step_is_exact():
+    from nackshop.testing.services import make_kit as kit_with
+
+    kit = kit_with()
+    evidence = TurnEvidence(shopper_texts=[], partner_reports=[])
+    search, total = run_tool_calls(
+        [
+            ToolCall("c1", "search", json.dumps({"text": "skateboard helmet", "filters": {}})),
+            ToolCall("c2", "calculate", json.dumps({"op": "sum", "values": [33.81, 38.13]})),
+        ],
+        ctx(kit),
+        evidence,
+        0,
+    )
+    assert not search.is_error and total.numbers == "exact"
+
+
+def test_legitimate_calculations_stay_exact():
+    store = '{"hits":[{"product_id":"B01MYTOKV8","price":{"low":33.81}}]}'
+    for shopper, values in [
+        ("make it two", [2, 33.81]),  # a quantity in words
+        ("I need 3 of them", [3, 33.81]),  # a count the shopper typed
+        ("a dozen please", [12, 33.81]),
+    ]:
+        evidence = TurnEvidence(shopper_texts=[shopper], partner_reports=[])
+        evidence.add(outcome_of(store), 0)
+        assert calculated(evidence, *values, op="product").numbers == "exact", shopper
+    evidence = TurnEvidence(shopper_texts=[], partner_reports=[partner_report()])
+    assert calculated(evidence, 42.0, 39.95).numbers == "exact"  # partner offers
+
+
+def outcome_of(content: str):
+    from nackshop.agent.tools import ToolOutcome
+
+    return ToolOutcome(content, False, "", [], {}, [])
+
+
+def partner_report():
+    from datetime import UTC, datetime
+
+    from nackshop.contracts.partners import PartnerReport
+    from nackshop.testing.partners import fixture_partner_products
+
+    return PartnerReport(
+        query_understood="helmet",
+        records=fixture_partner_products()[:2],  # $42.00 and $39.95 among the offers
+        text="Two found.",
+        created_at=datetime(2026, 12, 8, tzinfo=UTC),
+        catalog_calls=1,
+    )
+
+
+def test_a_partner_search_gets_a_client_bounded_by_its_own_timeout():
+    from nackshop.contracts.partners import PartnerLimits
+    from nackshop.testing.services import fake_partner_search
+
+    fake = fake_partner_search()
+    kit = make_kit(partner_search=fake)
+    turn = ctx(kit)
+    turn.state = ConversationState().with_partners_on(1)
+    [out] = run_tool_calls(
+        [call("ask_partners", request="helmet")],
+        turn,
+        TurnEvidence(shopper_texts=[], partner_reports=[]),
+        0,
+    )
+    assert not out.is_error
+    remaining = fake.calls[0]["llm"].remaining_s()
+    assert PartnerLimits().timeout_s - 2 < remaining <= PartnerLimits().timeout_s

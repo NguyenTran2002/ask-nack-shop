@@ -7,10 +7,11 @@ from decimal import Decimal
 import httpx
 import pytest
 
+from nackshop.agent.checks import evidence_numbers
 from nackshop.agent.partners import render_report
 from nackshop.contracts.partners import PartnerOffer, PartnerProduct, PartnerReport
 from nackshop.contracts.pricing import JudgedListing
-from nackshop.partners.fx import FrankfurterClient
+from nackshop.partners.fx import FrankfurterClient, approx_usd, split_approximate
 from nackshop.partners.pricing import prepare_partner_listings
 from nackshop.pricing.stats import compute_price_stats
 
@@ -244,9 +245,34 @@ def test_disclosure_and_original_quotes_survive_the_existing_main_agent_report_s
     compact = json.loads(render_report(report))
     assert compact["text"] == prepared.describe_fx()
     assert "approximate USD equivalents" in compact["text"]
-    assert "USD 50.00" in compact["text"] and "reference date 2026-12-08" in compact["text"]
+    assert "EUR 100.00 converts to ≈USD 50.00" in compact["text"]
+    assert "Frankfurter reference rate of 2026-12-08" in compact["text"]
     assert "https://frankfurter.dev/" in compact["text"]
     assert "1 ZZZ (missing_rate)" in compact["text"]
+    # No rate digits or retrieval timestamps: they would vouch for unrelated figures.
+    assert "1 USD =" not in compact["text"] and "retrieved" not in compact["text"]
+    exact, approximate = split_approximate(render_report(report))
+    assert approximate == [Decimal("50.00")] and Decimal(50) not in evidence_numbers(exact)
     assert compact["records"][0]["offers"][0]["price"] == 100
     assert compact["records"][0]["offers"][0]["currency"] == "EUR"
     assert compact["records"][0]["offers"][1]["currency"] == "ZZZ"
+
+
+# --- F37: the approximate-figure marker ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("amount", "text"),
+    [(Decimal("33.3333"), "≈USD 33.33"), (5.005, "≈USD 5.01"), (Decimal("1234.5"), "≈USD 1234.50")],
+)
+def test_approx_usd_writes_cents_half_up(amount, text):
+    assert approx_usd(amount) == text
+
+
+def test_split_approximate_takes_only_marked_figures_out_of_the_exact_text():
+    text = "EUR 30.00 (≈USD 33.33); lowest ≈USD 10.00, highest 45.00; 3 offers"
+    exact, approximate = split_approximate(text)
+    assert approximate == [Decimal("33.33"), Decimal("10.00")]
+    assert len(exact) == len(text) and "33.33" not in exact and "10.00" not in exact
+    assert {Decimal("30.00"), Decimal("45.00"), Decimal(3)} <= evidence_numbers(exact)
+    assert split_approximate("no marks, $5.00") == ("no marks, $5.00", [])

@@ -4,11 +4,13 @@ import copy
 import json
 import time
 from datetime import UTC, datetime
+from decimal import Decimal
 from threading import Event
 
 import httpx
 import pytest
 
+from nackshop.agent.checks import evidence_numbers
 from nackshop.agent.partners import render_report
 from nackshop.contracts.partners import PartnerLimits, PartnerOffer, PartnerProduct
 from nackshop.contracts.pricing import JudgedListing
@@ -16,7 +18,7 @@ from nackshop.ledger.metered import Meter, MeteredChatClient
 from nackshop.ledger.store import InMemoryLedger
 from nackshop.partners import subagent
 from nackshop.partners.client import CatalogError
-from nackshop.partners.fx import FrankfurterClient
+from nackshop.partners.fx import FrankfurterClient, split_approximate
 from nackshop.partners.pricing import prepare_partner_listings
 from nackshop.testing import FakePartnerCatalog, ScriptedLLM, ScriptedReply
 
@@ -354,20 +356,31 @@ def test_usd_fx_and_separate_condition_stats_preserve_originals(monkeypatch):
         )
     assert report.records == [p] and p.model_dump_json() == before
     assert len(requests) == 1 and catalog.calls == 2 and len(judge.requests) == 1
-    assert "New comparison in USD: 3 distinct offers; lowest 10.00, median 20.00" in report.text
+    # The statistic line says it is approximate, at its start, with the count converted.
+    assert (
+        "Approximate USD comparison, new offers: 1 of 3 offers converted at Frankfurter "
+        "reference rates (2026-12-08); lowest ≈USD 10.00, median ≈USD 20.00, "
+        "highest ≈USD 30.00." in report.text
+    )
     assert "Used comparison in USD: 3 distinct offers; lowest 40.00, median 50.00" in report.text
     for phrase in (
         "Excluded 1",
-        "Frankfurter",
-        "reference date 2026-12-08",
-        "40.0 EUR",
+        "EUR 40.00 (≈USD 20.00 at the Frankfurter reference rate of 2026-12-08)",
         "approximate USD",
         "not merchant USD",
+        "the merchant's own price",
         "External",
         "Inferred",
     ):
         assert phrase in report.text
     assert "Frankfurter" in render_report(report)
+    # The merchant's own price comes first, and no rate digits or timestamps reach the report.
+    [offer_line] = [line for line in report.text.splitlines() if "EUR 40.00" in line]
+    assert offer_line.index("EUR 40.00") < offer_line.index("≈USD 20.00")
+    assert "1 USD =" not in report.text and "retrieved" not in report.text
+    # The converted figure is approximate evidence only: never in the exact text.
+    exact, approximate = split_approximate(render_report(report))
+    assert Decimal("20.00") in approximate and Decimal(20) not in evidence_numbers(exact)
 
 
 def test_usd_fallback_exclusion_and_unconvertible_target(monkeypatch):
@@ -555,3 +568,145 @@ def test_blocking_catalog_does_not_block_report_until_request_finishes(monkeypat
         release.set()
         assert finished.wait(3)
     assert not report.records
+
+
+# --- F37: falling back to native USD when the rates are unavailable -----------------------------
+
+
+@pytest.mark.parametrize("failure", ["status", "timeout"])
+def test_an_fx_outage_compares_native_usd_offers_and_counts_the_rest(monkeypatch, failure):
+    p = product(count=4)
+    p.offers[0].price, p.offers[0].currency = 40, "EUR"
+    p.offers[3].price = 40
+
+    def respond(request):
+        if failure == "timeout":
+            raise httpx.ConnectTimeout("synthetic", request=request)
+        return httpx.Response(503)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        monkeypatch.setattr(
+            subagent,
+            "_FX_CLIENT",
+            FrankfurterClient(http, clock=lambda: datetime(2026, 12, 9, tzinfo=UTC)),
+        )
+        report, _, _, judge = run(
+            [call(), call("get_product", partner_id="p"), comparison("p", index=1), final("p")],
+            products=[p],
+        )
+    assert len(judge.requests) == 1
+    assert "New comparison in USD: 3 distinct offers; lowest 20.00, median 30.00" in report.text
+    assert "Excluded 1 offer records" in report.text and "≈" not in report.text
+    assert '"currency":"EUR"' in render_report(report)  # the merchant's own quote is kept
+
+
+# --- the privacy filter: product queries with numbers are not addresses -------------------------
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "1 TB external hard drive",
+        "2 TB portable hard drive",
+        "4 wheel drive RC truck",
+        "Lego 42 piece road set",
+        "10 car track lane set",
+        "Seagate 2 external hard drive",
+    ],
+)
+def test_product_queries_with_numbers_reach_the_catalog(query):
+    report, _, catalog, _ = run([call(query=query), final("p")])
+    assert catalog.calls == report.catalog_calls == 1
+    assert catalog.requests[0]["query"] == query
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "helmet 123 Main Street",
+        "helmet 42 Oak Avenue",
+        "helmet 9 Ocean Drive",
+        "helmet 5 maple lane",
+        "helmet 77 Sunset Boulevard",
+        "helmet 10 Elm Road",
+        "helmet 1600 Pennsylvania Avenue NW",
+        # Letters and words that are also units or counts (review I2).
+        "helmet 100 W Madison Street",
+        "helmet 1700 K Street NW",
+        "helmet 1100 L Street",
+        "helmet 3000 M Street",
+        "helmet 12 Bay Road",
+        "helmet 10 Port Road",
+        "helmet 7 Car Lane",
+        "helmet 2 Seat Road",
+        "helmet 123 Main Street Chicago",
+    ],
+)
+def test_street_addresses_still_never_reach_the_catalog(query):
+    report, _, catalog, _ = run([call(query=query), final()])
+    assert catalog.calls == report.catalog_calls == 0
+
+
+# --- the default judge: bounded by the run, and honest when it fails ----------------------------
+
+
+def _metered(inner):
+    return MeteredChatClient(
+        inner,
+        InMemoryLedger(),
+        Meter(trace_id="synthetic"),
+        who="partners",
+        purpose="search",
+        provider="openrouter",
+        routing={"zdr": True},
+        list_prices={},
+    )
+
+
+def test_a_failed_default_judge_says_it_could_not_compare_right_now():
+    p = product()
+    inner = ScriptedLLM(
+        [
+            call(),
+            call("get_product", partner_id="p"),
+            comparison("p"),
+            ScriptedReply(content="not JSON"),
+            final("p"),
+        ]
+    )
+    report = subagent.run_partner_search(
+        [], "helmet", None, _metered(inner), FakePartnerCatalog([p]), PartnerLimits(), model="m"
+    )
+    assert "Couldn't compare prices right now" in report.text
+    assert "Need 3" not in report.text and "median" not in report.text
+    assert "No comparable-price statistics" in report.text
+
+
+def test_the_default_judge_call_is_bounded_by_what_is_left_of_the_run():
+    p = product()
+    rows = [
+        {"listing_id": li.listing_id, "label": "same_new", "reason": "r"}
+        for li in prepare_partner_listings([p], None).listings
+    ]
+    inner = ScriptedLLM(
+        [
+            call(),
+            call("get_product", partner_id="p"),
+            comparison("p"),
+            ScriptedReply(content=json.dumps({"judgments": rows})),
+            final("p"),
+        ]
+    )
+    subagent.run_partner_search(
+        [],
+        "helmet",
+        None,
+        _metered(inner),
+        FakePartnerCatalog([p]),
+        PartnerLimits(timeout_s=20),
+        model="m",
+    )
+    judge_request = inner.requests[3]
+    assert "response_format" in judge_request
+    assert 0 < judge_request["timeout"] <= 20
+    assert judge_request["extra_body"]["reasoning"] == {"effort": "none"}

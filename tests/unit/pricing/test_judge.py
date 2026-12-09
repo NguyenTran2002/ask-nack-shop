@@ -297,3 +297,140 @@ def test_existing_metered_client_keeps_routing_scope_and_records_exactly_one_cal
     provider = inner.requests[0]["extra_body"]["provider"]
     assert provider["zdr"] is True and provider["require_parameters"] is True
     assert provider["data_collection"] == "deny"
+
+
+# --- what counts as the same product (the lead's D2 call) --------------------------------------
+
+
+def test_the_prompt_presumes_store_listings_new_but_never_partner_offers():
+    from nackshop.pricing.judge import JUDGE_PROMPT
+
+    text = " ".join(JUDGE_PROMPT.split())
+    assert "Store listings (source project-2020 or extended-2023) are presumed new" in text
+    assert "used, refurbished, renewed or open-box" in text  # a store title can still say so
+    assert "A partner offer (source partner) is new only when its condition_hint" in text
+    assert "Never infer new from an absent condition or from the store/catalog source" not in text
+
+
+def test_the_prompt_counts_colour_and_size_variants_as_the_same_product():
+    from nackshop.pricing.judge import JUDGE_PROMPT
+
+    text = " ".join(JUDGE_PROMPT.split())
+    assert "Colour and size variants of one model count as the same product" in text
+    assert "pack count, bundle, generation or kit does not" in text
+    assert "A different capacity or amount (storage, volume, weight, screen size)" in text
+    assert "Different colors, sizes, capacities" not in text  # the old default is gone
+
+
+# --- run_judge: bounded, and honest about a failed call ----------------------------------------
+
+
+def test_run_judge_bounds_output_and_turns_reasoning_off():
+    from nackshop.pricing.judge import JUDGE_MAX_TOKENS, run_judge
+
+    llm = scripted([row("a"), row("b")])
+    result = run_judge(listing(), [listing("a"), listing("b")], None, llm, model="m", timeout_s=7.5)
+    assert result.failure is None and [j.label for j in result.judgments] == ["same_new"] * 2
+    request = llm.requests[0]
+    assert request["extra_body"]["reasoning"] == {"effort": "none"}
+    assert request["timeout"] == 7.5
+    assert 256 < request["max_tokens"] < 1000  # two short judgments, not 8,192 tokens
+    many = scripted([row(str(i)) for i in range(50)])
+    run_judge(listing(), [listing(str(i)) for i in range(50)], None, many, model="m")
+    assert request["max_tokens"] < many.requests[0]["max_tokens"] <= JUDGE_MAX_TOKENS
+    assert "timeout" not in many.requests[0]  # no budget given, none sent
+
+
+def test_judge_comparables_keeps_its_signature_and_sends_no_timeout():
+    llm = scripted([row()])
+    assert judge(llm)[0].label == "same_new"
+    assert "timeout" not in llm.requests[0]
+
+
+@pytest.mark.parametrize(
+    ("reply", "failure"),
+    [
+        ("not JSON", "invalid_reply"),
+        ("length", "incomplete_reply"),
+        ("transport", "request_failed"),
+    ],
+)
+def test_run_judge_names_the_failure_and_marks_every_candidate_unclear(reply, failure, monkeypatch):
+    from nackshop.pricing.judge import run_judge
+
+    if reply == "not JSON":
+        llm = ScriptedLLM([ScriptedReply(content="not JSON")])
+    else:
+        llm = scripted([row()])
+        create = llm.chat.completions.create
+
+        def changed(**kwargs):
+            if reply == "transport":
+                llm.requests.append(kwargs)
+                raise httpx.ConnectError("synthetic")
+            completion = create(**kwargs)
+            completion.choices[0].finish_reason = "length"
+            return completion
+
+        monkeypatch.setattr(llm.chat.completions, "create", changed)
+    result = run_judge(listing(), [listing("a")], None, llm, model="m")
+    assert result.failure == failure
+    assert [j.label for j in result.judgments] == ["unclear"]
+
+
+def test_a_hung_judge_call_is_abandoned_at_its_timeout():
+    import threading
+    import time
+
+    from nackshop.pricing.judge import run_judge
+
+    llm, release = ScriptedLLM([]), threading.Event()
+
+    def hangs(**kwargs):
+        release.wait(5)
+        raise AssertionError("released")
+
+    llm.chat.completions.create = hangs
+    started = time.monotonic()
+    try:
+        result = run_judge(listing(), [listing("a")], None, llm, model="m", timeout_s=0.2)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 1.5
+    assert result.failure == "timed_out" and result.judgments[0].label == "unclear"
+
+
+def test_the_failure_log_names_the_http_status_but_not_the_body(caplog, monkeypatch):
+    from openai import NotFoundError
+
+    from nackshop.pricing.judge import run_judge
+
+    llm = ScriptedLLM([])
+    request = httpx.Request("POST", "https://model.example/chat")
+
+    def fail(**kwargs):
+        raise NotFoundError(
+            "No endpoints found SECRET-BODY",
+            response=httpx.Response(404, request=request),
+            body={"error": "SECRET-BODY"},
+        )
+
+    monkeypatch.setattr(llm.chat.completions, "create", fail)
+    with caplog.at_level("WARNING"):
+        result = run_judge(listing(), [listing("a")], None, llm, model="m", timeout_s=2)
+    assert result.failure == "request_failed"
+    assert "HTTP 404" in caplog.text and "NotFoundError" in caplog.text
+    assert "SECRET-BODY" not in caplog.text
+
+
+def test_a_bounded_call_keeps_its_own_errors():
+    from nackshop.pricing.judge import run_judge
+
+    with pytest.raises(AssertionError, match="ran out of replies"):
+        run_judge(listing(), [listing("a")], None, ScriptedLLM([]), model="m", timeout_s=2)
+
+
+def test_reasoning_stays_off():
+    from nackshop.pricing.judge import JUDGE_REASONING
+
+    assert JUDGE_REASONING == {"effort": "none"}

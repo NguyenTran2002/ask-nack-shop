@@ -13,7 +13,14 @@ from nackshop.contracts.retrieval import Hit
 from nackshop.contracts.stub import is_stub
 from nackshop.ledger.metered import Meter, MeteredChatClient
 from nackshop.ledger.store import InMemoryLedger
-from nackshop.pricing.tool import price_stats
+from nackshop.pricing import tool as pricing_tool
+from nackshop.pricing.tool import (
+    COULD_NOT_COMPARE,
+    SEARCH_K,
+    STORE_CONDITION_HINT,
+    STORE_JUDGE_CANDIDATES,
+    price_stats,
+)
 from nackshop.testing import FixtureRetriever, ScriptedLLM, ScriptedReply
 from nackshop.testing.services import make_settings
 
@@ -108,7 +115,8 @@ def test_existing_interfaces_prices_and_single_judge_call():
     assert [r.model_dump_json() for r in records] == before
     assert len(store.searches) == 1 and len(store.lookups) == 2 and len(llm.requests) == 1
     search = store.searches[0]
-    assert search.text == records[0].title and search.sort == "relevance" and search.k == 50
+    assert search.text == records[0].title and search.sort == "relevance"
+    assert search.k == SEARCH_K
     assert search.filters.catalogs == ["project-2020"] and search.image is None
     assert search.filters.price_min is None and search.filters.price_max is None
     request = llm.requests[0]
@@ -126,7 +134,8 @@ def test_existing_interfaces_prices_and_single_judge_call():
             "condition_hint",
             "url",
         }
-        assert li["title"] == records[0].title and li["condition_hint"] is None
+        assert li["title"] == records[0].title
+        assert li["condition_hint"] == STORE_CONDITION_HINT  # store listings are presumed new
         assert li["url"] is None
     assert "PRIVATE-REASON" not in result.model_dump_json()
 
@@ -217,15 +226,17 @@ def test_target_is_not_automatically_judged_new():
     assert result.count == 2 and records[0].id not in result.kept_ids
 
 
-def test_unknown_condition_stays_absent_in_evidence_and_scripted_unclear_refuses():
+def test_store_listings_reach_the_judge_presumed_new_and_scripted_unclear_still_refuses():
     records = [record(i, title="Synthetic helmet H100 Black Small") for i in range(1, 4)]
     result, _, llm = run(records, labels=dict.fromkeys([r.id for r in records], "unclear"))
     assert_refused(result)
     assert result.count == 0
     data = json.loads(llm.requests[0]["messages"][1]["content"])
     assert all(
-        c["condition_hint"] is None and c["title"] == records[0].title for c in data["candidates"]
+        c["condition_hint"] == STORE_CONDITION_HINT and c["title"] == records[0].title
+        for c in data["candidates"]
     )
+    assert "presumed new" in STORE_CONDITION_HINT
 
 
 def test_title_configuration_is_preserved_for_judge_not_overridden_by_context():
@@ -348,16 +359,26 @@ def test_conflicting_duplicate_records_refuse_without_a_model_call(monkeypatch, 
 
 
 @pytest.mark.parametrize("target_in_hits", [True, False])
-def test_at_most_fifty_distinct_candidates_including_target(monkeypatch, target_in_hits):
+def test_at_most_twenty_distinct_candidates_including_target(monkeypatch, target_in_hits):
     records = [record(i) for i in range(1, 70)]
     store = Store(records)
     supplied = records if target_in_hits else records[1:]
     monkeypatch.setattr(store, "search", lambda request: [hit(r) for r in supplied])
     result, _, llm = run(records, store=store)
     data = json.loads(llm.requests[0]["messages"][1]["content"])
-    assert len(llm.requests) == 1 and len(data["candidates"]) == result.count == 50
+    assert STORE_JUDGE_CANDIDATES == 20 < SEARCH_K
+    assert len(llm.requests) == 1 and len(data["candidates"]) == result.count == 20
     assert data["candidates"][0]["listing_id"] == records[0].id
-    assert len(store.lookups[-1]) == 49 and records[0].id not in store.lookups[-1]
+    assert len(store.lookups[-1]) == SEARCH_K - 1 and records[0].id not in store.lookups[-1]
+
+
+def test_unpriced_candidates_do_not_shrink_the_judged_set_below_the_cap(monkeypatch):
+    records = [record(1)] + [record(i, amount=None) for i in range(2, 30)]
+    unpriced = [r.model_copy(update={"price": None}) for r in records[1:6]]
+    store = Store([records[0], *unpriced, *records[6:]])
+    result, _, llm = run([records[0], *unpriced, *records[6:]], store=store)
+    data = json.loads(llm.requests[0]["messages"][1]["content"])
+    assert len(data["candidates"]) == STORE_JUDGE_CANDIDATES
 
 
 def test_zero_search_results_do_not_trigger_extra_search_or_model():
@@ -402,6 +423,15 @@ def test_invalid_judge_reply_cannot_generate_statistics(bad_reply):
     result, _, _ = run(records, llm=llm)
     assert_refused(result)
     assert result.count == 0 and len(llm.requests) == 1
+    assert result.refused == COULD_NOT_COMPARE and "Need" not in result.refused
+
+
+def test_a_judge_that_finds_no_match_is_too_few_comparables_not_a_failure():
+    records = [record(i) for i in range(1, 4)]
+    labels = dict.fromkeys((r.id for r in records), "different_model")
+    result, _, _ = run(records, labels=labels)
+    assert_refused(result)
+    assert result.refused != COULD_NOT_COMPARE and "found 0" in result.refused
 
 
 def test_judge_failure_refuses_without_retry(monkeypatch):
@@ -416,6 +446,7 @@ def test_judge_failure_refuses_without_retry(monkeypatch):
     result, _, _ = run(records, llm=llm)
     assert_refused(result)
     assert result.count == 0 and len(attempts) == 1
+    assert result.refused == COULD_NOT_COMPARE
 
 
 def test_supplied_metered_client_routes_and_records_the_only_model_call():
@@ -451,3 +482,108 @@ def test_request_and_retriever_owned_objects_are_not_mutated():
     req_before = req.model_dump_json()
     price_stats(req, store, model(records), model="test/store-pricing")
     assert store._records == before and req.model_dump_json() == req_before
+
+
+# --- fitting the tool budget (F33: 15 s per tool call) -----------------------------------------
+
+
+def metered(inner, deadline=None):
+    root = MeteredChatClient(
+        inner,
+        InMemoryLedger(),
+        Meter(trace_id="synthetic-budget"),
+        who="agent",
+        purpose="answer",
+        provider="openrouter",
+        routing={"zdr": True},
+        list_prices={},
+    )
+    return root.scoped(who="pricing", purpose="price_stats", deadline=deadline)
+
+
+def test_the_judge_timeout_comes_from_what_is_left_of_the_clients_budget(monkeypatch):
+    from nackshop.ledger import metered as metered_module
+
+    now = [1000.0]
+    monkeypatch.setattr(metered_module, "_monotonic", lambda: now[0])
+    monkeypatch.setattr(pricing_tool, "_monotonic", lambda: now[0])
+    records = [record(i) for i in range(1, 4)]
+    inner = model(records)
+    result, _, _ = run(records, llm=metered(inner, deadline=1009.0))
+    assert result.refused is None
+    timeout = inner.requests[0]["timeout"]
+    assert timeout == pytest.approx(9.0 - pricing_tool.RETURN_MARGIN_S)
+    assert inner.requests[0]["extra_body"]["reasoning"] == {"effort": "none"}
+
+
+def test_a_client_without_a_budget_gets_the_tool_timeout_default(monkeypatch):
+    monkeypatch.setattr(pricing_tool, "_monotonic", lambda: 50.0)
+    records = [record(i) for i in range(1, 4)]
+    result, _, llm = run(records)
+    assert pricing_tool.DEFAULT_BUDGET_S == 15.0
+    assert llm.requests[0]["timeout"] == pytest.approx(15.0 - pricing_tool.RETURN_MARGIN_S)
+
+
+def test_too_little_budget_left_skips_the_judge_and_says_so(monkeypatch):
+    from nackshop.ledger import metered as metered_module
+
+    monkeypatch.setattr(metered_module, "_monotonic", lambda: 0.0)
+    monkeypatch.setattr(pricing_tool, "_monotonic", lambda: 0.0)
+    records = [record(i) for i in range(1, 4)]
+    inner = ScriptedLLM([])
+    left = pricing_tool.RETURN_MARGIN_S + pricing_tool.MIN_JUDGE_S - 0.1
+    result, _, _ = run(records, llm=metered(inner, deadline=left))
+    assert_refused(result)
+    assert result.refused == COULD_NOT_COMPARE and not inner.requests
+
+
+def test_a_hung_judge_call_still_returns_within_the_budget(monkeypatch):
+    import threading
+    import time
+
+    monkeypatch.setattr(pricing_tool, "RETURN_MARGIN_S", 0.1)
+    monkeypatch.setattr(pricing_tool, "MIN_JUDGE_S", 0.1)
+    monkeypatch.setattr(pricing_tool, "DEFAULT_BUDGET_S", 0.6)
+    records = [record(i) for i in range(1, 4)]
+    llm, release = ScriptedLLM([]), threading.Event()
+
+    def hangs(**kwargs):
+        release.wait(5)
+        raise AssertionError("released")
+
+    llm.chat.completions.create = hangs
+    started = time.monotonic()
+    try:
+        result, _, _ = run(records, llm=llm)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 1.5
+    assert_refused(result)
+    assert result.refused == COULD_NOT_COMPARE
+
+
+def test_the_helmet_in_five_colours_and_sizes_reaches_the_judge_presumed_new():
+    """F38's reference case: `COMPARABLE_GROUP` (one helmet in five colours and sizes, no stated
+    condition) all reach the one judge call, inside the candidate cap, each presumed new. The
+    scripted reply can't show what a real model labels; the prompt test covers the rules."""
+    from nackshop.pricing.judge import JUDGE_PROMPT
+    from nackshop.testing import COMPARABLE_GROUP, fixture_records
+
+    records = fixture_records("project-2020") + fixture_records("extended-2023")
+    target = COMPARABLE_GROUP[1]
+    llm = model([r for r in records if r.id in COMPARABLE_GROUP])
+    price_stats(
+        PriceStatsRequest(product_id=target),
+        FixtureRetriever(records),
+        llm,
+        model="test/store-pricing",
+    )
+    request = llm.requests[0]
+    sent = json.loads(request["messages"][1]["content"])["candidates"]
+    by_id = {c["listing_id"]: c for c in sent}
+    assert set(COMPARABLE_GROUP) <= set(by_id) and len(sent) <= STORE_JUDGE_CANDIDATES
+    assert {by_id[i]["condition_hint"] for i in COMPARABLE_GROUP} == {STORE_CONDITION_HINT}
+    assert "Colour and size variants of one model count as the same product" in " ".join(
+        request["messages"][0]["content"].split()
+    )
+    assert request["messages"][0]["content"] == JUDGE_PROMPT

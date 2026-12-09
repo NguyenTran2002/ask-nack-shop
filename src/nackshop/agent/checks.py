@@ -13,6 +13,14 @@ text the shopper sees. `check_answer` then holds the answer to two rules, in cod
   counts, ages, sizes, years and model numbers are almost always copied from records. Product IDs
   and URLs are blanked out on both sides first, so the digits inside an ID can never vouch for a
   price.
+- **Approximations (F37):** a partner offer's amount converted into dollars at a reference rate
+  is approximate evidence, never exact: the pool keeps it apart (`add_approximate`), and a figure
+  only it supports passes only when an approximation word or sign directly precedes it, with
+  nothing between but a currency sign or code ("about $33.33", "≈ USD 33.33", "~$33", or the
+  report's own `≈USD 33.33`; also "approximately", "approx.", "roughly", "around"). It is
+  matched at the figure's written precision ("about $33" for 33.33 passes, "about $34" does
+  not). Otherwise it fails like any unverified figure, with its own repair line. A `calculate`
+  result over one is approximate too (the tool runtime decides from its inputs).
 
 A failed check earns one repair round (`repair_note`); `finalize` then masks each figure that still
 fails, drops each citation that still fails, and drops a suggestion whose reason holds one. Each
@@ -25,8 +33,8 @@ evaluation measures that as price exactness (ARCHITECTURE.md Section 10).
 
 import logging
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from typing import Literal
 
@@ -227,11 +235,19 @@ def evidence_numbers(text: str) -> set[Decimal]:
 class NumberPool:
     """This turn's evidence: feed it every text the figures may come from (successful tool
     results, the shopper's messages, verified partner reports, the signed cart's figures), then
-    ask about each claim."""
+    ask about each claim. Approximate values (converted amounts, F37) are kept apart: they never
+    support a claim as exact evidence."""
 
     def __init__(self) -> None:
         self._values: set[Decimal] = set()
         self._rounded: dict[int, frozenset[Decimal]] = {}
+        self._approximate: set[Decimal] = set()
+        self._approximate_rounded: dict[int, frozenset[Decimal]] = {}
+
+    def copy(self) -> "NumberPool":
+        other = NumberPool()
+        other._values, other._approximate = set(self._values), set(self._approximate)
+        return other
 
     def add_text(self, text: str) -> None:
         new = evidence_numbers(text) - self._values
@@ -239,18 +255,69 @@ class NumberPool:
             self._values |= new
             self._rounded.clear()
 
+    def add_approximate(self, values: Iterable[Decimal]) -> None:
+        """Approximate values: each supports only a claim marked as an approximation."""
+        new = {abs(value) for value in values if value.is_finite()} - self._approximate
+        if new:
+            self._approximate |= new
+            self._approximate_rounded.clear()
+
     def supports(self, claim: NumberClaim) -> bool:
         """Money: some pool value equals it to the cent. Anything else: some pool value, rounded
-        to the claim's written precision, equals it."""
+        to the claim's written precision, equals it. Approximate values never count."""
         places = 2 if claim.kind == "money" else claim.decimals
         target = _round(claim.value, places)
-        return target is not None and target in self._rounded_to(places)
+        return target is not None and target in _rounded(self._values, self._rounded, places)
 
-    def _rounded_to(self, places: int) -> frozenset[Decimal]:
-        if places not in self._rounded:
-            rounded = (_round(value, places) for value in self._values)
-            self._rounded[places] = frozenset(r for r in rounded if r is not None)
-        return self._rounded[places]
+    def supports_approximately(self, claim: NumberClaim) -> bool:
+        """Some approximate value, rounded to the claim's written precision (money at most to
+        the cent), equals it."""
+        places = min(claim.decimals, 2) if claim.kind == "money" else claim.decimals
+        target = _round(claim.value, places)
+        return target is not None and target in _rounded(
+            self._approximate, self._approximate_rounded, places
+        )
+
+    def is_approximate_only(self, value: Decimal) -> bool:
+        """Whether `value`, to the cent, is an approximate value and no exact one (so a
+        calculation over it is approximate too)."""
+        return self.classify(value) == "approximate"
+
+    def classify(self, value: Decimal) -> Literal["exact", "approximate"] | None:
+        """How the pool supports a bare value (a `calculate` input): matched to the cent, or at
+        its written precision when it has more places; exact first, then approximate, else None."""
+        places = max(2, -value.as_tuple().exponent) if value.is_finite() else 2
+        target = _round(abs(value), places)
+        if target is None:
+            return None
+        if target in _rounded(self._values, self._rounded, places):
+            return "exact"
+        if target in _rounded(self._approximate, self._approximate_rounded, places):
+            return "approximate"
+        return None
+
+
+def _rounded(
+    values: set[Decimal], cache: dict[int, frozenset[Decimal]], places: int
+) -> frozenset[Decimal]:
+    if places not in cache:
+        rounded = (_round(value, places) for value in values)
+        cache[places] = frozenset(r for r in rounded if r is not None)
+    return cache[places]
+
+
+# An approximation word or sign right before a figure, with nothing between but spaces and a
+# currency sign or code ("about $33", "approx. US$ 33", "≈USD 33.33", "~$33"). The claim itself
+# starts at its own "$" or "USD", so this reads the text that ends where the claim starts.
+_MARKED_BEFORE = re.compile(
+    r"(?:\b(?:about|approximately|approx\.?|roughly|around)|[~≈])\s*(?:US\$|\$|USD)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def marked_approximate(text: str, claim: NumberClaim) -> bool:
+    """Whether an approximation word or sign directly precedes `claim` in `text`."""
+    return _MARKED_BEFORE.search(text, 0, claim.start) is not None
 
 
 # --- checking, repairing, finalizing -----------------------------------------------------------
@@ -258,8 +325,13 @@ class NumberPool:
 
 @dataclass(frozen=True)
 class CheckResult:
+    """`unverified` holds every figure that fails (finalize masks them all); the ones among them
+    that only an approximate value supports, with no marker right before them, are also in
+    `unmarked_approximate`, for their own repair line."""
+
     unverified: list[NumberClaim]
     bad_citations: list[str]
+    unmarked_approximate: list[NumberClaim] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -270,13 +342,35 @@ def check_answer(
     draft: DraftAnswer, pool: NumberPool, citable: Mapping[str, CitationCatalog]
 ) -> CheckResult:
     """The figures (in the text, then in the suggestion's reason) the pool does not support, and
-    the cited IDs that are not citable this turn."""
+    the cited IDs that are not citable this turn. A figure only an approximate value supports
+    passes when an approximation word or sign directly precedes it (module docstring)."""
     claims = number_claims(draft.text)
     if draft.suggest_reason:
         claims += number_claims(draft.suggest_reason, where="reason")
+    unverified: list[NumberClaim] = []
+    unmarked: list[NumberClaim] = []
+    for claim in claims:
+        if pool.supports(claim):
+            continue
+        if pool.supports_approximately(claim):
+            text = draft.text if claim.where == "text" else draft.suggest_reason or ""
+            if marked_approximate(text, claim):
+                continue
+            unmarked.append(claim)
+        unverified.append(claim)
     return CheckResult(
-        unverified=[claim for claim in claims if not pool.supports(claim)],
+        unverified=unverified,
         bad_citations=[product_id for product_id in draft.cited if product_id not in citable],
+        unmarked_approximate=unmarked,
+    )
+
+
+def _figures(claims: Iterable[NumberClaim]) -> str:
+    return ", ".join(
+        dict.fromkeys(
+            claim.raw if claim.where == "text" else f"{claim.raw} (in <suggest_partners>)"
+            for claim in claims
+        )
     )
 
 
@@ -286,18 +380,22 @@ def repair_note(result: CheckResult) -> str:
     if result.ok:
         return ""
     lines = ["Your answer did not pass the store's checks, so the shopper has not seen it."]
-    if result.unverified:
-        figures = ", ".join(
-            dict.fromkeys(
-                claim.raw if claim.where == "text" else f"{claim.raw} (in <suggest_partners>)"
-                for claim in result.unverified
-            )
-        )
+    approximate = {id(claim) for claim in result.unmarked_approximate}
+    others = [claim for claim in result.unverified if id(claim) not in approximate]
+    if others:
         lines.append(
             "- These figures match no number in this turn's tool results or the shopper's "
-            f"messages: {figures}. Use only numbers from those. Compute anything else (totals, "
-            "differences, discounts, percentages, unit conversions) with `calculate` or "
-            "`convert_units` and quote its result. Leave out a figure you cannot find or compute."
+            f"messages: {_figures(others)}. Use only numbers from those. Compute anything else "
+            "(totals, differences, discounts, percentages, unit conversions) with `calculate` or "
+            "`convert_units`, over numbers from those only, and quote its result. Leave out a "
+            "figure you cannot find or compute."
+        )
+    if result.unmarked_approximate:
+        lines.append(
+            "- These figures are approximate (a currency conversion marked ≈ in a partner report, "
+            f"or calculated from one): {_figures(result.unmarked_approximate)}. Give each one only "
+            'after the merchant\'s own price, with "about" directly before the figure (as in '
+            '"€30.00, about $33.33"), or leave it out.'
         )
     if result.bad_citations:
         lines.append(
