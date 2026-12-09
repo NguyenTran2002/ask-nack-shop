@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     max_photo_pixels: int = 16_000_000  # Voyage's documented limit
     max_photo_side_px: int = 4096  # a refusal; `photo_max_side_px` is the resize target
     photo_max_side_px: int = 1024
-    max_state_bytes: int = 262_144
+    max_state_bytes: int = 1_048_576  # 1 MiB; worst case (5 runs x 50 + 20-line cart) is ~415 KB
     max_request_bytes: int = 8_000_000
     rate_per_minute: int = 20
     rate_per_ten_minutes: int = 100
