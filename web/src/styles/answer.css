@@ -5,7 +5,10 @@
 /* The answer: the largest text on the screen, in a calm Mincho, under a quiet "NACK". It soaks in once, as it first
    appears. Markdown keeps that voice: lists at the same size with the steps' verdigris drops for bullets, tables in
    small sans between hairlines. */
-.answer { margin: 16px 0 0; overflow-wrap: break-word; animation: soak 1.2s var(--soak) backwards; }
+.answer { margin: 16px 0 0; overflow-wrap: break-word; animation: soak 1.2s var(--soak) var(--fold-delay, 0s) backwards; }
+/* After NACK's bench of tool visuals folds away (TurnView, tools.css), the answer waits a beat for its rows to lift off,
+   then soaks in where they lay. (The take-over's own `animation` sets its own delay, so this never reaches it.) */
+.turn[data-folded] { --fold-delay: .3s; }
 .answer .who { margin-bottom: 12px; }
 .answer p, .answer li { font: 400 21px/1.75 var(--serif); text-wrap: pretty; }
 .answer p, .answer ul, .answer ol, .answer blockquote, .answer hr { max-width: 650px; }

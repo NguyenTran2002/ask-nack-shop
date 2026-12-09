@@ -47,6 +47,28 @@
 @keyframes paper-soak { from { opacity: 0;
   filter: drop-shadow(0 1px .5px rgba(var(--sh), var(--sh-1))) drop-shadow(0 8px 18px rgba(var(--sh), var(--sh-2))) blur(5px); } }
 
+/* The bench while NACK works (tools.css). Transform and opacity only, so every one of them runs on the compositor. */
+/* something waiting to be filled: faint, breathing (alternate) */
+@keyframes breathe { from { opacity: .3; } to { opacity: .85; } }
+/* ink drawn: a line from its start (no `to`, so it ends on the element's own transform) */
+@keyframes draw { from { transform: scaleX(0); } }
+@keyframes draw-down { from { transform: scaleY(0); } }
+/* a dot of ink dropped onto a line */
+@keyframes drop-in { from { opacity: 0; transform: translateY(-12px); } }
+/* a drop of ink seeking along a scale (alternate) */
+@keyframes glide { to { transform: translateX(var(--run, 144px)); } }
+/* a drop of ink visiting three storefronts 52 px apart, a second at each, then back to the first */
+@keyframes hop { 0%, 22% { transform: translateX(0); opacity: 1; } 33%, 55% { transform: translateX(52px); } 66%, 88% { transform: translateX(104px); opacity: 1; }
+  95% { transform: translateX(104px); opacity: 0; } 96% { transform: translateX(0); opacity: 0; } 100% { transform: translateX(0); opacity: 1; } }
+/* the storefront the drop visits lifts a little */
+@keyframes visit { 0%, 16%, 100% { transform: rotate(var(--tt)); } 6% { transform: rotate(var(--tt)) translateY(-3px); } }
+/* a card turned like a page, on its left edge, then laid back */
+@keyframes turn-page { 0%, 55%, 100% { transform: rotate(var(--tt)); } 70% { transform: rotate(var(--tt)) translateY(-2px) perspective(60px) rotateY(-64deg); } }
+/* a slip giving a little as something is laid into it (the confirmation's dip, on a small piece) */
+@keyframes give { 0%, 100% { transform: rotate(var(--rot, 0deg)) scale(1); } 35% { transform: rotate(var(--rot, 0deg)) scale(.92); } }
+/* the bench's rows lifting off the page as the answer lands */
+@keyframes lift-off { to { opacity: 0; transform: translateY(-12px); } }
+
 /* Motion off: the system's reduced motion or the page's `rm` class run everything in 1 ms (so end states and
    animationend still happen); `still` (screenshots) stops it outright. */
 @media (prefers-reduced-motion: reduce) {

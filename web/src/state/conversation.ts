@@ -1,12 +1,23 @@
 // The conversation as a pure reducer: the transport's events go in, what the thread, the sheets and
 // the next request need comes out. Nothing here knows about React, fetch or timers.
-import type { ApiEvent, Cart, ChatMessage, MessageKind, ProductCard, SignedPartnerReport, UiErrorCode } from "../api/types";
+import type { ApiEvent, Cart, CartLine, ChatMessage, MessageKind, ProductCard, SignedPartnerReport, UiErrorCode } from "../api/types";
+import { isPartnerSearch, merchantsOf } from "../tools";
 
 export type SheetTab = "partners" | "cart";
 /** Who opened the sheet last: NACK (a report or cart arriving in a turn) or the shopper (a pill or a tab). */
 export type SheetOpener = "nack" | "shopper";
 export interface TurnPhoto { preview: string; data: string } // object URL for the slip; base64 JPEG (no prefix) for the request
-export interface Step { label: string; callId?: string; tool?: string; args?: Record<string, unknown>; summary?: string; done: boolean }
+export interface Step {
+  label: string; callId?: string; tool?: string; args?: Record<string, unknown>; summary?: string; done: boolean;
+  /** What the working visuals draw from (Task 17), only ever what an event carried: the IDs a result named (set only
+   *  when it named some), */
+  productIds?: string[];
+  /** the merchants of the partner report this partner search brought, once each, */
+  merchants?: string[];
+  /** and for a cart call, its product's line in the cart it changed (null: no line for it), the line as it was before
+   *  the change when the change took it out (`lineGone`). */
+  line?: CartLine | null; lineGone?: boolean;
+}
 /** The sheets' content as it was when a turn was sent: what a failed turn puts back (its state token never arrived). */
 export interface SheetContent { report: SignedPartnerReport | null; reportTurnId: string | null; cart: Cart | null; cartTurnId: string | null }
 export interface Turn {
@@ -63,6 +74,28 @@ function fail(conv: Conversation, turn: Turn, error: { code: UiErrorCode; messag
   return empty && next.sheet.open ? { ...next, sheet: { ...next.sheet, open: false } } : next;
 }
 
+/** Change the last step `pick` chooses, if there is one. */
+function changeLast(steps: Step[], pick: (s: Step) => boolean, fn: (s: Step) => Step): Step[] {
+  let at = -1;
+  steps.forEach((s, i) => { if (pick(s)) at = i; });
+  return at < 0 ? steps : steps.map((s, i) => (i === at ? fn(s) : s));
+}
+
+const CART_CHANGES = new Set(["cart_add", "cart_remove"]);
+
+/** A cart event follows the result of the cart call that changed the cart (results come in call order), so it belongs to
+ *  the last answered cart call that has no line yet. Its line is the product's line in the new cart, or, when the change
+ *  took it out, its line in the cart before. */
+function withCartLine(steps: Step[], before: Cart | null, after: Cart): Step[] {
+  return changeLast(steps, (s) => CART_CHANGES.has(s.tool ?? "") && s.summary !== undefined && s.line === undefined, (s) => {
+    const id = s.args?.product_id;
+    const find = (cart: Cart | null) => cart?.lines.find((l) => l.card.product_id === id);
+    const now = find(after);
+    const was = now ? undefined : find(before);
+    return now ? { ...s, line: now } : was ? { ...s, line: was, lineGone: true } : { ...s, line: null };
+  });
+}
+
 /** NACK opens the sheet on `tab`: a change the shopper hears about, not one that moves their focus. */
 const byNack = (tab: SheetTab, conv: Conversation): Pick<Conversation, "sheet" | "sheetBy" | "sheetNews"> =>
   ({ sheet: { open: true, tab }, sheetBy: "nack", sheetNews: conv.sheetNews + 1 });
@@ -82,7 +115,9 @@ function applyEvent(conv: Conversation, turn: Turn, event: ApiEvent): Conversati
     case "tool_result":
       return change(conv, turn.id, (t) => ({
         ...t,
-        steps: t.steps.map((s) => (s.callId === event.call_id ? { ...s, summary: event.summary, done: true } : s)),
+        steps: t.steps.map((s) => (s.callId === event.call_id
+          ? { ...s, summary: event.summary, done: true, ...(event.product_ids.length > 0 ? { productIds: event.product_ids } : {}) }
+          : s)),
       }));
     case "text":
       return change(conv, turn.id, (t) => ({ ...t, answer: t.answer + event.delta }));
@@ -94,10 +129,20 @@ function applyEvent(conv: Conversation, turn: Turn, event: ApiEvent): Conversati
       }));
     case "suggest_partners":
       return change(conv, turn.id, (t) => ({ ...t, suggestPartners: event.reason }));
-    case "partner_report":
-      return { ...conv, report: event.report, reportTurnId: turn.id, ...byNack("partners", conv) };
-    case "cart":
-      return { ...conv, cart: event.cart, cartTurnId: turn.id, ...byNack("cart", conv) };
+    case "partner_report": {
+      // The report answers the Partners button's step, or the ask_partners call whose result came just before it.
+      const merchants = merchantsOf(event.report.report);
+      const reported = change(conv, turn.id, (t) => ({
+        ...t,
+        steps: changeLast(t.steps, (s) => s.merchants === undefined && (s.tool === "ask_partners" ? s.summary !== undefined : isPartnerSearch(s)),
+          (s) => ({ ...s, merchants })),
+      }));
+      return { ...reported, report: event.report, reportTurnId: turn.id, ...byNack("partners", conv) };
+    }
+    case "cart": {
+      const lined = change(conv, turn.id, (t) => ({ ...t, steps: withCartLine(t.steps, conv.cart, event.cart) }));
+      return { ...lined, cart: event.cart, cartTurnId: turn.id, ...byNack("cart", conv) };
+    }
     case "state":
       return { ...conv, state: event.state, partnersOn: conv.partnersOn || turn.kind === "partners" };
     case "done":

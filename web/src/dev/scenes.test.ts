@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { buildScene, sceneFromSearch, type SceneName } from "./scenes";
 
-const NAMES: SceneName[] = ["start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended"];
+const NAMES: SceneName[] = ["start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended", "tools", "tools-figures", "tools-colors", "tools-cart", "tools-partners"];
 
 describe("dev scenes", () => {
   test("each scene builds its screen", () => {
@@ -44,6 +44,21 @@ describe("dev scenes", () => {
     expect(buildScene("many").conv.turns[0].cards).toHaveLength(8);
     const extended = buildScene("extended");
     expect(extended.conv.turns[0].cards[0].source).toBe("extended-2023");
+  });
+
+  test("the tools scenes stop mid-work, with tool calls done and one still running", () => {
+    const last = (name: SceneName) => buildScene(name).conv.turns.at(-1)!;
+    const tools = last("tools");
+    expect(tools.status).toBe("working");
+    expect(tools.answer).toBe("");
+    expect(tools.steps.map((s) => [s.tool, s.done])).toEqual([["search", true], ["get_products", true], ["price_stats", false]]);
+    expect(last("tools-figures").steps.map((s) => [s.tool, s.done])).toEqual([["convert_units", true], ["calculate", false]]);
+    expect(last("tools-colors").steps.map((s) => [s.tool, s.done])).toEqual([["facets", true], ["search", false]]);
+    const cart = buildScene("tools-cart");
+    expect(cart.conv.turns.at(-1)!.kind).toBe("checkout");
+    expect(cart.conv.turns.at(-1)!.steps.map((s) => [s.tool, s.done, s.line?.card.product_id])).toEqual([["cart_add", true, "B01MYTOKV8"], ["cart_add", false, undefined]]);
+    const partners = last("tools-partners");
+    expect([partners.kind, partners.status, partners.steps.length]).toEqual(["partners", "working", 1]);
   });
 
   test("every scene is deterministic", () => {
