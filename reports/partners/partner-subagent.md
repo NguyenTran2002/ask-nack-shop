@@ -118,7 +118,8 @@ Validated December 8, 2026 (America/Chicago), after the main-branch sync:
 
 ## Remaining work
 
-Implement the store `price_stats` wrapper. Then complete real-model comparability spot checks,
+The store `price_stats` wrapper is now implemented; its newer validation and full seat progress
+are in [store-price-stats.md](store-price-stats.md). Complete real-model comparability spot checks,
 partner behavior probes, and few-shot versus zero-shot measurements on separate synthetic
 evaluation cases; no improvement from these report examples is claimed yet. A real end-to-end
 smoke test requires the hosted agent profile and configured metered model access. Passing

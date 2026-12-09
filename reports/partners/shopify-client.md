@@ -118,8 +118,9 @@ Current subagent validation is in [partner-subagent.md](partner-subagent.md).
 ## Remaining integration
 
 `run_partner_search` is now implemented and covered separately in
-[partner-subagent.md](partner-subagent.md). Implement the store `price_stats` wrapper and
-finish the separate model evaluations. A real
+[partner-subagent.md](partner-subagent.md). The store `price_stats` wrapper is also implemented;
+see [store-price-stats.md](store-price-stats.md) for current seat progress. Finish the separate
+model evaluations. A real
 catalog smoke test requires the hosted agent profile; none was run against an exploration
 profile as a substitute. Source/configuration evidence and errors are tested offline, not
 claimed as live end-to-end validation.
