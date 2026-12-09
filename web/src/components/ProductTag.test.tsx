@@ -88,7 +88,8 @@ describe("ProductTag", () => {
     expect(img.hasAttribute("data-loaded")).toBe(false);
     fireEvent.error(img);
     expect(tag().querySelector("img")).toBeNull();
-    expect(screen.getByRole("img", { name: "Photo unavailable" })).toBeTruthy();
+    // The tag's photo is decoration (its title says what it is), so the placeholder is silent.
+    expect(tag().querySelector(".photo-missing")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   test("a photo that arrives is marked loaded, so it can soak in", () => {
@@ -101,7 +102,7 @@ describe("ProductTag", () => {
   test("a card without a photo shows the placeholder at once", () => {
     render(<ProductTag card={{ ...card("B01MYTOKV8"), image_url: null }} index={0} />);
     expect(tag().querySelector("img")).toBeNull();
-    expect(screen.getByRole("img", { name: "Photo unavailable" })).toBeTruthy();
+    expect(tag().querySelector(".photo-missing")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   test("tags rest at hand-placed angles that cycle every three", () => {

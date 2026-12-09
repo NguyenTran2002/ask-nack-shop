@@ -192,7 +192,8 @@ export function partnersTurn(): TimedEvent[] {
   const a = answer(1100, "Partners have the All Black Sweatsaver new today: $39.95 at Ramp Life and $42.00 at Skate Supply Co. Flow's 2020 listing for it was $38.13.");
   return rows([
     step(200, "Searching partner merchants"),
-    [500, { type: "partner_report", report: REPORT }],
+    // A fresh copy per stream, as the live API's parsed JSON is: a second search brings a new report, not the same object.
+    [500, { type: "partner_report", report: structuredClone(REPORT) }],
     ...a.rows,
     cite(a.end + 300, "fx-p2"),
     cite(a.end + 500, "B00M553N6G"),

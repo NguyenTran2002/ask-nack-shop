@@ -1,5 +1,6 @@
 // Line icons in one hand: round caps and joins, `currentColor` strokes, no fill. The camera and the
-// close cross are the mockup's own; the storefront and the paper bag are the narrow layout's pill icons.
+// close cross are the mockup's own; the storefront and the paper bag are the narrow layout's pill icons;
+// the small arrow marks a partner offer's link to its merchant, which opens in a new tab.
 // Icons are decoration: the control that holds one carries the accessible name.
 import type { ReactNode, SVGProps } from "react";
 
@@ -62,6 +63,15 @@ export function CheckoutIcon({ size = 20, strokeWidth = 1.6, ...rest }: IconProp
     <Icon size={size} box={24} strokeWidth={strokeWidth} {...rest}>
       <path d="M5.2 8h13.6l-.95 11.6a1 1 0 0 1-1 .9H7.15a1 1 0 0 1-1-.9z" />
       <path d="M9 10.5V7a3 3 0 0 1 6 0v3.5" />
+    </Icon>
+  );
+}
+
+/** Opens elsewhere: a small arrow leaving up and to the right (a partner offer's link to its merchant). */
+export function ExternalIcon({ size = 10, strokeWidth = 1.4, ...rest }: IconProps) {
+  return (
+    <Icon size={size} box={10} strokeWidth={strokeWidth} {...rest}>
+      <path d="M2.5 7.5l5-5M3.6 2.5h3.9v3.9" />
     </Icon>
   );
 }
