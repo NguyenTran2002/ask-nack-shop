@@ -262,3 +262,13 @@ the suggestion diagnostic $0.009. Per answer the agent cost the same as before (
   pass); `reports/agent/e2e-results-20261209T152646Z.jsonl` with its `-retry` and `-merged`
   files (fix round); `reports/agent/partner-probes-results-prompt-v2.jsonl` and
   `-prompt-v2-r1.jsonl`.
+
+## Completed after the top-up (December 9, about 10:15 AM)
+
+The 11 answers the HTTP 402 left ungraded were judged at max effort once the OpenRouter account was
+topped up ($0.14; `e2e-results-20261209T161225Z-judged-anthropic_claude-haiku-5.5.jsonl`). The fix
+round on all 36 questions, against the baseline: relevant 36/36 (33/36), grounded 19/36 (18/36),
+correct 25 (23), incorrect 1 (3), all three 17 (14). By kind, price questions pass all three 4/5
+(2/5); not-carried stays 0/5 grounded (the code check for absence claims after a failed search landed
+after this run, in `e820285`); photo answers are 0/4 grounded because the judge can't see the photo.
+Only the price-question gain clears the run-to-run swing.
