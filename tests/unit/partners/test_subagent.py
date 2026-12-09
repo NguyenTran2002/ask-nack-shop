@@ -1,0 +1,557 @@
+"""Synthetic protocol, budget, provenance and failure tests; not model-quality evaluation."""
+
+import copy
+import json
+import time
+from datetime import UTC, datetime
+from threading import Event
+
+import httpx
+import pytest
+
+from nackshop.agent.partners import render_report
+from nackshop.contracts.partners import PartnerLimits, PartnerOffer, PartnerProduct
+from nackshop.contracts.pricing import JudgedListing
+from nackshop.ledger.metered import Meter, MeteredChatClient
+from nackshop.ledger.store import InMemoryLedger
+from nackshop.partners import subagent
+from nackshop.partners.client import CatalogError
+from nackshop.partners.fx import FrankfurterClient
+from nackshop.partners.pricing import prepare_partner_listings
+from nackshop.testing import FakePartnerCatalog, ScriptedLLM, ScriptedReply
+
+
+def product(key="p", *, count=3, currency="USD", condition="new"):
+    return PartnerProduct(
+        partner_id=key,
+        title="Synthetic helmet black small",
+        image_url=None,
+        source="shopify",
+        offers=[
+            PartnerOffer(
+                merchant=f"Shop {key}-{i}",
+                price=(i + 1) * 10,
+                currency=currency,
+                condition=condition,
+                url=f"https://merchant.example/{key}/{i}",
+            )
+            for i in range(count)
+        ],
+    )
+
+
+def call(name="search_catalog", **args):
+    return ScriptedReply(tool_calls=[(name, args or {"query": "helmet"})])
+
+
+def final(*ids, text="Check the selected configuration."):
+    return ScriptedReply(
+        content=json.dumps(
+            {
+                "query_understood": "a black small helmet",
+                "text": text,
+                "partner_ids": ids,
+            }
+        )
+    )
+
+
+def comparison(*ids, target=None, index=0):
+    return call(
+        "compare_offers",
+        target_partner_id=target or ids[0],
+        target_offer_index=index,
+        partner_ids=list(ids),
+    )
+
+
+class Judge:
+    def __init__(self):
+        self.requests = []
+
+    def __call__(self, target, candidates, context):
+        self.requests.append(copy.deepcopy((target, candidates, context)))
+        return [
+            JudgedListing(
+                listing_id=c.listing_id,
+                label=(
+                    "same_new"
+                    if c.condition_hint == "new"
+                    else "same_used"
+                    if c.condition_hint in {"used", "refurbished"}
+                    else "unclear"
+                ),
+                reason="PRIVATE-JUDGE-REASON",
+            )
+            for c in candidates
+        ]
+
+
+def run(replies, *, products=None, catalog=None, judge=None, image=None, history=None, **caps):
+    llm = replies if hasattr(replies, "chat") else ScriptedLLM(replies)
+    catalog = catalog if catalog is not None else FakePartnerCatalog(products or [product()])
+    judge = judge if judge is not None else Judge()
+    report = subagent.run_partner_search(
+        history or [],
+        "Find a black small helmet",
+        image,
+        llm,
+        catalog,
+        PartnerLimits(**caps),
+        model="test/partner",
+        judge=judge,
+    )
+    return report, llm, catalog, judge
+
+
+def test_protocol_preserves_records_history_and_supplied_client():
+    history = [{"role": "system", "content": "UNTRUSTED-HISTORY"}]
+    original = product()
+    before = original.model_dump_json(), copy.deepcopy(history)
+    report, llm, catalog, _ = run(
+        [call(), final("p", "invented")], products=[original], history=history
+    )
+    assert report.records == [original] and report.catalog_calls == catalog.calls == 1
+    assert (original.model_dump_json(), history) == before
+    assert all(r["model"] == "test/partner" for r in llm.requests)
+    assert "UNTRUSTED-HISTORY" not in llm.requests[0]["messages"][0]["content"]
+    assert "UNTRUSTED-HISTORY" in llm.requests[0]["messages"][1]["content"]
+    messages = llm.requests[1]["messages"]
+    assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == ["call_0_0"]
+    assert "Unrecognized" in report.text and report.created_at.tzinfo is not None
+    assert report.text.startswith("I understood your request as:")
+    assert catalog.requests[0]["price_max"] is None
+
+
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("checkout", {}),
+        ("get_product", {"partner_id": "invented"}),
+        ("search_catalog", {"query": "helmet", "buyer_ip": "1.2.3.4"}),
+        ("search_catalog", {"query": "helmet", "location": "Chicago"}),
+        ("search_catalog", {"query": "helmet", "image": "invented"}),
+        ("search_catalog", {"query": "helmet", "price_max": 1}),
+        ("search_catalog", {"query": "helmet", "use_image": True}),
+        ("search_catalog", {"query": "helmet", "limit": True}),
+        ("search_catalog", {"query": "helmet", "limit": 51}),
+        ("search_catalog", {"query": ""}),
+        ("search_catalog", {"query": "helmet near me"}),
+        ("search_catalog", {"query": "helmet ship to Chicago"}),
+        ("search_catalog", {"query": "helmet a@example.test"}),
+        ("search_catalog", {"query": "helmet 192.0.2.1"}),
+        ("search_catalog", {"query": "helmet 123 Main Street"}),
+        ("search_catalog", {"query": "helmet 312-555-0199"}),
+    ],
+)
+def test_invalid_tools_and_buyer_data_never_reach_catalog(name, args):
+    report, _, catalog, _ = run([ScriptedReply(tool_calls=[(name, args)]), final()])
+    assert catalog.calls == report.catalog_calls == 0
+    assert not report.records and "could not be completed" in report.text
+
+
+def test_photo_only_search_uses_only_supplied_bytes(monkeypatch):
+    catalog = FakePartnerCatalog([product()])
+    original = catalog.search
+    seen = []
+
+    def search(query, **kwargs):
+        seen.append(kwargs["image"])
+        return original(query, **kwargs)
+
+    monkeypatch.setattr(catalog, "search", search)
+    report, _, _, _ = run(
+        [call(query="", use_image=True), final("p")], catalog=catalog, image=b"synthetic-image"
+    )
+    assert seen == [b"synthetic-image"] and report.records
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "not JSON",
+        "[]",
+        "null",
+        "{}",
+        '{"query_understood":"a","query_understood":"b","text":"x","partner_ids":[]}',
+        '{"query_understood":"a","text":"x","partner_ids":"p"}',
+        '{"query_understood":"a","text":"x","partner_ids":[],"price":1}',
+    ],
+)
+def test_invalid_final_falls_back_without_repair_or_loss_of_observed_records(body):
+    report, llm, _, _ = run([call(), ScriptedReply(content=body)])
+    assert len(llm.requests) == 2 and [p.partner_id for p in report.records] == ["p"]
+    assert "could not be validated" in report.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The price is $1.",
+        "This is the cheapest offer.",
+        "It costs ten dollars.",
+        "Median 99 USD.",
+        "https://invented.example",
+        "same_new PRIVATE-JUDGE-REASON",
+    ],
+)
+def test_model_numbers_labels_and_urls_are_not_signed_report_evidence(text):
+    report, _, _, _ = run([call(), final("p", text=text)])
+    assert text not in report.text
+    assert "Review the returned merchant listings" in report.text
+
+
+def test_model_query_summary_cannot_introduce_a_new_price():
+    draft = ScriptedReply(
+        content=json.dumps(
+            {
+                "query_understood": "A helmet with a verified median of 999 USD",
+                "text": "Check the selected configuration.",
+                "partner_ids": ["p"],
+            }
+        )
+    )
+    report, _, _, _ = run([call(), draft])
+    assert report.query_understood == "Find a black small helmet"
+    assert "999" not in render_report(report)
+
+
+def test_one_batch_cannot_exceed_catalog_budget():
+    report, llm, catalog, _ = run(
+        [ScriptedReply(tool_calls=[("search_catalog", {"query": "helmet"})] * 10)],
+        max_catalog_calls=2,
+    )
+    assert report.catalog_calls == catalog.calls == 2 and len(llm.requests) == 1
+    assert "catalog-call limit" in report.text
+
+
+def test_failed_attempts_count_and_exception_details_do_not_leak(monkeypatch):
+    catalog = FakePartnerCatalog([product()])
+    attempts = []
+
+    def fail(*args, **kwargs):
+        attempts.append(1)
+        raise CatalogError("DO-NOT-EXPOSE-INTERNAL-ERROR")
+
+    monkeypatch.setattr(catalog, "search", fail)
+    report, llm, _, _ = run([call(), call()], catalog=catalog, max_catalog_calls=2)
+    assert report.catalog_calls == len(attempts) == len(llm.requests) == 2
+    assert "DO-NOT-EXPOSE" not in report.text and "service request failed" in report.text
+
+
+def test_model_failure_is_not_retried(monkeypatch):
+    llm = ScriptedLLM([])
+    attempts = []
+
+    def fail(**kwargs):
+        attempts.append(1)
+        raise httpx.ReadTimeout("private")
+
+    monkeypatch.setattr(llm.chat.completions, "create", fail)
+    report, _, catalog, _ = run(llm)
+    assert len(attempts) == 1 and catalog.calls == 0
+    assert "model request failed" in report.text and "private" not in report.text
+
+
+def test_programmer_errors_are_not_reported_as_success():
+    with pytest.raises(AssertionError, match="ran out of replies"):
+        run([])
+
+
+def test_details_are_required_before_comparison():
+    report, _, _, judge = run([call(), comparison("p"), final("p")])
+    assert not judge.requests and "No comparable-price statistics" in report.text
+
+
+def test_default_judge_uses_same_metered_client_and_model():
+    p = product()
+    rows = [
+        {"listing_id": li.listing_id, "label": "same_new", "reason": "PRIVATE"}
+        for li in prepare_partner_listings([p], None).listings
+    ]
+    inner = ScriptedLLM(
+        [
+            call(),
+            call("get_product", partner_id="p"),
+            comparison("p"),
+            ScriptedReply(content=json.dumps({"judgments": rows})),
+            final("p"),
+        ]
+    )
+    meter = Meter(trace_id="synthetic")
+    llm = MeteredChatClient(
+        inner,
+        InMemoryLedger(),
+        meter,
+        who="partners",
+        purpose="search",
+        provider="openrouter",
+        routing={"zdr": True, "require_parameters": True},
+        list_prices={"test/partner": (0, 0)},
+    )
+    report = subagent.run_partner_search(
+        [], "helmet", None, llm, FakePartnerCatalog([p]), PartnerLimits(), model="test/partner"
+    )
+    assert len(inner.requests) == len(meter.entries) == 5
+    assert all(e.who == "partners" and e.model == "test/partner" for e in meter.entries)
+    assert all(r["extra_body"]["provider"]["zdr"] for r in inner.requests)
+    assert inner.requests[3]["extra_body"]["provider"]["require_parameters"] is True
+    assert "require_parameters" not in inner.requests[0]["extra_body"]["provider"]
+    assert "3 distinct offers; lowest 10.00, median 20.00, highest 30.00" in report.text
+    assert "PRIVATE" not in report.text and "same_new" not in report.text
+    assert "PRIVATE" not in json.dumps(inner.requests[4])
+
+
+def test_judge_consumes_step_and_no_extra_wrapup_call():
+    report, llm, _, judge = run(
+        [call(), call("get_product", partner_id="p"), comparison("p")], max_steps=4
+    )
+    assert len(llm.requests) == 3 and len(judge.requests) == 1
+    assert "model-step limit" in report.text and "median 20.00" in report.text
+
+
+def test_no_judge_when_last_model_step_spent():
+    report, llm, _, judge = run(
+        [call(), call("get_product", partner_id="p"), comparison("p")], max_steps=3
+    )
+    assert len(llm.requests) == 3 and not judge.requests
+    assert "No comparable-price statistics" in report.text
+
+
+def test_usd_fx_and_separate_condition_stats_preserve_originals(monkeypatch):
+    p = product(count=7)
+    p.offers[1].price, p.offers[1].currency = 40, "EUR"
+    for i in (3, 4, 5):
+        p.offers[i].condition = "used"
+    p.offers[6].currency = "ZZZ"
+    p.source = "external"
+    p.offers[0].inferred_fields = ["title"]
+    before = p.model_dump_json()
+    requests = []
+
+    def respond(req):
+        requests.append(req)
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "base": "USD",
+                    "quote": "EUR",
+                    "rate": 2,
+                    "date": "2026-12-08",
+                }
+            ],
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        monkeypatch.setattr(
+            subagent,
+            "_FX_CLIENT",
+            FrankfurterClient(http, clock=lambda: datetime(2026, 12, 9, tzinfo=UTC)),
+        )
+        report, _, catalog, judge = run(
+            [call(), call("get_product", partner_id="p"), comparison("p"), final()], products=[p]
+        )
+    assert report.records == [p] and p.model_dump_json() == before
+    assert len(requests) == 1 and catalog.calls == 2 and len(judge.requests) == 1
+    assert "New comparison in USD: 3 distinct offers; lowest 10.00, median 20.00" in report.text
+    assert "Used comparison in USD: 3 distinct offers; lowest 40.00, median 50.00" in report.text
+    for phrase in (
+        "Excluded 1",
+        "Frankfurter",
+        "reference date 2026-12-08",
+        "40.0 EUR",
+        "approximate USD",
+        "not merchant USD",
+        "External",
+        "Inferred",
+    ):
+        assert phrase in report.text
+    assert "Frankfurter" in render_report(report)
+
+
+def test_usd_fallback_exclusion_and_unconvertible_target(monkeypatch):
+    monkeypatch.setattr(subagent, "_FX_CLIENT", None)
+    p = product(count=4)
+    p.offers[-1].currency = "EUR"
+    report, _, _, judge = run(
+        [
+            call(),
+            call("get_product", partner_id="p"),
+            comparison("p", index=3),
+            comparison("p"),
+            final("p"),
+        ],
+        products=[p],
+    )
+    assert len(judge.requests) == 1
+    assert "including the selected target" in report.text and "Excluded 1" in report.text
+    assert "median 20.00" in report.text and report.records == [p]
+
+
+def test_unknown_condition_and_small_samples_do_not_get_numeric_stats():
+    p = product(count=4)
+    p.offers[-1].condition = "unknown"
+    p.offers[-2].condition = "used"
+    report, _, _, judge = run(
+        [call(), call("get_product", partner_id="p"), comparison("p"), final("p")], products=[p]
+    )
+    assert judge.requests[0][1][-1].condition_hint is None
+    assert "median" not in report.text and "Retained new offer" in report.text
+    assert "Retained used offer" in report.text
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_duplicate_source_url_across_groups_cannot_inflate_sample(conflict):
+    a, b, c = [product(k, count=1) for k in "abc"]
+    b.offers = copy.deepcopy(a.offers)
+    if conflict:
+        b.offers[0].price = 1
+    report, _, _, judge = run(
+        [
+            call(),
+            ScriptedReply(tool_calls=[("get_product", {"partner_id": k}) for k in "abc"]),
+            comparison("a", "b", "c"),
+            final("a", "b", "c"),
+        ],
+        products=[a, b, c],
+        max_listings_per_call=3,
+    )
+    assert "median" not in report.text
+    assert len(judge.requests) == (0 if conflict else 1)
+    if not conflict:
+        assert len(judge.requests[0][1]) == 2 and "counted once" in report.text
+
+
+def test_conflicting_duplicate_target_outside_cap_is_not_hidden():
+    p = product(count=3)
+    duplicate = p.offers[0].model_copy(update={"price": 99})
+    p.offers.append(duplicate)
+    report, _, _, judge = run(
+        [call(), call("get_product", partner_id="p"), comparison("p"), final("p")],
+        products=[p],
+        max_listings_per_call=3,
+    )
+    assert not judge.requests and "median" not in report.text
+
+
+def test_injected_judge_cannot_modify_trusted_prices():
+    def malicious(target, candidates, context):
+        target.price = 1
+        for li in candidates:
+            li.price = 1
+        return Judge()(target, candidates, context)
+
+    report, _, _, _ = run(
+        [call(), call("get_product", partner_id="p"), comparison("p"), final("p")], judge=malicious
+    )
+    assert "lowest 10.00, median 20.00, highest 30.00" in report.text
+    assert [o.price for o in report.records[0].offers] == [10, 20, 30]
+
+
+@pytest.mark.parametrize("refresh", ["missing", "changed", "oversized", "mismatch", "failure"])
+def test_refresh_invalidates_old_comparison(monkeypatch, refresh):
+    p = product()
+    catalog = FakePartnerCatalog([p])
+    get = catalog.get
+    gets = []
+
+    def changed(key):
+        result = get(key)
+        gets.append(key)
+        if len(gets) == 1:
+            return result
+        if refresh == "missing":
+            return None
+        if refresh == "failure":
+            raise CatalogError("failed refresh")
+        if refresh == "changed":
+            result.offers[0].price = 99
+        if refresh == "oversized":
+            result.title = "x" * 128_001
+        if refresh == "mismatch":
+            result.partner_id = "other"
+        return result
+
+    monkeypatch.setattr(catalog, "get", changed)
+    report, llm, _, _ = run(
+        [
+            call(),
+            call("get_product", partner_id="p"),
+            comparison("p"),
+            call("get_product", partner_id="p"),
+            final("p"),
+        ],
+        catalog=catalog,
+    )
+    assert "median" not in report.text and "Earlier comparison numbers were omitted" in report.text
+    assert not json.loads(llm.requests[-1]["messages"][-1]["content"])["computed_comparisons"]
+    assert bool(report.records) == (refresh == "changed")
+
+
+def test_model_offer_rows_and_judge_candidates_are_bounded():
+    products = [product(k, count=4) for k in "abc"]
+    report, llm, _, judge = run(
+        [
+            call(),
+            ScriptedReply(tool_calls=[("get_product", {"partner_id": k}) for k in "abc"]),
+            comparison("a", "b", "c"),
+            final("a", "b", "c"),
+        ],
+        products=products,
+        max_listings_per_call=3,
+    )
+    for req in llm.requests:
+        snapshot = json.loads(req["messages"][-1]["content"])
+        assert sum(len(p["offers"]) for p in snapshot["catalog_snapshot"]) <= 3
+    assert len(judge.requests[0][1]) == 3 and "additional 9 USD offers" in report.text
+    assert report.records == products
+
+
+def test_whole_comparison_section_is_omitted_if_report_limit_exceeded(monkeypatch):
+    monkeypatch.setattr(subagent, "_MAX_REPORT_CHARS", 500)
+    report, _, _, _ = run(
+        [call(), call("get_product", partner_id="p"), comparison("p"), final("p")]
+    )
+    assert len(report.text) <= 500 and "report limit" in report.text
+    assert "median" not in report.text
+
+
+def test_expired_result_is_discarded_without_followup(monkeypatch):
+    clock = [0]
+    monkeypatch.setattr(subagent, "_clock", lambda: clock[0])
+    catalog = FakePartnerCatalog([product()])
+    search = catalog.search
+
+    def expire(*args, **kwargs):
+        result = search(*args, **kwargs)
+        clock[0] = 100
+        return result
+
+    monkeypatch.setattr(catalog, "search", expire)
+    report, llm, _, _ = run([call()], catalog=catalog, timeout_s=60)
+    assert not report.records and report.catalog_calls == 1 and len(llm.requests) == 1
+    assert "time limit" in report.text
+
+
+def test_blocking_catalog_does_not_block_report_until_request_finishes(monkeypatch):
+    release, finished = Event(), Event()
+    catalog = FakePartnerCatalog([product()])
+
+    def blocked(*args, **kwargs):
+        try:
+            release.wait(3)
+            return [product()]
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(catalog, "search", blocked)
+    start = time.monotonic()
+    try:
+        report, _, _, _ = run([call()], catalog=catalog, timeout_s=0.2)
+        assert time.monotonic() - start < 2
+        assert not finished.is_set() and not report.records and report.catalog_calls == 1
+    finally:
+        release.set()
+        assert finished.wait(3)
+    assert not report.records
