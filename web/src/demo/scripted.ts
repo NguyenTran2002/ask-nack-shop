@@ -245,6 +245,93 @@ export function manyCardsTurn(): TimedEvent[] {
   ]);
 }
 
+// --- turns that exercise every tool's working visual (Task 17) -----------------------------------
+
+/** Search, read three listings, compare prices, then answer: one tool step after another. */
+export function compareTurn(): TimedEvent[] {
+  const found = ["B0714JQV6D", "B07944PNH6", "B01MYTOKV8", "B00M553N6G", "B0039TJYSS"];
+  const read = found.slice(0, 3);
+  const a = answer(5600, "For a young rider, the Mongoose Kids Mountain Bike Helmet is $22.99, the lowest of the three I compared (2020 listings). The Hornit Mini Lids lists from $29.44 to $49.99, and the Zest Rubber Sweatsaver is $33.81.");
+  return rows([
+    step(300, 'Searching the store for "kids helmet"'),
+    call(600, "c1", "search", { text: "kids helmet", filters: {} }),
+    result(1600, "c1", "search", "5 products found", found),
+    step(2000, "Reading 3 product listings"),
+    call(2300, "c2", "get_products", { ids: read }),
+    result(3300, "c2", "get_products", "3 listings read", read),
+    step(3700, "Comparing prices"),
+    call(4000, "c3", "price_stats", { product_id: "B0714JQV6D", context: "a helmet for a young rider" }),
+    result(5200, "c3", "price_stats", "3 comparable listings", read),
+    ...a.rows,
+    ...cites(a.end + 300, read),
+    ...finish(a.end + 300 + 2 * 200 + 300, "compare"),
+  ]);
+}
+
+/** A unit conversion and a calculation called together, as one tool step. */
+export function figuresTurn(): TimedEvent[] {
+  const a = answer(2900, "22 inches is 55.88 cm. The Royal Blue Rubber Sweatsaver costs $8.11 more than the Zest Rubber one: $41.92 against $33.81, both 2020 listings.");
+  return rows([
+    step(300, "Converting units"),
+    call(600, "c1", "convert_units", { value: 22, from_unit: "in", to_unit: "cm" }),
+    step(900, "Calculating"),
+    call(1200, "c2", "calculate", { op: "difference", values: [41.92, 33.81] }),
+    result(1900, "c1", "convert_units", "22 in = 55.88 cm"),
+    result(2400, "c2", "calculate", "Result: 8.11"),
+    ...a.rows,
+    ...cites(a.end + 300, ["B0039TJYSS", "B01MYTOKV8"]),
+    ...finish(a.end + 300 + 200 + 300, "figures"),
+  ]);
+}
+
+/** Count the helmets' colors, then search them. */
+export function colorsTurn(): TimedEvent[] {
+  const a = answer(3400, "Helmets here come in six colors, each judged by a model from the photo: green, black, purple, blue, pink and silver. Three of them:");
+  return rows([
+    step(300, "Looking through colors"),
+    call(600, "c1", "facets", { field: "color", filters: {}, text: "helmet" }),
+    result(1400, "c1", "facets", "6 values found"),
+    step(1800, 'Searching the store for "helmet"'),
+    call(2100, "c2", "search", { text: "helmet", filters: {} }),
+    result(3000, "c2", "search", "6 products found", HELMET_IDS),
+    ...a.rows,
+    ...cites(a.end + 300, HELMET_IDS.slice(0, 3)),
+    ...finish(a.end + 300 + 2 * 200 + 300, "colors"),
+  ]);
+}
+
+/** After checkout: look at the cart, then take the partner line out. */
+export function cartCheckTurn(): TimedEvent[] {
+  const before = cartOf([catalogLine("B01MYTOKV8", 1), partnerLine("fx-p2", 1)]);
+  const after = cartOf([catalogLine("B01MYTOKV8", 1)]);
+  const a = answer(2900, "Done: the Ramp Life helmet is out. Your cart has the Zest Rubber Sweatsaver at $33.81 (2020 listing).", 2);
+  return rows([
+    step(300, "Checking your cart"),
+    call(600, "c1", "cart_view", {}),
+    result(1100, "c1", "cart_view", `2 products in the cart; cart total $${before.subtotal.toFixed(2)}`, ["B01MYTOKV8", "fx-p2"]),
+    step(1500, "Removing from your cart"),
+    call(1800, "c2", "cart_remove", { product_id: "fx-p2" }),
+    result(2400, "c2", "cart_remove", `Removed "${clip(PARTNER_CARDS["fx-p2"].title, 60)}"; cart total $${after.subtotal.toFixed(2)}`, ["B01MYTOKV8"]),
+    [2400, { type: "cart", cart: after }],
+    ...a.rows,
+    ...finish(a.end + 400, "cartcheck"),
+  ]);
+}
+
+/** With partners on, a typed turn that asks partners itself (ask_partners), its report after the result. */
+export function askPartnersTurn(): TimedEvent[] {
+  const a = answer(2600, "Little Riders has a blue kids' multi-sport helmet new today for $44.99.", 2);
+  return rows([
+    step(300, "Searching partner merchants"),
+    call(600, "c1", "ask_partners", { request: "a blue kids helmet" }),
+    result(1900, "c1", "ask_partners", "3 partner products found", ["fx-p1", "fx-p2", "fx-p3"]),
+    [2100, { type: "partner_report", report: structuredClone(REPORT) }],
+    ...a.rows,
+    cite(a.end + 300, "fx-p3"),
+    ...finish(a.end + 600, "askpartners"),
+  ]);
+}
+
 export function errorTurn(code: UiErrorCode): TimedEvent[] {
   return rows([step(300, "Searching the store"), [900, { type: "error", code, message: `Scripted ${code}` }]]);
 }
@@ -263,6 +350,11 @@ export function pickScriptedStream(body: ChatRequest): TimedEvent[] {
   if (/mothman|plush/i.test(text)) return extendedTurn();
   if (/\b(two|drop|remove)\b/i.test(text)) return cartChangeTurn();
   if (/everything/i.test(text)) return manyCardsTurn();
+  if (/\bask partners\b/i.test(text)) return askPartnersTurn();
+  if (/\bcart\b/i.test(text)) return cartCheckTurn();
+  if (/\b(colou?rs?|brands?)\b/i.test(text)) return colorsTurn();
+  if (/\b(inch(es)?|cm|convert|fit)\b/i.test(text)) return figuresTurn();
+  if (/\b(compare|kids?|young)\b/i.test(text)) return compareTurn();
   return helmetTurn();
 }
 

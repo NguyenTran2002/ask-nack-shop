@@ -5,6 +5,13 @@
 .scroller { position: absolute; top: 78px; bottom: 120px; left: 0; right: 0; z-index: 3; overflow-y: auto; scrollbar-width: none;
   container-type: size; } /* a size container, so the last turn can measure itself against the view (cqh) */
 .scroller::-webkit-scrollbar { display: none; }
+/* Soft paper edges: what scrolls past the top or the bottom fades into the page over 12 px and 24 px (the sheet body's
+   technique, sheet.css) instead of ending in a ruler-straight cut. At rest the bands hold only the thread's padding (14 px
+   above, 40 px below), and a slip scrolled to the top lands 14 px down, clear of the top band; anything else scrolled into
+   view (a suggestion, the tags "+N more" reveals, a focused tag) stops 24 px up, clear of the bottom one. */
+.scroller { scroll-padding-bottom: 24px;
+  -webkit-mask: linear-gradient(transparent, #000 12px, #000 calc(100% - 24px), transparent);
+  mask: linear-gradient(transparent, #000 12px, #000 calc(100% - 24px), transparent); }
 .thread { width: var(--col); margin: 0 auto; padding: 14px 0 40px; transition: translate .8s var(--soak); }
 .turn + .turn { margin-top: 56px; }
 /* A later turn is at least as tall as the view (less the thread's padding), so its slip can always be scrolled to the
@@ -37,19 +44,34 @@
   -webkit-mask: var(--ink-mask); mask: var(--ink-mask); animation: stamp-press .5s var(--press) both; }
 .light .stamp { mix-blend-mode: multiply; }
 
+/* The working block (TurnView): the working line or the folded steps, and the bench of tool visuals under it. It is the
+   bench's anchor when the answer lands, so the bench leaves the flow exactly where it lay (tools.css). */
+.work { position: relative; }
+/* A turn that failed while its bench was out: the working line is gone, but the bench lifts off from where it lay. The
+   block keeps the line's outer box (20 + 31 px) for the bench to hang from, and gives it back below, so the note lands
+   20 px under the question, where it stays once the bench has gone. */
+.turn[data-status="error"] > .work { padding-top: 51px; margin-bottom: -51px; }
+/* One that failed after its answer had started keeps that box (TurnView, `held`): the dimmed answer stays where it was. */
+.turn[data-status="error"] > .work[data-held] { margin-bottom: 0; }
+
 /* The working line: one quiet line under the question while NACK works. A drop of verdigris ink bleeds two rings into
    the paper, over and over; each new step's label inks in from a soft halo. (Calm: one still drop, and the label
    swaps with no effect.) It takes the folded steps' outer box (20 px above, 31 px tall, the drop's center on the
-   chevron's), so nothing below it moves when it folds into "N steps". A long label wraps; the drop stays on its first
-   line. */
+   chevron's), so nothing below it moves when it folds into "N steps". It keeps to that one line: a long label ends in
+   an ellipsis (the bench below shows the call's own query, the steps list the whole label), so neither the bench nor the
+   answer ever moves for a label that wraps. On a later turn the drop and the opening words wait .3 s, as the slip does,
+   for the scroll to bring them to the top. */
 .ticker { display: flex; align-items: flex-start; gap: 14px; min-height: 31px; margin: 20px 0 0 2px; padding: calc((31px - 1.35em) / 2) 0;
   font: 400 16px/1 var(--serif); color: var(--ink2); }
-.tick-mark { position: relative; flex: none; width: 9px; height: 9px; margin-top: calc((1.35em - 9px) / 2); }
+.tick-mark { position: relative; flex: none; width: 9px; height: 9px; margin-top: calc((1.35em - 9px) / 2);
+  animation: soak .6s var(--soak) backwards; }
 .tick-mark i { position: absolute; inset: 0; border-radius: 46% 54% 50% 50%; background: var(--accent); }
 .tick-mark i:nth-child(n+2) { opacity: 0; animation: bleed 2.6s var(--soak) infinite; }
 .tick-mark i:nth-child(3) { animation-delay: 1.3s; }
-.tick-text { display: inline-block; line-height: 1.35; overflow-wrap: anywhere; }
+.tick-text { display: block; min-width: 0; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis;
+  overflow: clip; overflow-clip-margin: 8px; } /* the ink-in halo spreads past the line box: clip it 8 px out */
 .tick-text.swap { animation: ink-in 1.1s var(--soak) both; }
+.turn + .turn .tick-mark, .turn + .turn .tick-text.swap.opening { animation-delay: .3s; }
 
 /* The steps, folded: "N steps" with a verdigris chevron. Open, the list unrolls (its grid row grows from 0fr to 1fr)
    and each step soaks in after the one before: the label, then the tool call and its result in small monospace. */

@@ -7,6 +7,7 @@ is its one text form: what the model reads and what the turn's number evidence h
 """
 
 import json
+import time
 from typing import Any
 
 from nackshop.agent.services import Services
@@ -71,17 +72,19 @@ def run_partners(
     purpose: str,
 ) -> SignedPartnerReport:
     """One partner-subagent run, metered as `who="partners"`, with the seat's default limits;
-    the report comes back signed. Raises `PartnersUnavailable` when the subagent or the partner
-    catalog is missing."""
+    the report comes back signed. The run's client carries the run's timeout as its deadline, so
+    no model call of the run outlives it. Raises `PartnersUnavailable` when the subagent or the
+    partner catalog is missing."""
     if services.partner_search is None or services.partner_catalog is None:
         raise PartnersUnavailable("partner search is not available")
+    limits = PartnerLimits()
     report = services.partner_search(
         history,
         question,
         photo,
-        llm.scoped(who="partners", purpose=purpose),
+        llm.scoped(who="partners", purpose=purpose, deadline=time.monotonic() + limits.timeout_s),
         services.partner_catalog,
-        PartnerLimits(),
+        limits,
         model=settings.agent_model,
     )
     return services.signer.sign_report(report)

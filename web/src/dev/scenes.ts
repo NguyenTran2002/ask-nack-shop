@@ -3,14 +3,18 @@
 import type { MessageKind } from "../api/types";
 import type { TimedEvent } from "../api/player";
 import {
-  checkoutTurn, errorTurn, extendedTurn, HELMET_Q, helmetTurn, manyCardsTurn, partnersTurn,
+  checkoutTurn, colorsTurn, compareTurn, errorTurn, extendedTurn, figuresTurn, HELMET_Q, helmetTurn, manyCardsTurn, partnersTurn,
 } from "../demo/scripted";
 import { initialConversation, reduce, type Conversation } from "../state/conversation";
 import { makeOrder } from "../state/order";
 import type { Scene } from "../state/useSession";
 
-export type SceneName = "start" | "working" | "answer" | "partners" | "cart" | "receipt" | "error" | "many" | "extended";
-const NAMES: readonly SceneName[] = ["start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended"];
+export type SceneName = "start" | "working" | "answer" | "partners" | "cart" | "receipt" | "error" | "many" | "extended"
+  | "tools" | "tools-figures" | "tools-colors" | "tools-cart" | "tools-partners";
+const NAMES: readonly SceneName[] = [
+  "start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended",
+  "tools", "tools-figures", "tools-colors", "tools-cart", "tools-partners",
+];
 
 let turnNo = 0;
 
@@ -27,6 +31,12 @@ function playTurn(conv: Conversation, kind: MessageKind, text: string, events: T
 }
 
 const helmet = (conv: Conversation) => playTurn(conv, "text", HELMET_Q, helmetTurn());
+
+/** A stream's events up to and including its `n`th event of `type`: a turn caught mid-work. */
+function upTo(events: TimedEvent[], type: string, n = 1): TimedEvent[] {
+  let seen = 0;
+  return events.slice(0, events.findIndex(({ event }) => event.type === type && ++seen === n) + 1);
+}
 
 function chat(conv: Conversation, stepsOpen: boolean): Scene {
   return { conv, stage: "chat", order: null, stepsOpen };
@@ -58,6 +68,19 @@ export function buildScene(name: SceneName, opts: { stepsOpen?: boolean } = {}):
       return chat(playTurn(initial, "text", "Show me everything you have in helmets", manyCardsTurn()), stepsOpen);
     case "extended":
       return chat(playTurn(initial, "text", "Do you have a mothman plush?", extendedTurn()), stepsOpen);
+    // Turns caught mid-work, for the bench of tool visuals (Task 17): some calls done, the last still running.
+    case "tools":
+      return chat(playTurn(initial, "text", "Compare kids helmets for a young rider", upTo(compareTurn(), "tool_call", 3)), stepsOpen);
+    case "tools-figures":
+      return chat(playTurn(initial, "text", "Will the Zest one fit a 22 inch head?", upTo(figuresTurn(), "tool_result", 1)), stepsOpen);
+    case "tools-colors":
+      return chat(playTurn(initial, "text", "What colors do helmets come in?", upTo(colorsTurn(), "tool_call", 2)), stepsOpen);
+    case "tools-cart": {
+      const before = playTurn(helmet(initial), "partners", "", partnersTurn());
+      return chat(playTurn(reduce(before, { type: "sheet", open: false }), "checkout", "", upTo(checkoutTurn(), "cart", 1)), stepsOpen);
+    }
+    case "tools-partners":
+      return chat(playTurn(helmet(initial), "partners", "", partnersTurn().slice(0, 1)), stepsOpen);
   }
 }
 

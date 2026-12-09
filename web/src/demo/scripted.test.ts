@@ -5,9 +5,10 @@ import { describe, expect, test } from "vitest";
 import type { TimedEvent } from "../api/player";
 import type { ApiEvent, Cart, ChatRequest, ProductCard } from "../api/types";
 import { initialConversation, reduce } from "../state/conversation";
+import { PARTNER_SEARCH } from "../tools";
 import {
-  cartChangeTurn, checkoutTurn, errorTurn, extendedTurn, helmetTurn, makeScriptedTransport, manyCardsTurn,
-  partnersTurn, photoTurn, pickScriptedStream, SCRIPTED_TOUR,
+  askPartnersTurn, cartChangeTurn, cartCheckTurn, checkoutTurn, colorsTurn, compareTurn, errorTurn, extendedTurn, figuresTurn,
+  helmetTurn, makeScriptedTransport, manyCardsTurn, partnersTurn, photoTurn, pickScriptedStream, SCRIPTED_TOUR,
 } from "./scripted";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -18,6 +19,7 @@ const records = new Map<string, { title: string; catalog: string; main_image_url
 );
 const colors = new Map<string, { color_primary: string | null; color_secondary: string | null }>(jsonl("colors.jsonl").map((c) => [c.product_id, c]));
 const partnersPy = readFileSync(resolve(repo, "src/nackshop/testing/partners.py"), "utf8");
+const agentToolsPy = readFileSync(resolve(repo, "src/nackshop/agent/tools.py"), "utf8");
 
 const STREAMS: [string, () => TimedEvent[], "text" | "partners" | "checkout", string][] = [
   ["helmetTurn", helmetTurn, "text", "A skateboard helmet under $40?"],
@@ -27,7 +29,17 @@ const STREAMS: [string, () => TimedEvent[], "text" | "partners" | "checkout", st
   ["checkoutTurn", checkoutTurn, "checkout", ""],
   ["cartChangeTurn", cartChangeTurn, "text", "Make it two"],
   ["manyCardsTurn", manyCardsTurn, "text", "everything"],
+  ["compareTurn", compareTurn, "text", "Compare kids helmets"],
+  ["figuresTurn", figuresTurn, "text", "Will it fit a 22 inch head?"],
+  ["colorsTurn", colorsTurn, "text", "What colors do helmets come in?"],
+  ["cartCheckTurn", cartCheckTurn, "text", "Take the partner one out of my cart"],
+  ["askPartnersTurn", askPartnersTurn, "text", "Ask partners for a blue one"],
 ];
+const STATE_NAMES: Record<string, string> = {
+  helmetTurn: "helmet", photoTurn: "photo", extendedTurn: "extended", partnersTurn: "partners", checkoutTurn: "checkout",
+  cartChangeTurn: "cartchange", manyCardsTurn: "manycards", compareTurn: "compare", figuresTurn: "figures", colorsTurn: "colors",
+  cartCheckTurn: "cartcheck", askPartnersTurn: "askpartners",
+};
 
 const playAll = (events: TimedEvent[], kind: "text" | "partners" | "checkout", text: string) =>
   events.reduce((c, { event }) => reduce(c, { type: "event", id: "t", event }), reduce(initialConversation, { type: "send", turn: { id: "t", kind, text } }));
@@ -43,7 +55,7 @@ describe("scripted streams", () => {
     const c = playAll(make(), kind, text);
     expect(c.turns[0].status).toBe("done");
     expect(c.turns[0].answer).not.toBe("");
-    expect(c.state).toBe(`scripted-${{ helmetTurn: "helmet", photoTurn: "photo", extendedTurn: "extended", partnersTurn: "partners", checkoutTurn: "checkout", cartChangeTurn: "cartchange", manyCardsTurn: "manycards" }[name]}`);
+    expect(c.state).toBe(`scripted-${STATE_NAMES[name]}`);
     expect(c.turns[0].steps.every((s) => s.done)).toBe(true);
   });
 
@@ -75,6 +87,81 @@ describe("scripted streams", () => {
     expect(calls[0].arguments).toMatchObject({ use_shopper_photo: true });
     expect(calls.map((c) => c.name)).toEqual(["search", "price_stats", "calculate"]);
     expect(calls[2].arguments).toEqual({ op: "difference", values: [41.92, 33.81] });
+  });
+
+  const calls = (events: TimedEvent[]) =>
+    events.map((x) => x.event).filter((x): x is Extract<ApiEvent, { type: "tool_call" }> => x.type === "tool_call");
+  const results = (events: TimedEvent[]) =>
+    events.map((x) => x.event).filter((x): x is Extract<ApiEvent, { type: "tool_result" }> => x.type === "tool_result");
+
+  test("the compare turn searches, reads three listings, compares prices, then answers", () => {
+    const ev = compareTurn();
+    expect(calls(ev).map((c) => [c.name, c.arguments])).toEqual([
+      ["search", { text: "kids helmet", filters: {} }],
+      ["get_products", { ids: ["B0714JQV6D", "B07944PNH6", "B01MYTOKV8"] }],
+      ["price_stats", { product_id: "B0714JQV6D", context: "a helmet for a young rider" }],
+    ]);
+    expect(results(ev).map((r) => [r.summary, r.product_ids.length])).toEqual([
+      ["5 products found", 5], ["3 listings read", 3], ["3 comparable listings", 3],
+    ]);
+    // Each tool step finishes before the next begins, and the answer comes after the last result.
+    const types = ev.map((x) => x.event.type);
+    expect(types.slice(0, 9)).toEqual(["step", "tool_call", "tool_result", "step", "tool_call", "tool_result", "step", "tool_call", "tool_result"]);
+    expect(types[9]).toBe("text");
+  });
+
+  test("the figures turn converts units and calculates in one step, with the backend's summaries", () => {
+    const ev = figuresTurn();
+    expect(ev.map((x) => x.event.type).slice(0, 6)).toEqual(["step", "tool_call", "step", "tool_call", "tool_result", "tool_result"]);
+    expect(calls(ev).map((c) => [c.name, c.arguments])).toEqual([
+      ["convert_units", { value: 22, from_unit: "in", to_unit: "cm" }],
+      ["calculate", { op: "difference", values: [41.92, 33.81] }],
+    ]);
+    expect(results(ev).map((r) => r.summary)).toEqual(["22 in = 55.88 cm", "Result: 8.11"]);
+  });
+
+  test("the colors turn counts colors, then searches", () => {
+    const ev = colorsTurn();
+    expect(calls(ev).map((c) => [c.name, c.arguments])).toEqual([
+      ["facets", { field: "color", filters: {}, text: "helmet" }],
+      ["search", { text: "helmet", filters: {} }],
+    ]);
+    expect(results(ev).map((r) => [r.summary, r.product_ids])).toEqual([
+      ["6 values found", []], ["6 products found", ["B01MYTOKV8", "B00M553N6G", "B0714JQV6D", "B0039TJYSS", "B07944PNH6", "B0164GYRBG"]],
+    ]);
+  });
+
+  test("the cart check turn views the cart, then removes the partner line and sends the new cart", () => {
+    const ev = cartCheckTurn();
+    expect(calls(ev).map((c) => [c.name, c.arguments])).toEqual([["cart_view", {}], ["cart_remove", { product_id: "fx-p2" }]]);
+    expect(results(ev).map((r) => r.summary)).toEqual([
+      "2 products in the cart; cart total $73.76",
+      'Removed "Triple Eight Sweatsaver Helmet - Black Rubber (Small)"; cart total $33.81',
+    ]);
+    const carts = ev.flatMap(({ event }) => (event.type === "cart" ? [event.cart] : []));
+    expect(carts.map((c) => [c.lines.map((l) => l.card.product_id), c.subtotal])).toEqual([[["B01MYTOKV8"], 33.81]]);
+  });
+
+  test("the ask-partners turn calls ask_partners and sends its report after the result", () => {
+    const ev = askPartnersTurn();
+    expect(calls(ev).map((c) => [c.name, c.arguments])).toEqual([["ask_partners", { request: "a blue kids helmet" }]]);
+    const types = ev.map((x) => x.event.type);
+    expect(types.slice(0, 4)).toEqual(["step", "tool_call", "tool_result", "partner_report"]);
+    expect(results(ev)[0]).toMatchObject({ summary: "3 partner products found", product_ids: ["fx-p1", "fx-p2", "fx-p3"] });
+  });
+
+  test("together, the scripted streams call every tool and the Partners button", () => {
+    const every = [helmetTurn, photoTurn, extendedTurn, partnersTurn, checkoutTurn, cartChangeTurn, manyCardsTurn, compareTurn, figuresTurn, colorsTurn, cartCheckTurn, askPartnersTurn];
+    const names = new Set(every.flatMap((make) => calls(make()).map((c) => c.name)));
+    expect([...names].sort()).toEqual(["ask_partners", "calculate", "cart_add", "cart_remove", "cart_view", "convert_units", "facets", "get_products", "price_stats", "search"]);
+    expect(partnersTurn()[0].event).toEqual({ type: "step", label: "Searching partner merchants" });
+  });
+
+  test("the bench knows the Partners button's step by the agent's own label", () => {
+    // tools.ts finds the Partners button's partner search by this label (it has no tool call); the agent sends it.
+    const label = /^PARTNER_SEARCH_LABEL = "([^"]*)"$/m.exec(agentToolsPy)?.[1];
+    expect(label).toBe(PARTNER_SEARCH);
+    expect(partnersTurn()[0].event).toEqual({ type: "step", label: PARTNER_SEARCH });
   });
 
   test("the partner turn's step comes at 200 ms and its report at 500 ms", () => {
@@ -193,6 +280,19 @@ describe("pickScriptedStream", () => {
     same(pickScriptedStream(body("remove it")), cartChangeTurn());
     same(pickScriptedStream(body("show me everything")), manyCardsTurn());
     same(pickScriptedStream(body("A skateboard helmet under $40?")), helmetTurn());
+  });
+  test("new turns route by their words, after every earlier route", () => {
+    same(pickScriptedStream(body("Compare kids helmets")), compareTurn());
+    same(pickScriptedStream(body("Something for a young rider?")), compareTurn());
+    same(pickScriptedStream(body("Will it fit a 22 inch head?")), figuresTurn());
+    same(pickScriptedStream(body("How many cm is that?")), figuresTurn());
+    same(pickScriptedStream(body("What colors do helmets come in?")), colorsTurn());
+    same(pickScriptedStream(body("Which brands do you carry?")), colorsTurn());
+    same(pickScriptedStream(body("Take the partner one out of my cart")), cartCheckTurn());
+    same(pickScriptedStream(body("Ask partners for a blue one")), askPartnersTurn());
+    // Earlier routes still win.
+    same(pickScriptedStream(body("remove it from my cart")), cartChangeTurn());
+    same(pickScriptedStream(body("compare everything")), manyCardsTurn());
   });
   test("the kind of the last message decides, not an earlier one", () => {
     const b: ChatRequest = { messages: [{ role: "user", content: "", kind: "partners" }, { role: "assistant", content: "a" }, { role: "user", content: "hi" }] };

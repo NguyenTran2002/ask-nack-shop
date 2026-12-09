@@ -9,7 +9,12 @@ from typing import Any
 
 import pandas as pd
 
-from nackshop.catalogs.cleaning import clean_text, parse_age_text, split_segments
+from nackshop.catalogs.cleaning import (
+    clean_category_path,
+    clean_text,
+    parse_age_text,
+    split_segments,
+)
 from nackshop.contracts.ids import main_image_url, product_id_from_url, split_image_field
 from nackshop.contracts.products import LISTED_YEAR, Age, Price, ProductRecord
 
@@ -109,7 +114,7 @@ def _record(row: dict[str, Any], product_id: str) -> ProductRecord | None:
         id=product_id,
         catalog=_CATALOG,
         title=title,
-        category_path=split_segments(row.get("Category")),
+        category_path=clean_category_path(split_segments(row.get("Category"))),
         price=parse_price(row.get("Selling Price")),
         age=age,
         about=clean_about(row.get("About Product")),

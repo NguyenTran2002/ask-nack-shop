@@ -207,6 +207,26 @@ describe("retry and edit", () => {
     expect(s().conv.turns[0].status).toBe("done");
   });
 
+  test("Checkout cut off after its state event: Retry carries the token from before it, matching the empty cart", async () => {
+    // The checkout stream dies after `state` (the token signed with the full cart arrived), before `done`.
+    const cutAfterState = (req: TurnRequest, i: number): TimedEvent[] => {
+      const events = pickScriptedStream(req.body);
+      return i === 1 ? events.slice(0, events.findIndex(({ event }) => event.type === "state") + 1) : events;
+    };
+    const { fake, s, say } = setup({}, cutAfterState);
+    say(HELMET_Q);
+    act(() => s().pressCheckout());
+    await act(async () => {});
+    const turn = s().conv.turns[1];
+    expect(turn.status).toBe("error");
+    expect([s().conv.cart, s().conv.sheet.open, s().conv.state]).toEqual([null, false, "scripted-helmet"]);
+    act(() => s().retry(turn.id));
+    // The API adds to an existing cart line, so a token signed with the full cart would make every line "2 ×".
+    expect(fake.requests[2].body.state).toBe("scripted-helmet");
+    expect(fake.requests[2]).toEqual(fake.requests[1]);
+    expect(s().conv.cart?.lines.map((l) => l.quantity)).toEqual([1, 1]);
+  });
+
   test("a stale end after a retry is ignored", async () => {
     const { fake, s, say } = setup();
     fake.hold = true;
@@ -521,7 +541,10 @@ describe("calm", () => {
       document.documentElement.classList.remove("rm");
     });
     expect(result.current).toBe(false);
-    act(() => setReducedMotion(true)); // (the test helper notifies only when the setting turns on)
+    // The system setting, both ways (the test helper notifies its listeners on every change).
+    act(() => setReducedMotion(true));
     expect(result.current).toBe(true);
+    act(() => setReducedMotion(false));
+    expect(result.current).toBe(false);
   });
 });

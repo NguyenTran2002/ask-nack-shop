@@ -23,7 +23,7 @@ are strings; missing values arrive as NaN.
 | "No image available" picture in 12 listings | 12 listings contain it; it is the *only* URL in just 5 (the other 7 are followed by the pixel). All 12 have no real photo | confirmed, wording refined |
 | 25 `/images/G/` graphics, 34,057 `/images/I/` photo URLs | 25 / 34,057 | confirmed |
 | 9,989 products have a main photo, 9,924 distinct main URLs | 9,989 / 9,924 | confirmed (109 products share a main photo with another) |
-| `%2B` in 1,203 main URLs | **1,190** products (1,191 rows) | **my number differs from the handoff's 1,203**; 3,145 rows have `%2B` in *some* image URL, which may be the source of the other figure. Measured on the main URL after dedup. |
+| `%2B` in 1,203 main URLs | **1,190** products (1,191 rows) | **1,190 is right** (the lead confirmed): the handoff's 1,203 predates decision F21 and also counted the 12 "No image available" listings, whose placeholder URL itself contains `%2B`. Measured on the main URL after dedup. |
 | 27 dead main photos | not checked | needs the network: that is Adi's downloader mission |
 | Main photo matches `manifests/project-2020.csv` | 0 mismatches over 10,001 ids (ids, `source_row`, photo URL) | confirmed |
 | About two-thirds Toys & Games | 66.6% of all rows (72.6% of categorized) | confirmed |
@@ -38,7 +38,7 @@ are strings; missing values arrive as NaN.
 | Same price printed twice | 94 | row 39 `$6.94 $ 6 . 94`; row 282 `$10.44 $ 10 . 44` | **Parse the first number.** In 92 the second copy has identical digits; in 2 rows it is truncated (`$8.99 $ 8`), so the first is the safe one. |
 | Dollars and cents separated by a space | 3 | `$ 12 63`, `$ 59 99`, `$ 14 94` | **Parse** as 12.63, 59.99, 14.94 (rule `$ D CC`). |
 | Sale price + list price + scraped page CSS | 3 | row 136 `$ 19 99 $39.95 #listPriceLegalMessageText { margin-left: 4px...`; row 316 `$ 53 98 $59.95 ...` | **Parse the first number as the price** (sale, `$ 19 99` is 19.99), `low = high`. Keep the raw text verbatim in `Price.raw`. The CSS junk stays out of any document text. |
-| Range ending at the placeholder `$9,999.99` | 6 (of the 229 ranges) | `$61.81 - $9,999.99` (Skywalker mini trampoline), `$32.43 - $9,999.99` (Spalding basketball), `$6.99 - $9,999.99` (hockey sticks) | **Found while writing the code.** $9,999.99 is the source's own ceiling, not a price. **Parse as `low = high = the lower end`**, raw text kept. Otherwise "over $100" filters and sorts would match a $6.99 stick. 223 real ranges remain. |
+| Range ending at the placeholder `$9,999.99` | 6 (of the 229 ranges) | `$61.81 - $9,999.99` (Skywalker mini trampoline), `$32.43 - $9,999.99` (Spalding basketball), `$6.99 - $9,999.99` (hockey sticks). The six products: `B07Q42SF24`, `B000FF3E3U`, `B000GVKJDQ`, `B0064G8LLE`, `B000MREJQ2`, `B0042WSTBE`. | **Found while writing the code.** $9,999.99 is the source's own ceiling, not a price. **Parse as `low = high = the lower end`**, raw text kept. Otherwise "over $100" filters and sorts would match a $6.99 stick. 223 real ranges remain. |
 | `Total price:` with no number | 42 | rows 225, 286, 290 | **No price** (`None`). |
 | `from N sellers` / `from 1 seller` | 9 | `from 2 sellers` | **No price** (`None`): there is no amount. |
 | `Currently unavailable.` | 3 | | **No price.** |
@@ -73,7 +73,7 @@ currency other than `$`. `listed_year = 2020` always, `currency = USD`.
 - 7 titles are exactly 200 characters (probably cut at the source; 128 are at least 190). Example
   ending: `...Small Pieces for Kids & Small Pieces for Adults`. **Keep as is.**
 - 373 titles contain non-ASCII text (mostly `–` 344, curly quotes, `é`, `™`, `½`); 19 hold a
-  non-breaking space (NBSP). No mojibake, no HTML entities, no control characters.
+  non-breaking space (NBSP). One title (row 6449) holds an entity, `2&quot X 60&quot` (no semicolon; decoded to `2" X 60"`); the other 34 `&` titles are brand names such as `D&D` and `B&O`. No mojibake, no control characters. 8 titles carry a left-to-right mark (U+200E) right before a model number; the invisible-character rule removes it (also U+200F, U+2060, the invisible separator U+2063 and the soft hyphen U+00AD).
 - 39 titles start with a quote character (`"Barbie Mermaid" Light Pink Bead Necklace...`).
 - **Decision:** keep the text, but replace NBSP (U+00A0) with a plain space and trim. No other change.
 
@@ -101,7 +101,7 @@ of the upper bound. **Decision: parse into `min_months` / `max_months`** (years 
 `36-20months`, `36month-1years`. These look like a unit lost in the source (e.g. `36-8months`).
 Reading the lower bound as months would fix 7 of them, but that is a guess. **Decision: for these
 11, `age = None`, and keep the raw text in `extras["age_raw"]`.** Not guessing; the model can still
-read the spec text. Also `20-20years` (age 20 exactly) is odd but valid: keep.
+read the spec text. Also `20-20years` (age 20 exactly) is odd but valid: keep. Three more are impossible as written but parse, so they are **kept as written** (the model reads the spec text): `36yearsandup` (`B00YB43F6C`, `B017BZZC0O`) and `99yearsandup` (`B0017O5FCG`). (The 21-year floors are plausible, e.g. drinking-age games.)
 
 88 of the 4,030 no-age titles mention an age ("Ages 3 months +"). **Decision: leave it in the
 title for the model; do not scrape ages from free text** (mechanical cleaning only).
@@ -113,6 +113,9 @@ title for the model; do not scrape ages from free text** (mechanical cleaning on
 - Format: segments joined by ` | `. **Decision: split into `category_path`, top level first**,
   trimming spaces. Depth: 2 -> 1,086; 3 -> 3,932; 4 -> 1,811; 5 -> 1,982; 6 -> 335; 7 -> 26.
   No empty segments, no HTML entities.
+  **Amazon-named levels (decision F41, 2026-12-09):** the 2 paths with the level `Top Selection from
+  AmazonPets` (Pet Supplies) lose that level; the path keeps its other levels. No 2020 top level names
+  Amazon.
 - 853 distinct leaves; 23 top-level categories. Top: Toys & Games 6,662, Home & Kitchen 708,
   Clothing, Shoes & Jewelry 630, Sports & Outdoors 540, Baby Products 214.
 - Vague leaves: `Accessories` 208 (parents: Scooters & Equipment 93, Dress Up & Pretend Play 51,
@@ -153,9 +156,11 @@ title for the model; do not scrape ages from free text** (mechanical cleaning on
   `Model Number` column vs spec: 7,705 both present, 7 differ, all only by a trailing NBSP
   (`'88101\xa0'`).
 - **Decision: keep `specs` as verbatim text** (the contract says so), with NBSP -> space and
-  trimmed segments. **Proposal to discuss for the field-combination study:** drop the
-  `Domestic/InternationalShipping` boilerplate and the `ASIN` line from the *document* text (not
-  the record). Not changing the record.
+  trimmed segments. **Decided with the lead (2026-12-08):** the *document* text (not the record) never carries a
+  wrong `ASIN:` line: `render_document` rewrites that line to the record's own id, so a specs
+  variant cannot send a search to another product while an exact-ASIN search still works. **Confirmed by the
+  lead (2026-12-09): the rewrite stays; the line is never dropped.** The
+  `Domestic/InternationalShipping` lines stay for the field study to judge.
 
 ## 8. Technical Details (-> `description`)
 
@@ -237,7 +242,4 @@ over 5,000). It is mixed scraped page text:
 
 ## Open questions for Nguyen (nothing blocks the code)
 
-1. `%2B` count: I get 1,190 products (main URL); the handoff says 1,203. Which definition did you use?
-2. Is putting Technical Details into `description` what you intended, or should it stay out?
-3. The 3 "sale + list" prices: I take the first (sale) number as the price. Confirm.
-4. The 6 ranges ending at `$9,999.99`: I keep only the lower end (`low = high`). Confirm.
+All four were answered by the lead on 2026-12-08: (1) 1,190 is right; (2) keep Technical Details as `description`; (3) the first (sale) amount is the price, `raw` keeps both; (4) keep `high = low` for the six `$9,999.99` ranges, `raw` keeps the range.

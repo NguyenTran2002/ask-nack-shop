@@ -10,7 +10,11 @@ import type { Turn } from "../state/conversation";
  *  starts with (a typed question with a photo starts with the photo). */
 export function workingText(turn: Turn): string {
   const last = turn.steps.at(-1);
-  if (last) return workingLabel(last.label);
+  return last ? workingLabel(last.label) : openingText(turn);
+}
+
+/** What a turn of this kind starts with, before its first step. */
+function openingText(turn: Turn): string {
   switch (turn.kind) {
     case "partners": return "Searching partner merchants…";
     case "checkout": return "Looking over your conversation…";
@@ -21,11 +25,14 @@ export function workingText(turn: Turn): string {
 export function WorkingLine({ turn }: { turn: Turn }) {
   const calm = useCalm();
   const label = workingText(turn);
+  // The turn's opening words are marked, so on a later turn they can wait for the scroll, as its slip does (thread.css).
+  // A first step that says the same (the Partners button's) keeps the mark: it is the same words, still inking in.
+  const classes = ["tick-text", calm ? "" : "swap", label === openingText(turn) ? "opening" : ""].filter(Boolean).join(" ");
   return (
     <div className="ticker" aria-hidden="true">
       <span className="tick-mark"><i /><i /><i /></span>
       {/* Keyed by its words: a new label inks in afresh; a step that says what is already shown changes nothing. */}
-      <span key={label} className={calm ? "tick-text" : "tick-text swap"}>{label}</span>
+      <span key={label} className={classes}>{label}</span>
     </div>
   );
 }

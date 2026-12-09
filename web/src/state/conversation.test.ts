@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ApiEvent } from "../api/types";
-import { cartChangeTurn, checkoutTurn, extendedTurn, HELMET_ANSWER, HELMET_Q, helmetTurn, partnersTurn } from "../demo/scripted";
+import { askPartnersTurn, cartChangeTurn, cartCheckTurn, checkoutTurn, extendedTurn, HELMET_ANSWER, HELMET_Q, helmetTurn, partnersTurn } from "../demo/scripted";
 import { initialConversation, reduce, type Conversation } from "./conversation";
 
 const evs = (turn: { event: ApiEvent }[]) => turn.map((e) => e.event);
@@ -141,6 +141,33 @@ describe("the reducer", () => {
     expect(failed.state).toBe("scripted-helmet");
   });
 
+  test("a turn that fails after its state event puts back the token, the partners flag, the cart and the report", () => {
+    // A helmet turn, done: its token, partners off, no cart, no report.
+    const helmet = play(sent, "t1", evs(helmetTurn()));
+    // Partners, cut after its state event: the report and the token arrived, then the stream died.
+    const partners = evs(partnersTurn());
+    const cutPartners = partners.slice(0, partners.findIndex((e) => e.type === "state") + 1);
+    const p = play(send(helmet, "p1", "partners"), "p1", cutPartners);
+    expect([p.state, p.partnersOn, p.report]).toEqual(["scripted-partners", true, expect.anything()]);
+    const pFailed = reduce(p, { type: "end", id: "p1" });
+    expect([pFailed.state, pFailed.partnersOn, pFailed.report, pFailed.reportTurnId]).toEqual(["scripted-helmet", false, null, null]);
+
+    // Checkout, cut the same way, then an error event: the token goes back with the cart it was signed with.
+    const checkout = evs(checkoutTurn());
+    const cutCheckout = checkout.slice(0, checkout.findIndex((e) => e.type === "state") + 1);
+    const k = play(send(helmet, "k1", "checkout"), "k1", cutCheckout);
+    expect([k.state, k.cart?.lines.length]).toEqual(["scripted-checkout", 2]);
+    const kFailed = play(k, "k1", [{ type: "error", code: "internal", message: "boom" }]);
+    expect([kFailed.state, kFailed.partnersOn, kFailed.cart, kFailed.cartTurnId]).toEqual(["scripted-helmet", false, null, null]);
+  });
+
+  test("a failed turn keeps a token and partners flag an earlier turn set", () => {
+    const report = evs(partnersTurn()).find((e) => e.type === "partner_report")!;
+    const on = play(send(initialConversation, "p1", "partners"), "p1", [report, { type: "state", state: "s1" }, { type: "done", cost_usd: 0 }]);
+    const failed = play(send(on, "t2", "text", "again"), "t2", [{ type: "error", code: "rate_limited", message: "x" }]);
+    expect([failed.state, failed.partnersOn]).toEqual(["s1", true]);
+  });
+
   test("a turn that fails after a cart event puts the cart back as it was", () => {
     const upToFirstCart = evs(checkoutTurn());
     const cut = upToFirstCart.slice(0, upToFirstCart.findIndex((e) => e.type === "cart") + 1);
@@ -218,6 +245,60 @@ describe("the reducer", () => {
     const c = play(send(initialConversation, "t1", "text", "mothman plush"), "t1", evs(extendedTurn()));
     expect(c.turns[0].steps.map((s) => s.summary)).toEqual(["No products found", "1 product found"]);
     expect(c.turns[0].cards[0].source).toBe("extended-2023");
+  });
+
+  // What the working visuals draw from (Task 17): only what the events carried.
+  test("a tool result that names products keeps their ids on its step; one that names none adds nothing", () => {
+    const c = play(sent, "t1", evs(helmetTurn()));
+    expect(c.turns[0].steps[0].productIds).toEqual(["B01MYTOKV8", "B00M553N6G", "B0714JQV6D", "B0039TJYSS", "B07944PNH6", "B0164GYRBG"]);
+    expect(c.turns[0].steps[1].productIds).toEqual(["B01MYTOKV8", "B00M553N6G", "B0039TJYSS"]);
+    const none = play(sent, "t1", evs(extendedTurn()).slice(0, 3));
+    expect(none.turns[0].steps[0]).not.toHaveProperty("productIds");
+  });
+
+  test("a partner report lists its merchants, once each, on the partner search's step", () => {
+    const merchants = ["Skate Supply Co", "Second Lap Sports", "Ramp Life", "Board Swap", "Little Riders"];
+    // The Partners button: a step with no tool call, then the report.
+    const button = play(send(initialConversation, "p1", "partners"), "p1", evs(partnersTurn()).slice(0, 2));
+    expect(button.turns[0].steps).toEqual([{ label: "Searching partner merchants", done: false, merchants }]);
+    // ask_partners in a typed turn: the report follows the call's result.
+    const typed = play(send(initialConversation, "t1", "text", "Ask partners for a blue one"), "t1", evs(askPartnersTurn()).slice(0, 4));
+    expect(typed.turns[0].steps[0]).toMatchObject({ tool: "ask_partners", summary: "3 partner products found", merchants });
+  });
+
+  test("a cart change gives the cart call it answers that product's line", () => {
+    const c = play(send(initialConversation, "k1", "checkout"), "k1", evs(checkoutTurn()));
+    const [first, second] = c.turns[0].steps;
+    expect(first.line).toMatchObject({ card: { product_id: "B01MYTOKV8" }, quantity: 1, unit_price: 33.81, label: "2020 listing" });
+    expect(second.line).toMatchObject({ card: { product_id: "fx-p2", merchant: "Ramp Life" }, unit_price: 39.95, label: "partner, today" });
+    expect(first.lineGone ?? false).toBe(false);
+    // Before its cart arrives, a call has no line.
+    const mid = play(send(initialConversation, "k1", "checkout"), "k1", evs(checkoutTurn()).slice(0, 6));
+    expect(mid.turns[0].steps[0].line).toBeDefined();
+    expect(mid.turns[0].steps[1].line).toBeUndefined();
+  });
+
+  test("a removal that leaves the line keeps the line as it is now, not taken out", () => {
+    const checkout = play(send(initialConversation, "k1", "checkout"), "k1", evs(checkoutTurn()));
+    const two = play(send(checkout, "t2", "text", "Make it two"), "t2", evs(cartChangeTurn()));
+    const one = { ...two.cart!, lines: two.cart!.lines.map((l) => (l.card.product_id === "B01MYTOKV8" ? { ...l, quantity: 1 } : l)) };
+    const c = play(send(two, "t3", "text", "Just one"), "t3", [
+      { type: "step", label: "Removing from your cart" },
+      { type: "tool_call", call_id: "r1", name: "cart_remove", arguments: { product_id: "B01MYTOKV8", quantity: 1 } },
+      { type: "tool_result", call_id: "r1", name: "cart_remove", summary: "Removed one", product_ids: ["B01MYTOKV8", "fx-p2"] },
+      { type: "cart", cart: one },
+    ]);
+    expect(c.turns[2].steps[0].line).toMatchObject({ quantity: 1, card: { product_id: "B01MYTOKV8" } });
+    expect(c.turns[2].steps[0].lineGone ?? false).toBe(false);
+  });
+
+  test("a removal keeps the line it took out, from the cart before the change", () => {
+    const checkout = play(send(initialConversation, "k1", "checkout"), "k1", evs(checkoutTurn()));
+    const c = play(send(checkout, "t2", "text", "Take the partner one out of my cart"), "t2", evs(cartCheckTurn()));
+    const [view, remove] = c.turns[1].steps;
+    expect(view.line).toBeUndefined();
+    expect(remove.line).toMatchObject({ card: { product_id: "fx-p2" }, unit_price: 39.95 });
+    expect(remove.lineGone).toBe(true);
   });
 
   test("the reducer never mutates its input", () => {

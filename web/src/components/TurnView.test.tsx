@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Step, Turn } from "../state/conversation";
 import { setReducedMotion } from "../test/setup";
 import { Thread, type ThreadProps } from "./Thread";
-import { TurnView, type TurnViewProps } from "./TurnView";
+import { FOLD_ANSWER_MS, FOLD_MS, TurnView, type TurnViewProps } from "./TurnView";
 
 const SEARCH: Step = {
   label: 'Searching the store for "skateboard helmet"', callId: "c1", tool: "search",
@@ -19,7 +19,7 @@ function turn(over: Partial<Turn> = {}): Turn {
   return {
     id: "t1", kind: "text", text: "A skateboard helmet under $40?", steps: [], answer: "", citations: [], cards: [],
     suggestPartners: null, status: "working", error: null,
-    before: { report: null, reportTurnId: null, cart: null, cartTurnId: null },
+    before: { state: null, partnersOn: false, report: null, reportTurnId: null, cart: null, cartTurnId: null },
     ...over,
   };
 }
@@ -168,6 +168,124 @@ describe("TurnView", () => {
     const slip = screen.getByRole("img", { name: "Your photo" }).parentElement!;
     expect(slip.querySelector("p")).toBeNull();
     expect(lineText().textContent).toBe("Looking at your photo…");
+  });
+});
+
+describe("the working visuals (Task 17)", () => {
+  const CARD = {
+    product_id: "B01MYTOKV8", source: "project-2020" as const, title: "Zest Rubber", price_low: 33.81, price_high: 33.81,
+    listed_year: 2020, image_url: null, inferred_fields: [],
+  };
+  const working = () => turn({ steps: [SEARCH, { ...PRICES, done: false }] });
+  const bench = () => document.querySelector<HTMLElement>(".bench");
+  const article = () => document.querySelector<HTMLElement>("article.turn")!;
+
+  afterEach(() => vi.useRealTimers());
+
+  test("while NACK works, its tool calls lie on the bench under the working line, in one block", () => {
+    render(view(working()));
+    const work = document.querySelector(".work")!;
+    expect(work.firstElementChild!.classList.contains("ticker")).toBe(true);
+    expect(work.lastElementChild).toBe(bench());
+    expect(bench()!.classList.contains("leaving")).toBe(false);
+  });
+
+  test("when the answer lands, the bench lifts away in place, the answer takes its place, then the bench is gone", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(view(working()));
+    rerender(view({ ...working(), answer: "Two fit." }));
+    // Out of the flow, so the answer sits where the bench began; the working line stays until NACK is done.
+    expect(bench()!.classList.contains("leaving")).toBe(true);
+    expect(document.querySelector(".work .ticker")).not.toBeNull();
+    expect(article().dataset.folded).toBe("true");
+    expect(document.querySelector(".answer")).not.toBeNull();
+
+    rerender(view({ ...working(), status: "done", answer: "Two fit." }));
+    expect(bench()!.classList.contains("leaving")).toBe(true);
+    expect(screen.getByRole("button", { name: "2 steps" })).toBeTruthy();
+    act(() => vi.advanceTimersByTime(FOLD_MS));
+    expect(bench()).toBeNull();
+    // The answer keeps its late start: the fold mark stays.
+    expect(article().dataset.folded).toBe("true");
+  });
+
+  test("an answer that arrives with done in one go folds the bench the same way", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(view(working()));
+    rerender(view({ ...working(), status: "done", steps: [SEARCH, PRICES], answer: "Two fit." }));
+    expect(bench()!.classList.contains("leaving")).toBe(true);
+    act(() => vi.advanceTimersByTime(FOLD_MS));
+    expect(bench()).toBeNull();
+  });
+
+  test("after a fold, the answer's tags land later, by the fold's beat", () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    const { rerender } = render(view(working()));
+    rerender(view({ ...working(), answer: "Two fit.", cards: [CARD] }));
+    expect(document.querySelector<HTMLElement>(".tag")!.style.getPropertyValue("--land-delay")).toBe(`${FOLD_ANSWER_MS + 350}ms`);
+    cleanup();
+    // A turn already answered when it appears has nothing to fold.
+    render(view(turn({ status: "done", steps: [SEARCH, PRICES], answer: "Two fit.", cards: [CARD] })));
+    expect(document.querySelector<HTMLElement>(".tag")!.style.getPropertyValue("--land-delay")).toBe("350ms");
+    expect(bench()).toBeNull();
+    expect(article().dataset.folded).toBeUndefined();
+    now.mockRestore();
+  });
+
+  test("calm, the bench goes at once with no fold", () => {
+    setReducedMotion(true);
+    const { rerender } = render(view(working()));
+    rerender(view({ ...working(), status: "done", answer: "Two fit." }));
+    expect(bench()).toBeNull();
+    expect(article().dataset.folded).toBeUndefined();
+  });
+
+  test("a turn that fails lifts its bench away in place, as a fold does, and its note waits for the rows to go", () => {
+    vi.useFakeTimers();
+    const failed = { ...working(), status: "error" as const, error: { code: "rate_limited" as const, message: "" } };
+    const { rerender } = render(view(working()));
+    rerender(view(failed));
+    // The working line goes; the bench leaves the flow where it lay, and the note lands under the question, late.
+    expect(document.querySelector(".ticker")).toBeNull();
+    expect(bench()!.classList.contains("leaving")).toBe(true);
+    expect(document.querySelector(".work")!.children).toHaveLength(1);
+    expect(article().dataset.folded).toBe("true");
+    expect(screen.getByRole("alert")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(FOLD_MS));
+    expect(bench()).toBeNull();
+    expect(document.querySelector(".work")).toBeNull();
+    cleanup();
+
+    // Calm: the bench goes at once, and the note doesn't wait.
+    setReducedMotion(true);
+    const calm = render(view(working()));
+    calm.rerender(view(failed));
+    expect(bench()).toBeNull();
+    expect(article().dataset.folded).toBeUndefined();
+  });
+
+  test("a turn that fails after its answer started keeps the working line's room, so its dimmed answer stays put", () => {
+    const streaming = turn({ steps: [SEARCH], answer: "Two Triple Eight helmets fit" });
+    const { rerender } = render(view(streaming));
+    expect(document.querySelector(".work > .ticker")).not.toBeNull();
+    rerender(view({ ...streaming, status: "error", error: { code: "network", message: "" } }));
+    // The line goes, but its block stays, holding the line's box (thread.css), with the dimmed answer under it.
+    expect(document.querySelector(".ticker")).toBeNull();
+    const work = document.querySelector(".work") as HTMLElement;
+    expect(work.dataset.held).toBe("true");
+    expect(work.nextElementSibling!.classList.contains("stale")).toBe(true);
+    cleanup();
+
+    // A failure before any words keeps no room: its note lands under the question, as before.
+    render(view({ ...turn(), status: "error", error: { code: "network", message: "" } }));
+    expect(document.querySelector(".work")).toBeNull();
+  });
+
+  test("the working line keeps to one line; its opening words are marked, so a later turn's can wait for the scroll", () => {
+    const { rerender } = render(view(turn()));
+    expect(lineText().classList.contains("opening")).toBe(true);
+    rerender(view(working()));
+    expect(lineText().classList.contains("opening")).toBe(false);
   });
 });
 

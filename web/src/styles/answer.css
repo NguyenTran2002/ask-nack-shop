@@ -5,7 +5,11 @@
 /* The answer: the largest text on the screen, in a calm Mincho, under a quiet "NACK". It soaks in once, as it first
    appears. Markdown keeps that voice: lists at the same size with the steps' verdigris drops for bullets, tables in
    small sans between hairlines. */
-.answer { margin: 16px 0 0; overflow-wrap: break-word; animation: soak 1.2s var(--soak) backwards; }
+.answer { margin: 16px 0 0; overflow-wrap: break-word; animation: soak 1.2s var(--soak) var(--fold-delay, 0s) backwards; }
+/* After NACK's bench of tool visuals folds away (TurnView, tools.css), the answer (or a failure's note, below) waits a
+   beat for its rows to lift off, then soaks in where they lay. (The take-over's own `animation` sets its own delay, so
+   this never reaches it.) */
+.turn[data-folded] { --fold-delay: .3s; }
 .answer .who { margin-bottom: 12px; }
 .answer p, .answer li { font: 400 21px/1.75 var(--serif); text-wrap: pretty; }
 .answer p, .answer ul, .answer ol, .answer blockquote, .answer hr { max-width: 650px; }
@@ -52,9 +56,10 @@
 .more-plus { color: var(--accent); }
 
 /* NACK's partner suggestion: a small slip laid under the tags, tipped the other way, last to land. "Search partners"
-   is a quiet verdigris line with an arrow toward the Partners pill. */
+   is a quiet verdigris line with an arrow toward the Partners pill. Brought into view, it stops 28 px above the thread's
+   bottom (4 px here, plus the thread's 24 px scroll padding), clear of the faded edge. */
 .suggest { width: fit-content; max-width: 100%; margin-top: 28px; padding: 11px 18px 12px; transform: rotate(.3deg);
-  scroll-margin-bottom: 18px; animation: settle-rest .9s var(--soak) var(--land-delay, 0ms) backwards; }
+  scroll-margin-bottom: 4px; animation: settle-rest .9s var(--soak) var(--land-delay, 0ms) backwards; }
 .suggest-text { font: 400 13.5px/1.55 var(--sans); color: var(--ink2); }
 .suggest-go { display: inline-flex; align-items: center; gap: 5px; margin-left: 3px; font-weight: 500; color: var(--accent); white-space: nowrap;
   text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px;
@@ -65,8 +70,9 @@
 
 /* A turn that failed: under NACK's quiet label, as an answer would be, a washi slip with the plain words in Mincho and the
    one thing to do as a pill (the confirmation's Continue chatting, CSS 230–232), sitting in the slip as the composer's
-   pills sit in theirs. Under dimmed words (a stream that broke), the label is already above them. */
-.failure { margin-top: 20px; animation: settle-rest .9s var(--soak) backwards; }
+   pills sit in theirs. Under dimmed words (a stream that broke), the label is already above them. A turn that failed
+   while its bench was out waits the fold's beat, as an answer does, so the bench's rows lift off before it lands. */
+.failure { margin-top: 20px; animation: settle-rest .9s var(--soak) var(--fold-delay, 0s) backwards; }
 .failure > .who { margin-bottom: 12px; }
 .reply + .failure > .who { display: none; }
 .note { display: flex; align-items: center; gap: 22px; width: fit-content; max-width: 100%; padding: 10px 10px 10px 20px;

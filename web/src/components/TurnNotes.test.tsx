@@ -13,7 +13,7 @@ function turn(over: Partial<Turn> = {}): Turn {
   return {
     id: "t1", kind: "text", text: "A skateboard helmet under $40?", steps: [], answer: "Two helmets fit under $40.", citations: [], cards: [],
     suggestPartners: null, status: "done", error: null,
-    before: { report: null, reportTurnId: null, cart: null, cartTurnId: null },
+    before: { state: null, partnersOn: false, report: null, reportTurnId: null, cart: null, cartTurnId: null },
     ...over,
   };
 }

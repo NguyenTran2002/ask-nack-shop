@@ -547,3 +547,11 @@ def test_history_for_partners_renders_pressed_turns():
     for last_is_this_turn in (False, True):  # never EARLIER_PHOTO_TEXT or PHOTO_ONLY_TEXT
         rendered = history_for_partners(history, last_is_this_turn=last_is_this_turn)
         assert [m["content"] for m in rendered] == expected
+
+
+def test_the_partners_on_prompt_says_converted_figures_are_approximate():
+    text = " ".join(PARTNERS_ON_SECTION.split())
+    assert "marked ≈" in text and "approximate" in text
+    assert "merchant's own price" in text and '"about"' in text
+    assert "Never convert a currency yourself" in text
+    assert "≈" not in PARTNERS_OFF_SECTION  # no partner reports while partners are off

@@ -185,3 +185,47 @@ def test_a_report_in_the_state_wins_the_card_over_the_cart():
     ev = TurnEvidence(shopper_texts=[], partner_reports=[newer], cart=a_cart())
     assert ev.cards["fx-p1"].price_low == 40.0
     assert supported(ev, "$42.00") and supported(ev, "$40.00")  # both are evidence
+
+
+# --- F37: converted amounts in partner reports are approximate evidence -------------------------
+
+
+def converted_report() -> PartnerReport:
+    return report().model_copy(
+        update={"text": "Retained new offer: Shop; helmet; EUR 30.00 (≈USD 33.33 at the rate)."}
+    )
+
+
+def approximately(evidence: TurnEvidence, text: str) -> bool:
+    [claim] = number_claims(text)
+    return evidence.pool.supports_approximately(claim)
+
+
+def test_a_reports_converted_figures_enter_only_as_approximate_evidence():
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[converted_report()])
+    assert not supported(ev, "$33.33") and approximately(ev, "$33.33")
+    assert supported(ev, "$42.00")  # the merchants' own offers stay exact
+    assert supported(ev, "30.00")
+
+
+def test_an_ask_partners_outcome_is_read_the_same_way():
+    from nackshop.agent.partners import render_report
+    from nackshop.agent.state import StateSigner
+
+    signed = StateSigner(b"k" * 32).sign_report(converted_report())
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[])
+    ev.add(outcome(render_report(signed.report), partner_report=signed), 0)
+    assert not supported(ev, "$33.33") and approximately(ev, "$33.33")
+    assert supported(ev, "$42.00")
+
+
+def test_an_approximate_outcome_adds_only_approximate_evidence():
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[])
+    ev.add(outcome('{"op":"sum","values":[33.33,5.0],"result":38.33}', numbers="approximate"), 0)
+    assert not supported(ev, "$38.33") and approximately(ev, "$38.33")
+
+
+def test_an_unverified_outcome_adds_no_numbers():
+    ev = TurnEvidence(shopper_texts=[], partner_reports=[])
+    ev.add(outcome('{"op":"sum","values":[99.99],"result":99.99}', numbers="none"), 0)
+    assert not supported(ev, "$99.99") and not approximately(ev, "$99.99")

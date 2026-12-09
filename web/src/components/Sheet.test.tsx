@@ -110,6 +110,17 @@ describe("Sheet", () => {
     expect(document.activeElement).toBe(box);
   });
 
+  test("closed by a stage that takes the page away (Place order), it puts focus nowhere: the next screen takes it", () => {
+    const { rerender } = render(<Page />);
+    const pill = screen.getByRole("button", { name: "Partners" });
+    act(() => pill.focus());
+    rerender(<Page open />);
+    act(() => screen.getByRole("button", { name: "Close partner offers" }).focus());
+    rerender(<Page returnFocus={false} />);
+    // Not back to the pill, not to the message box, and not left on a control inside the closed sheet.
+    expect(document.activeElement).toBe(document.body);
+  });
+
   test("a sheet NACK opens takes no focus: the shopper keeps their place and can Tab into it", async () => {
     const { rerender } = render(<Page openedBy="nack" />);
     const pill = screen.getByRole("button", { name: "Partners" });

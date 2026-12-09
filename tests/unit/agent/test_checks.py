@@ -6,6 +6,7 @@ import pytest
 from nackshop.agent.checks import (
     UNVERIFIED_MARK,
     CheckResult,
+    DraftAnswer,
     NumberPool,
     check_answer,
     evidence_numbers,
@@ -326,3 +327,102 @@ def test_a_citable_id_without_a_card_is_dropped(caplog):
     assert [c.product_id for c in final.citations] == ["gid://shopify/p/1"]
     assert final.dropped == ["B01MYTOKV8"]
     assert "B01MYTOKV8" in caplog.text
+
+
+# --- F37: converted amounts are approximate evidence -------------------------------------------
+
+
+def approx_pool() -> NumberPool:
+    pool = NumberPool()
+    pool.add_text('{"merchant":"Shop","price":30.0,"currency":"EUR"} native 45.00')
+    pool.add_approximate([Decimal("33.33")])
+    return pool
+
+
+def test_an_approximate_figure_is_not_exact_evidence():
+    pool = approx_pool()
+    [claim] = number_claims("$33.33")
+    assert not pool.supports(claim) and pool.supports_approximately(claim)
+    [native] = number_claims("$45.00")
+    assert pool.supports(native)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Shop has it for €30.00, about $33.33 at the reference rate.",
+        "€30.00 at Shop (approximately $33.33).",
+        "€30.00 at Shop, roughly $33.33.",
+        "€30.00 at Shop, around $33.33.",
+        "€30.00 at Shop, approx. $33.33.",
+        "€30.00 at Shop (~$33.33).",
+        "€30.00 at Shop (≈ $33.33).",
+        "- Shop: €30.00, about $33.33\n- Other: $45.00",
+        "Shop asks €30.00, which is about $33.",  # an approximation may round further
+        "EUR 30.00 (≈USD 33.33 at the reference rate).",  # the report's own token
+        "€30.00 at Shop, about USD 33.33.",
+    ],
+)
+def test_an_approximate_figure_marked_where_it_stands_passes(text):
+    result = check_answer(DraftAnswer(text=text, cited=[], suggest_reason=None), approx_pool(), {})
+    assert result.ok, result
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Shop has it for $33.33.",
+        "About this one: it is good. Shop has it for $33.33.",
+        "- Shop: about €30.00\n- In dollars: $33.33",
+        # A marker elsewhere in the sentence is not about the figure (review I1).
+        "Here is what I found about partner offers: Shop lists it at $33.33 today.",
+        "Shop sells it for $33.33 and it ships in about a week.",
+        "Shop sells it for $33.33, around the corner from you.",
+        "Shop: $33.33; about €30.00 locally.",
+        "Shop has it for €30.00 ($33.33), about the same as ours.",
+        "About $45.00 at home, Shop has it for $33.33.",
+    ],
+)
+def test_an_unmarked_approximate_figure_fails_and_is_named_as_approximate(text):
+    draft = DraftAnswer(text=text, cited=[], suggest_reason=None)
+    result = check_answer(draft, approx_pool(), {})
+    assert not result.ok
+    assert [c.raw for c in result.unverified] == [c.raw for c in result.unmarked_approximate]
+    final = finalize(draft, result, {}, partners_on=True, cards={})
+    assert "33.33" not in final.text and UNVERIFIED_MARK in final.text
+
+
+def test_an_approximation_rounded_the_wrong_way_fails():
+    draft = DraftAnswer("Shop asks €30.00, which is about $34.", [], None)
+    result = check_answer(draft, approx_pool(), {})
+    assert [c.raw for c in result.unverified] == ["$34"] and not result.unmarked_approximate
+
+
+def test_the_repair_note_tells_the_model_how_to_state_an_approximation():
+    draft = DraftAnswer(text="It is $33.33, not $99.99.", cited=[], suggest_reason=None)
+    result = check_answer(draft, approx_pool(), {})
+    assert [c.raw for c in result.unverified] == ["$33.33", "$99.99"]
+    assert [c.raw for c in result.unmarked_approximate] == ["$33.33"]
+    note = repair_note(result)
+    approximate_line = next(line for line in note.splitlines() if "approximate" in line)
+    assert "$33.33" in approximate_line and '"about"' in approximate_line
+    assert "merchant's own price" in approximate_line and "$99.99" not in approximate_line
+    other_line = next(line for line in note.splitlines() if "match no number" in line)
+    assert "$99.99" in other_line and "$33.33" not in other_line
+
+
+def test_exact_evidence_needs_no_marker_even_when_an_approximation_matches():
+    pool = approx_pool()
+    pool.add_text("a native offer of 33.33")
+    result = check_answer(DraftAnswer("It is $33.33.", [], None), pool, {})
+    assert result.ok
+
+
+def test_bare_values_are_classified_to_the_cent_or_their_written_precision():
+    pool = approx_pool()
+    assert pool.is_approximate_only(Decimal("33.33"))
+    assert pool.classify(Decimal("33.330")) == "approximate"
+    assert pool.classify(Decimal("33.3333")) is None  # more places than any value has
+    assert pool.classify(Decimal("33.3")) is None  # a rounded converted figure is not one
+    assert pool.classify(Decimal("45")) == "exact" and pool.classify(Decimal("30.0")) == "exact"
+    assert pool.classify(Decimal("12.34")) is None

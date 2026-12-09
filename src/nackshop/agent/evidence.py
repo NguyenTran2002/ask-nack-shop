@@ -4,19 +4,27 @@ in which step.
 
 The loop builds it from the shopper's messages and, from the verified signed state, the cart and
 the partner reports, then adds each tool outcome after its step. The tool runtime only reads it.
+
+A partner report's converted amounts (marked `≈USD`, F37) enter as approximate evidence only, and
+so does every number of an outcome marked approximate (a calculation over one of them); an
+outcome marked unverified (a calculation over a number from nowhere) adds no numbers at all.
+`input_support` is how the tool runtime decides which a calculation is.
 """
 
-from collections.abc import Sequence
-from typing import TYPE_CHECKING
+import re
+from collections.abc import Iterable, Sequence
+from decimal import Decimal
+from typing import TYPE_CHECKING, Literal
 
 from nackshop.agent.cards import card_from_partner
 from nackshop.agent.cart import render_cart_tail
-from nackshop.agent.checks import CitationCatalog, NumberPool
+from nackshop.agent.checks import CitationCatalog, NumberPool, evidence_numbers
 from nackshop.agent.partners import render_report
 from nackshop.contracts.cards import ProductCard
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.partners import PartnerReport
 from nackshop.contracts.products import Catalog
+from nackshop.partners.fx import split_approximate
 
 if TYPE_CHECKING:
     from nackshop.agent.tools import ToolOutcome
@@ -29,6 +37,30 @@ ORDER_RULE_MESSAGE = (
 
 _PROJECT: Catalog = "project-2020"
 _EXTENDED: Catalog = "extended-2023"
+
+# Counts a shopper writes in words ("make it two", "a dozen", "half off"): valid `calculate`
+# inputs, though never evidence for a figure in an answer.
+_NUMBER_WORDS: dict[str, tuple[int | str, ...]] = {
+    **{
+        word: (value,)
+        for value, word in enumerate(
+            "zero one two three four five six seven eight nine ten eleven twelve thirteen "
+            "fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+        )
+    },
+    "dozen": (12,),
+    "pair": (2,),
+    "couple": (2,),
+    "both": (2,),
+    "twice": (2,),
+    "double": (2,),
+    "triple": (3,),
+    "half": ("0.5", 50),
+    "quarter": ("0.25", 25),
+}
+_NUMBER_WORD = re.compile(rf"\b(?:{'|'.join(_NUMBER_WORDS)})\b", re.IGNORECASE)
+
+Support = Literal["exact", "approximate", "none"]
 
 
 class TurnEvidence:
@@ -43,15 +75,21 @@ class TurnEvidence:
         self.citable: dict[str, CitationCatalog] = {}
         self.cards: dict[str, ProductCard] = {}  # the same IDs as `citable`
         self._project_opened_at: int | None = None  # the first step with a project search
+        self.counts: set[Decimal] = set()  # counts the shopper wrote in words
         for text in shopper_texts:
             self.pool.add_text(text)
+            for word in _NUMBER_WORD.findall(text):
+                self.counts.update(Decimal(v) for v in _NUMBER_WORDS[word.lower()])
         if cart is not None and cart.lines:
             self._add_cart(cart)
         for report in partner_reports:  # a later report's record wins, over the cart's too
-            self.pool.add_text(render_report(report))  # the text the model reads
+            self._add_partner_text(render_report(report))  # the text the model reads
             for record in report.records:
                 self.citable[record.partner_id] = "partner"
                 self.cards[record.partner_id] = card_from_partner(record)
+
+    def _add_partner_text(self, text: str) -> None:
+        _add_partner_text(self.pool, text)
 
     def _add_cart(self, cart: Cart) -> None:
         """The cart already in the state: its products citable with their cards, and as evidence
@@ -62,6 +100,29 @@ class TurnEvidence:
         for line in cart.lines:
             self.citable[line.card.product_id] = line.card.source
             self.cards[line.card.product_id] = line.card
+
+    def input_support(
+        self, values: Iterable[float], *, also: Sequence["ToolOutcome"] = ()
+    ) -> Support:
+        """What a calculation over `values` may count as: "exact" when every value is exact
+        evidence or a count the shopper wrote in words, "approximate" when one is only an
+        approximate value, "none" when one matches nothing (its result proves nothing). `also`
+        are outcomes of the same step, not yet added, read as `add` would read them."""
+        pool = self.pool
+        if also:
+            pool = pool.copy()
+            for outcome in also:
+                _add_numbers(pool, outcome)
+        kinds = []
+        for value in values:
+            number = Decimal(repr(value))
+            kind = pool.classify(number)
+            if kind is None and abs(number) in self.counts:
+                kind = "exact"
+            kinds.append(kind)
+        if any(kind is None for kind in kinds):
+            return "none"
+        return "approximate" if "approximate" in kinds else "exact"
 
     def order_refusal(self, catalogs: Sequence[Catalog], step: int) -> str | None:
         """ORDER_RULE_MESSAGE when `catalogs` asks for the extended range and no successful
@@ -77,10 +138,30 @@ class TurnEvidence:
         the catalogs it searched. Error outcomes (refusals included) add nothing."""
         if outcome.is_error:
             return
-        self.pool.add_text(outcome.content)
+        _add_numbers(self.pool, outcome)
         self.citable.update(outcome.citable)
         self.cards.update(outcome.cards)
         if _PROJECT in outcome.searched and (
             self._project_opened_at is None or step < self._project_opened_at
         ):
             self._project_opened_at = step
+
+
+def _add_partner_text(pool: NumberPool, text: str) -> None:
+    """A partner report as the model reads it: its marked (converted) amounts as approximate
+    evidence, everything else as exact."""
+    exact, approximate = split_approximate(text)
+    pool.add_text(exact)
+    pool.add_approximate(approximate)
+
+
+def _add_numbers(pool: NumberPool, outcome: "ToolOutcome") -> None:
+    """A successful outcome's numbers, by what they count as (`ToolOutcome.numbers`)."""
+    if outcome.is_error:
+        return
+    if outcome.partner_report is not None:
+        _add_partner_text(pool, outcome.content)
+    elif outcome.numbers == "approximate":
+        pool.add_approximate(evidence_numbers(outcome.content))
+    elif outcome.numbers == "exact":
+        pool.add_text(outcome.content)

@@ -61,11 +61,13 @@ ask:  ## Ask NACK in the terminal: make ask Q="..." [PHOTO=path] [PARTNERS=1] [N
 	@case "$$Q" in *[![:space:]]*) ;; *) echo 'Usage: make ask Q="your question" [PHOTO=path] [PARTNERS=1] [NO_LLM=1]'; exit 1;; esac
 	@uv run python -m nackshop.agent.ask $${PHOTO:+--photo "$$PHOTO"} $(if $(PARTNERS),--partners) $(if $(NO_LLM),--no-llm) -- "$$Q"
 
-api:  ## The API on :8000 for make web-dev (reads .env; reloads on code changes)
-	uv run uvicorn --factory nackshop.api.app:create_app --reload --port 8000
+API_PORT ?= 8000
 
-web-dev:  ## Web UI dev server on :5173, /api proxied to :8000 (?api=scripted plays scripted turns)
-	cd web && npm install && npm run dev
+api:  ## The API on :8000 (API_PORT=8010 moves it) for make web-dev (reads .env; reloads on code changes)
+	uv run uvicorn --factory nackshop.api.app:create_app --reload --port $(API_PORT)
+
+web-dev:  ## Web UI dev server on :5173, /api proxied to the API (same API_PORT; ?api=scripted plays scripted turns, here and in a production build)
+	cd web && npm install && API_PORT=$(API_PORT) npm run dev
 
 web-test:  ## Web unit tests (Vitest), the texture check, then the offline tests of web/scripts
 	cd web && npm ci && npm test

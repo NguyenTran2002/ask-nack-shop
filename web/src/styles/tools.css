@@ -1,0 +1,178 @@
+/* The bench (Bench.tsx): while NACK works, each tool call lays its own piece on the page under the working line, a
+   smaller rehearsal of the answer's tags (about a fifth of their scale). Rows are 60 px tall, 14 px apart (a 74 px
+   pitch), at most four (282 px); their pieces start where the working line's words do (25 px). Nothing reaches the
+   answer's 21 px, and the heaviest text is exactly the tag's price (19 px Mincho 600). Full ink only for slip text and
+   results; everything else ink2 or ink3; the one accent only on the drops, the thread, the seeking and visiting drops and
+   "2023 range". Every motion here moves transform and opacity only (aside from the soak's blur on small text and the
+   fill of a 7 px drop), with the look spec's easings; paper keeps a still shadow no deeper than the paper's, and
+   nothing blends while it moves. Every loop runs on the compositor: a still screen with all of them running repaints
+   nothing. */
+
+/* It begins 16 px under the working line, where the answer will begin, so the answer takes its place when it lands.
+   Its height follows its rows up to four; past four, the list slides up inside it. */
+.bench { --pitch: 74px; position: relative; height: calc(var(--rows) * var(--pitch) - 14px); margin-top: 16px; }
+.bench-list { transform: translateY(calc(var(--off) * var(--pitch) * -1)); transition: transform .8s var(--soak); }
+.tool { position: relative; display: flex; align-items: center; gap: 14px; height: 60px; padding-left: 25px; white-space: nowrap; }
+.tool + .tool { margin-top: 14px; }
+.tool.gone { opacity: 0; transition: opacity .35s var(--soak); }
+
+/* Past four rows the old rows slip up and fade out under the bench's top edge (a 12 px mask), never through the working
+   line. The view reaches past the bench at the sides and below (negative margins, matching padding), so only its top
+   edge masks and the pieces' shadows stay whole. The thread is carried across the masked edge to the working line. */
+.bench[data-over]:not(.leaving) .bench-view { margin: 0 -60px -40px; padding: 0 60px 40px;
+  -webkit-mask: linear-gradient(to bottom, transparent, #000 12px); mask: linear-gradient(to bottom, transparent, #000 12px); }
+.bench[data-over]::before { content: ""; position: absolute; left: 6px; top: -24px; width: 1px; height: 38px; background: var(--accent);
+  opacity: .35; }
+
+/* When the answer lands (TurnView), the bench leaves the flow in place and its rows lift away, top first. */
+.bench.leaving { position: absolute; top: 100%; left: 0; right: 0; pointer-events: none; }
+.bench.leaving .tool:not(.gone), .bench.leaving::before { animation: lift-off .32s var(--lift) calc(var(--j, 0) * 40ms) both; }
+
+/* The thread, exactly the open steps list's: each row hangs on a 7 px drop of verdigris, strung by a hairline at .35 to
+   the drop above it (the first to the working line's own). A row still running has a hollow drop; a finished one is
+   filled. The thread draws down to each new drop as its row arrives. */
+.tool::before { content: ""; position: absolute; left: 3px; top: 26.5px; width: 7px; height: 7px; border-radius: 48% 52% 50% 50%;
+  background-color: var(--paper); box-shadow: inset 0 0 0 1px var(--accent); transition: background-color .6s var(--soak);
+  animation: soak .6s var(--soak) backwards; }
+.tool[data-state="done"]::before { background-color: var(--accent); }
+.tool::after { content: ""; position: absolute; left: 6px; bottom: calc(100% - 23.5px); width: 1px; height: 61px; background: var(--accent);
+  opacity: .35; transform-origin: top; animation: draw-down .6s var(--soak) backwards; }
+.tool:first-child::after { height: 47.5px; }
+
+/* The words a result came back with, after its pieces have landed: up to two lines in whatever room the row's pieces
+   leave (a row is 60 px tall), then an ellipsis. "+N" for what a row has no room to draw. */
+.t-note { min-width: 0; max-width: 280px; overflow: hidden; white-space: normal; text-wrap: pretty; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; font: 400 13px/1.3 var(--sans); color: var(--ink2);
+  animation: soak .6s var(--soak) var(--note-delay, 0ms) backwards; }
+.t-more { flex: none; align-self: center; margin-left: 2px; font: 500 12.5px/1 var(--sans); color: var(--ink3);
+  animation: soak .6s var(--soak) .45s backwards; }
+
+/* A slip: the query a search or a count used, or what a partner search asked for, in the question's Mincho on a deckled
+   washi slip, settling onto the page at the row's own slight angle. */
+.t-slip { flex: none; display: flex; align-items: center; gap: 9px; max-width: 220px; padding: 9px 15px 10px;
+  font: 500 16px/1.3 var(--serif); color: var(--ink); transform: rotate(var(--tilt)); animation: settle-rest .9s var(--soak) backwards; }
+.t-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.t-photo { flex: none; width: 34px; height: 34px; margin: -5px 0 -5px -8px; object-fit: cover; border: 3px solid var(--mount);
+  transform: rotate(-2.5deg); box-shadow: 0 1px 2px rgba(var(--sh), .2); }
+.t-range { flex: none; font: 400 12px/1 var(--sans); color: var(--accent); }
+
+/* A product as a blank tag (40 × 52): torn washi with the paper's shadow at half size, a deckled 32 × 22 white photo
+   window and two lines of ink for its words (100 % and 60 % wide). Always blank: no photo, title or price. */
+.mini { position: relative; flex: none; width: 40px; height: 52px; isolation: isolate; transform: rotate(var(--tt, 0deg));
+  filter: drop-shadow(0 1px .5px rgba(var(--sh), .07)) drop-shadow(0 4px 9px rgba(var(--sh), .11)); }
+.mini::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--fib-s), var(--sheet); clip-path: var(--deckle); }
+.mini i { position: absolute; left: 4px; top: 4px; width: 32px; height: 22px; background: var(--mount); clip-path: var(--deckle-w); }
+.mini::after { content: ""; position: absolute; left: 4px; right: 4px; top: 33px; height: 6px; transform-origin: left;
+  background: linear-gradient(color-mix(in srgb, var(--ink) 42%, transparent), color-mix(in srgb, var(--ink) 42%, transparent)) 0 0 / 100% 1px no-repeat,
+              linear-gradient(color-mix(in srgb, var(--ink) 42%, transparent), color-mix(in srgb, var(--ink) 42%, transparent)) 0 5px / 60% 1px no-repeat; }
+/* Waiting for products: three faint outlines of tags, breathing. */
+.mini.ghost { filter: none; animation: breathe 1.8s var(--soak) calc(var(--k) * .3s) infinite alternate both; }
+.mini.ghost::before { background: none; clip-path: none; border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(var(--sh), .3); }
+.mini.ghost i, .mini.ghost::after { display: none; }
+
+/* A search: the found products land as blank tags, one after another. */
+.t-found { flex: none; display: flex; align-items: center; gap: 8px; }
+.t-found .mini:not(.ghost) { animation: settle-rest .9s var(--soak) calc(var(--k) * 60ms) backwards; }
+
+/* A count: tally marks in fives (2 × 26 strokes, 30 px a group, the fifth 28 px across), each drawn down in turn. */
+.tally { position: relative; flex: none; width: calc(var(--groups) * 30px - 6px); height: 26px; }
+.stroke { position: absolute; left: var(--x); top: 0; width: 2px; height: 26px; border-radius: 1px; background: var(--ink2);
+  transform-origin: top; animation: draw-down .45s var(--soak) calc(var(--k) * 50ms) backwards; }
+.stroke.slash { left: calc(var(--x) - 4px); top: 12px; width: 28px; height: 2px; rotate: -28deg; transform-origin: left center;
+  animation-name: draw; }
+.stroke.ghost { background: rgba(var(--sh), .3); animation: breathe 1.8s var(--soak) calc(var(--k) * .25s) infinite alternate both; }
+
+/* Reading listings: a hand of cards fanned around their bottom edge, turned one at a time like pages on their left edge
+   while NACK reads; each listing read inks in its lines, and one the store doesn't have stays blank and pales. */
+.fan { flex: none; display: flex; align-items: center; padding: 0 6px; }
+.fan .card { transform-origin: left bottom; animation: settle-rest .9s var(--soak) calc(var(--k) * 60ms) backwards; }
+.fan .card + .card { margin-left: -16px; }
+.fan .card::after { transform: scaleX(0); transition: transform .6s var(--soak) calc(var(--k) * 80ms); }
+.fan .card.read::after { transform: none; }
+.fan .card.missing { opacity: .4; transition: opacity .6s var(--soak); }
+.tool[data-state="working"] .fan .card {
+  animation: settle-rest .9s var(--soak) calc(var(--k) * 60ms) backwards, turn-page 2.4s var(--soak) calc(.9s + var(--k) * .4s) infinite; }
+
+/* A price comparison: the product's tag beside a washi ruler (240 × 30), a line with end ticks and no labels. While it
+   runs, a verdigris drop with one bleeding ring seeks along it; then a dot of ink drops onto it for each comparable
+   listing, evenly spaced: no price is known yet, so no dot sits at one. */
+.ruler { flex: none; display: flex; align-items: center; width: 240px; height: 30px; padding: 0 16px; transform: rotate(var(--tilt));
+  animation: settle-rest .9s var(--soak) .06s backwards; }
+.scale { position: relative; flex: 1; height: 30px; }
+.scale::before { content: ""; position: absolute; left: 0; right: 0; top: 14.25px; height: 1.5px; background: var(--ink2); opacity: .55;
+  transform-origin: left; animation: draw .9s var(--soak) .2s backwards; }
+.scale::after { content: ""; position: absolute; inset: 9px 0; opacity: .55; animation: soak .6s var(--soak) .4s backwards;
+  background: linear-gradient(var(--ink2), var(--ink2)) left / 1.5px 100% no-repeat, linear-gradient(var(--ink2), var(--ink2)) right / 1.5px 100% no-repeat; }
+.scale-dot { position: absolute; top: 10.5px; left: calc(var(--x) * 100% - 4.5px); width: 9px; height: 9px; border-radius: 46% 54% 50% 50%;
+  background: var(--ink2); animation: drop-in .7s var(--soak) calc(var(--k) * 70ms) backwards; }
+.scale-seek { --run: 200px; position: absolute; left: 0; top: 11px; width: 8px; height: 8px;
+  animation: soak .6s var(--soak) .3s backwards, glide 2.6s var(--soak) .5s infinite alternate; }
+.scale-seek i { position: absolute; inset: 0; border-radius: 46% 54% 50% 50%; background: var(--accent); }
+.scale-seek i + i { opacity: 0; animation: bleed 2.6s var(--soak) infinite; }
+
+/* Figures, written straight onto the page in the answer's Mincho: the call's own, one after another (a comma hugs the
+   number before it), then the result the tool gave, exactly the tag's price. Until it comes, a blot of ink waits. */
+.figures { flex: none; display: flex; align-items: baseline; font: 400 19px/1 var(--serif); color: var(--ink2);
+  font-variant-numeric: lining-nums tabular-nums; }
+.fig-n, .fig-o, .fig-s, .fig-eq, .fig-unit { animation: soak .6s var(--soak) calc(var(--k, 0) * 70ms) backwards; }
+.fig-o, .fig-eq { margin: 0 .3em; color: var(--ink3); }
+.fig-s { margin-right: .3em; color: var(--ink3); }
+.fig-result { font-weight: 600; color: var(--ink); animation: soak .8s var(--soak) backwards; }
+.fig-unit { margin-left: .3em; color: var(--ink3); }
+.fig-arrow { flex: none; align-self: center; margin: 0 .5em; color: var(--ink3); transform-origin: left; animation: draw .7s var(--soak) .15s backwards; }
+.blot { flex: none; align-self: center; width: 9px; height: 9px; border-radius: 46% 54% 50% 50%; background: var(--ink3);
+  animation: appear .5s var(--soak) calc(var(--k, 0) * 70ms) backwards, breathe 1.6s var(--soak) calc(var(--k, 0) * 70ms + .5s) infinite alternate-reverse; }
+
+/* A partner search: blank storefront slips, which a verdigris drop visits in turn while the search runs (a search that
+   came back without a report rests); then the merchants the report found, each on its own slip. */
+.shops { --hop: 64px; position: relative; flex: none; display: flex; align-items: center; gap: 8px; }
+.shop { flex: none; max-width: 150px; padding: 8px 13px; overflow: hidden; text-overflow: ellipsis;
+  font: 500 13px/1.2 var(--sans); color: var(--ink2); transform: rotate(var(--tt));
+  animation: settle-rest .9s var(--soak) calc(var(--k) * 80ms) backwards; }
+.shop.ghost { display: grid; place-items: center; width: 56px; height: 34px; padding: 0; color: var(--ink3); opacity: .75;
+  animation: settle-rest .9s var(--soak) calc(var(--k) * 80ms) backwards, visit 3s var(--soak) calc(.6s + var(--k) * 1s) infinite; }
+.shop.ghost.still { animation: settle-rest .9s var(--soak) calc(var(--k) * 80ms) backwards; }
+.hop { position: absolute; left: 24px; top: -11px; width: 8px; height: 8px; border-radius: 48% 52% 50% 50%; background: var(--accent);
+  animation: soak .6s var(--soak) .3s backwards, hop 3s var(--soak) .6s infinite; }
+
+/* A cart call: a cart slip (46 × 46), and the product's line on a slip of one fixed size (300 × 50) in both states:
+   blank paper until the cart comes back, then the line's photo in a white mount (as the question's), its title, and the
+   tag's price and year pair. An add slides the line into the cart slip, which gives a little; a removal slides it out,
+   pale, struck through when nothing of it is left. */
+.cart-slip { --rot: -1.5deg; flex: none; display: grid; place-items: center; width: 46px; height: 46px; color: var(--ink2);
+  transform: rotate(var(--rot)); animation: settle-rest .9s var(--soak) backwards; }
+.tool[data-kind="cart"][data-state="done"]:not(:has(.out)) .cart-slip { animation: give .5s var(--press) .25s; }
+.line-slip { flex: none; display: flex; align-items: center; gap: 11px; width: 300px; height: 50px; margin-left: -8px; padding: 0 14px 0 5px;
+  transform: rotate(var(--tilt)); transition: transform .9s var(--soak), opacity .9s var(--soak);
+  animation: settle-rest .9s var(--soak) .1s backwards; }
+.line-slip.blank { transform: translateX(18px) rotate(var(--tilt)); opacity: .75; }
+.line-slip.out { transform: translateX(32px) rotate(1.5deg); opacity: .55; }
+.line-slip.out.blank { transform: rotate(var(--tilt)); opacity: .75; } /* a removal waits in the cart, then slides out */
+.line-ph { flex: none; width: 40px; height: 40px; margin-left: 3px; background: rgba(var(--sh), .06); }
+.line-hair { flex: 1; height: 6px; background: linear-gradient(rgba(var(--sh), .22), rgba(var(--sh), .22)) 0 0 / 100% 1px no-repeat,
+  linear-gradient(rgba(var(--sh), .22), rgba(var(--sh), .22)) 0 5px / 55% 1px no-repeat; }
+.ls-photo { flex: none; display: grid; place-items: center; width: 46px; height: 46px; padding: 3px; background: var(--mount);
+  box-shadow: 0 1px 2px rgba(var(--sh), .2); transform: rotate(-2deg); animation: appear .7s var(--soak) backwards; }
+.ls-photo img { max-width: 100%; max-height: 100%; }
+.ls-photo img:not([data-loaded]) { opacity: 0; }
+.ls-photo img[data-loaded] { animation: appear .6s var(--soak) backwards; }
+.ls-photo .photo-missing { width: 100%; height: 100%; }
+.ls-photo .photo-missing svg { width: 18px; height: 18px; }
+.ls-text { min-width: 0; display: flex; flex-direction: column; gap: 5px; animation: soak .7s var(--soak) .1s backwards; }
+.ls-title { overflow: hidden; text-overflow: ellipsis; font: 500 14px/1.25 var(--serif); color: var(--ink); }
+.ls-meta { white-space: nowrap; line-height: 1; }
+.ls-qty { margin-right: 3px; font: 400 12px/1 var(--sans); color: var(--ink3); }
+.ls-price { font: 600 15px/1 var(--serif); color: var(--ink); }
+.ls-year { font: 400 11.5px/1 var(--sans); color: var(--ink2); }
+.line-slip.gone .ls-title { text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: rgba(var(--sh), .5); }
+
+/* A tool the page doesn't know: a blank written page, and its summary. */
+.mini.page i { display: none; }
+.mini.page::after { top: 8px; height: 22px;
+  background: linear-gradient(rgba(var(--sh), .36), rgba(var(--sh), .36)) 0 0 / 100% 1px no-repeat,
+              linear-gradient(rgba(var(--sh), .36), rgba(var(--sh), .36)) 0 7px / 100% 1px no-repeat,
+              linear-gradient(rgba(var(--sh), .36), rgba(var(--sh), .36)) 0 14px / 100% 1px no-repeat,
+              linear-gradient(rgba(var(--sh), .36), rgba(var(--sh), .36)) 0 21px / 60% 1px no-repeat; }
+
+/* A price comparison's product: the same tag, landing with its ruler. */
+.mini.subject { animation: settle-rest .9s var(--soak) backwards; }

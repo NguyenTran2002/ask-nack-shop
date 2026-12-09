@@ -13,7 +13,9 @@ export interface ComposerProps {
   photo: PreparedPhoto | null; photoError: string | null; onPhoto: (file: File) => void; onRemovePhoto: () => void;
   partnersOn: boolean; nudgePartners: boolean; showCheckout: boolean; sheetTab: SheetTab | null; // the open tab, or null
   busy: boolean; onPartners: () => void; onCheckout: () => void;
-  replay: { hint: string; next: MessageKind | null } | null; // Task 14; null until then
+  /** A replay (Task 14, demo/replay.ts): the read-only hint, the control the recording plays next, and the pills that
+   *  would only reopen their sheet (no request), which work whatever comes next. Null outside a replay. */
+  replay: { hint: string; next: MessageKind | null; reopens?: MessageKind[] } | null;
   inputRef: React.Ref<HTMLInputElement>;
   /** Added by Task 5 (ruling R1): a typed question has been answered, so Partners can search. */
   partnersReady: boolean;
@@ -46,8 +48,9 @@ export function Composer(p: ComposerProps) {
   const noteId = useId();
 
   const { replay } = p;
-  /** A control waits while a turn is working, and in a replay unless it is the step the recording plays next. */
-  const waits = (kind: MessageKind) => p.busy || (replay !== null && replay.next !== kind);
+  /** A control waits while a turn is working, and in a replay unless it is the step the recording plays next (or a pill
+   *  that would only reopen its sheet). */
+  const waits = (kind: MessageKind) => p.busy || (replay !== null && replay.next !== kind && !replay.reopens?.includes(kind));
   const typedWaits = waits("text") || p.preparing;
   const partnersWaits = waits("partners");
   const checkoutWaits = waits("checkout");
@@ -67,7 +70,9 @@ export function Composer(p: ComposerProps) {
       }}
     >
       {p.photoError && <p className="c-error" role="alert">{p.photoError}</p>}
-      <button type="button" className="c-photo" aria-label="Add a photo" onClick={() => fileRef.current?.click()}>
+      {/* A replay's photo is the recording's: it can't be swapped or taken off. */}
+      <button type="button" className="c-photo" aria-label="Add a photo" aria-disabled={replay !== null || undefined}
+        onClick={() => replay === null && fileRef.current?.click()}>
         <CameraIcon />
       </button>
       <input
@@ -86,7 +91,7 @@ export function Composer(p: ComposerProps) {
         <span className="c-chip" aria-busy={p.preparing || undefined}>
           {/* The mount stays while the photo is prepared; each new photo soaks into it. */}
           <span className="c-chip-mount">{p.photo && <img key={p.photo.preview} src={p.photo.preview} alt="Your photo" />}</span>
-          <button
+          {replay === null && <button
             type="button"
             className="c-chip-remove"
             aria-label="Remove photo"
@@ -96,7 +101,7 @@ export function Composer(p: ComposerProps) {
             }}
           >
             <CloseIcon size={10} strokeWidth={2} />
-          </button>
+          </button>}
         </span>
       )}
       <input
@@ -108,6 +113,7 @@ export function Composer(p: ComposerProps) {
         autoComplete="off"
         enterKeyHint="send"
         readOnly={replay !== null}
+        data-instruction={(replay !== null && replay.next !== "text") || undefined}
         value={replay ? replay.hint : p.draft}
         onChange={(e) => p.onDraft(e.target.value)}
       />

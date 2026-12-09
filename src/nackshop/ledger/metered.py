@@ -1,8 +1,14 @@
 """The metered chat client: wraps a `ChatClient`, forces zero-data-retention routing on every
-OpenRouter call, and records one `LedgerEntry` per call."""
+OpenRouter call, and records one `LedgerEntry` per call.
+
+A scoped client may carry a deadline (`time.monotonic()` seconds): a tool's budget. Each call
+through it then waits at most what is left of that budget (the SDK's per-request `timeout`, never
+sent to the model), and a call after the deadline is refused before it starts (`DeadlinePassed`).
+A client without one adds no `timeout`."""
 
 import logging
 import math
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -15,6 +21,12 @@ from nackshop.contracts.ledger import Ledger, LedgerEntry
 from nackshop.contracts.llm import ChatClient
 
 log = logging.getLogger(__name__)
+
+_monotonic = time.monotonic  # module-level so tests can freeze it
+
+
+class DeadlinePassed(TimeoutError):
+    """A scoped client's deadline passed before a call could start; nothing was sent."""
 
 
 def openrouter_routing(settings: Settings) -> dict:
@@ -68,7 +80,8 @@ class _Chat:
 
 class MeteredChatClient:
     """A `ChatClient` that routes through `routing`, and records each call in `meter` and the
-    ledger. `scoped` makes a sibling with another `who` and `purpose` on the same meter."""
+    ledger. `scoped` makes a sibling with another `who` and `purpose` on the same meter, and
+    optionally a `deadline` (module docstring); a sibling never outlives its parent's deadline."""
 
     def __init__(
         self,
@@ -82,6 +95,7 @@ class MeteredChatClient:
         routing: dict | None,
         list_prices: Mapping[str, tuple[float, float]],
         clock: Callable[[], datetime] = _utc_now,
+        deadline: float | None = None,
     ):
         if provider == "openrouter" and not (
             isinstance(routing, dict) and routing.get("zdr") is True
@@ -96,9 +110,14 @@ class MeteredChatClient:
         self._routing = routing
         self._list_prices = list_prices
         self._clock = clock
+        self.deadline = deadline
         self.chat = _Chat(self)
 
-    def scoped(self, *, who: str, purpose: str) -> "MeteredChatClient":
+    def scoped(
+        self, *, who: str, purpose: str, deadline: float | None = None
+    ) -> "MeteredChatClient":
+        if deadline is None or (self.deadline is not None and self.deadline < deadline):
+            deadline = self.deadline
         return MeteredChatClient(
             self._inner,
             self._ledger,
@@ -109,9 +128,21 @@ class MeteredChatClient:
             routing=self._routing,
             list_prices=self._list_prices,
             clock=self._clock,
+            deadline=deadline,
         )
 
+    def remaining_s(self) -> float | None:
+        """Seconds left before the deadline (negative once it has passed); None without one."""
+        return None if self.deadline is None else self.deadline - _monotonic()
+
     def _create(self, kwargs: dict[str, Any]) -> ChatCompletion:
+        left = self.remaining_s()
+        if left is not None:
+            if left <= 0:
+                raise DeadlinePassed(f"the {self.who} deadline passed before the model call")
+            asked = kwargs.get("timeout")
+            numeric = isinstance(asked, int | float) and not isinstance(asked, bool)
+            kwargs = {**kwargs, "timeout": min(asked, left) if numeric else left}
         if self._routing is not None:
             extra_body = dict(kwargs.get("extra_body") or {})
             routing = dict(self._routing)

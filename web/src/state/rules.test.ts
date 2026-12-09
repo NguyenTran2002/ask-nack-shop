@@ -29,6 +29,16 @@ describe("rules", () => {
     expect(canCheckout(c)).toBe(true);
   });
 
+  test("canCheckout counts only a finished turn's products: a failed turn's cards never joined the conversation", () => {
+    const failed = play(reduce(initialConversation, { type: "send", turn: { id: "t1", kind: "text", text: "Q" } }), "t1",
+      [card("B1"), { type: "error", code: "internal", message: "x" }]);
+    expect(failed.turns[0].cards).toHaveLength(1);
+    expect(canCheckout(failed)).toBe(false);
+    const working = play(reduce(initialConversation, { type: "send", turn: { id: "t1", kind: "text", text: "Q" } }), "t1", [card("B1")]);
+    expect(canCheckout(working)).toBe(false);
+    expect(canCheckout(play(working, "t1", [{ type: "done", cost_usd: 0 }]))).toBe(true);
+  });
+
   test("partnersAction runs the first time, opens while the report is current, and runs again after a new typed question", () => {
     const report = partnersTurn().map((e) => e.event).find((e) => e.type === "partner_report")!;
     let c = typed(initialConversation, "t1");
@@ -83,5 +93,14 @@ describe("rules", () => {
     expect(lastTypedPhoto(c)).toEqual(photo);
     c = typed(c, "t2");
     expect(lastTypedPhoto(c)).toBeUndefined();
+  });
+
+  test("lastTypedPhoto skips a failed typed turn: Partners never re-sends a photo NACK didn't answer", () => {
+    const answered = { preview: "blob:1", data: "AA" };
+    const refused = { preview: "blob:2", data: "BB" };
+    let c = typed(initialConversation, "t1", "Q", answered);
+    c = play(reduce(c, { type: "send", turn: { id: "t2", kind: "text", text: "this?", photo: refused } }), "t2",
+      [{ type: "error", code: "bad_photo", message: "x" }]);
+    expect(lastTypedPhoto(c)).toEqual(answered);
   });
 });
