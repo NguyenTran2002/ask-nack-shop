@@ -3,7 +3,8 @@
 Status: exploration findings are ready for lead review. The 20-query primary sample and the
 successful 19-call supplemental run now cover all seven first-mission topics. Price/color
 filter discrepancies and image-test limitations are findings, not passing production guarantees.
-The profile and partner-record proposals are drafts; the five production entry points remain stubs.
+The profile and partner-record proposals are drafts. (Since then the five production entry points
+have been implemented and merged in PR #6; hosting the agent profile is the lead's deploy step.)
 
 The primary sample retains **20 distinct queries and 195 reviewed appearances** after removal
 of one duplicate metrics file. The supplemental run adds two new text query strings (`armchair`
@@ -249,7 +250,9 @@ may still be displayed with their original currency.
 `PartnerOffer` also has no explicit merchant-ID or offer-ID fields. Its `merchant` string and
 URL do not express the full original identifiers. Include a provenance/identity mapping proposal
 in the first mission's partner-record design so possible duplicates can be inspected without
-merging unrelated offers. No shared files were edited and no message has been sent to the lead.
+merging unrelated offers. No shared files were edited. This note went to the lead with PR #3;
+the answers are in `handoffs/2026-12-08-kevin-pr3.md`, and decision F37 later replaced its
+USD-only currency answer with marked approximate conversions.
 
 The next batch below completes requests for the remaining required example terms and adds toys,
 footwear and tools. Its previews have now been reviewed from Kevin's uploaded transcript.
@@ -271,9 +274,10 @@ Request times span December 8, 2026, 17:53:41 to 17:53:49 America/Chicago.
 | Nike Air Max | 0.246098 | 8 | `shopify-query-20261208T235348586111Z-metrics.json` |
 | DEWALT cordless drill | 0.276204 | 5 | `shopify-query-20261208T235349985562Z-metrics.json` |
 
-This brings measured coverage to ten distinct queries, including all six example terms required
-by the seat guide. It does not complete the 20+ query requirement or the grouping-quality
-evaluation. The preview findings below use the uploaded transcript, not seller counts alone.
+This brought measured coverage to ten distinct queries, including all six example terms required
+by the seat guide. Section 7's ten further queries then completed the 20-query primary sample
+(22 distinct text strings with the supplemental probes; Section 13). The preview findings below
+use the uploaded transcript, not seller counts alone.
 
 ### Observed currencies and inferred conditions
 

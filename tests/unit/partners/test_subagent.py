@@ -106,6 +106,24 @@ def run(replies, *, products=None, catalog=None, judge=None, image=None, history
     return report, llm, catalog, judge
 
 
+def test_exploration_prompt_follows_f38_and_the_lead_rulings():
+    # F38 and F43: the subagent chooses what to compare, so its prompt must widen the comparison
+    # to colour and fit-size variants exactly as the judge does, and nothing further.
+    from nackshop.partners.prompts import PARTNER_PROMPT
+
+    report, llm, _, _ = run([call(), final("p")])
+    assert llm.requests[0]["messages"][0]["content"] == PARTNER_PROMPT
+    text = " ".join(PARTNER_PROMPT.split())
+    assert "Colour and fit-size variants of one model count as the same product" in text
+    assert "a different capacity, amount, pack count, bundle, generation or kit does not" in text
+    assert "men's and women's (or boys' and girls') versions of a model" in text
+    assert "a Shopify-inferred condition is still condition evidence" in text
+    assert "never describe them as independently verified" in text
+    assert "counts as missing" not in text
+    assert "Different configurations are not the same item by default" not in text
+    assert report.records
+
+
 def test_protocol_preserves_records_history_and_supplied_client():
     history = [{"role": "system", "content": "UNTRUSTED-HISTORY"}]
     original = product()

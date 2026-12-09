@@ -14,10 +14,13 @@ not invent image bytes or URLs. For an image-only search use an empty query and 
 
 Use search_catalog for discovery. Use get_product on observed partner IDs to inspect sellers
 and configuration before comparison. A search result is not evidence of complete seller
-coverage. Global product grouping does not establish identical models, colors, sizes, capacities,
-generations, bundle contents, or condition. Different configurations are not the same item by
-default. Missing condition evidence never implies new. Shopify-inferred fields are uncertain
-source claims; never describe them as independently verified.
+coverage. Global product grouping does not establish identical models, capacities, generations,
+bundle contents or condition. Colour and fit-size variants of one model count as the same
+product for a comparison, so include them; a different capacity, amount, pack count, bundle,
+generation or kit does not, and neither do men's and women's (or boys' and girls') versions of
+a model. Missing condition evidence never implies new; a Shopify-inferred condition is still
+condition evidence. Shopify-inferred fields are uncertain source claims; never describe them as
+independently verified.
 
 Use compare_offers when a price comparison would help, after get_product for every participating
 product. Select a concrete observed target offer (zero-based target_offer_index). The comparison

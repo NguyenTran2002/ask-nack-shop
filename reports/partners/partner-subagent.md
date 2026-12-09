@@ -27,8 +27,11 @@ test, dependency, or frontend file was edited by Kevin. The lead's changes were 
    Limits and service failures still return the available report with an explanation.
 
 The exploration prompt is a written procedure. Its two synthetic examples illustrate only
-the final report format. Different colors, sizes, capacities, generations, bundles and other
-configurations do not default to the same product. Missing condition never defaults to new.
+the final report format. Since December 9 it follows F38 and the lead's rulings in F43: colour
+and fit-size variants of one model count as the same product, so the subagent includes them in a
+comparison; a different capacity, amount, pack count, bundle, generation or kit does not, nor do
+men's and women's (or boys' and girls') versions. Missing condition never defaults to new; a
+Shopify-inferred condition is still condition evidence, never described as verified.
 These semantic instructions need real-model evaluation; scripted tests do not establish
 classification accuracy. The shared `Listing` fields are unchanged: selected configuration
 evidence reaches the judge through the existing adapter's title/condition projection.
@@ -77,10 +80,11 @@ text still require live-model evaluation. No buyer fields are added to catalog o
 - `max_listings_per_call` bounds stored product groups, offer rows in each current model
   snapshot, and judge candidates (never above 50). Tool replies are receipts; the latest
   snapshot replaces previous product evidence instead of accumulating old offer payloads.
-- Additional local bounds are 128,000 serialized record bytes, 24,000 report characters,
-  8,192 tool-argument characters and 16,000 final-JSON characters. Oversized comparison
-  sections are omitted whole, so approximate statistics cannot survive without their FX
-  disclosure. These are implementation bounds, not newly claimed lead requirements.
+- Additional local bounds are 96,000 serialized record bytes, 16,000 report characters,
+  8,192 tool-argument characters and 16,000 final-JSON characters (F42, December 9: lowered
+  from 128,000 and 24,000 so five worst-case runs plus a full cart fit the 1 MiB signed
+  state). Oversized comparison sections are omitted whole, so approximate statistics cannot survive without their FX
+  disclosure. The limits and report format are logged as F42 (it settles the Section 14 item).
 - Catalog, model, FX and judge waiting is bounded by the remaining whole-run deadline using
   the public platform `run_bounded` helper. Late results are discarded, and no subsequent
   work starts after expiry. Python cannot cancel an already running synchronous request:
@@ -119,11 +123,11 @@ the main-branch sync. Newer full-project results are in [store-price-stats.md](s
 
 ## Remaining work
 
-The store `price_stats` wrapper is now implemented; its newer validation and full seat progress
-are in [store-price-stats.md](store-price-stats.md). Complete real-model comparability spot checks,
-partner behavior probes, and few-shot versus zero-shot measurements on separate synthetic
-evaluation cases; no improvement from these report examples is claimed yet. A real end-to-end
-smoke test requires the hosted agent profile and configured metered model access. Passing
-offline tests establishes interface/protocol behavior, not live quality or readiness of every
-seat. This submission covers the implementation milestone and defers real-model evaluation;
-the lead's evaluation requirements remain outstanding.
+Updated December 9, 2026. Done since: the store `price_stats` wrapper
+([store-price-stats.md](store-price-stats.md)); the comparables judge's real-model label check
+and few-shot comparison ([judge-label-eval.md](judge-label-eval.md)); the partner probes that
+need no live partner search ([partner-probes.md](partner-probes.md)); the limits and report
+format decision (F42). Still open: a real end-to-end partner smoke and the live half of the
+probes, which need the hosted agent profile (the lead's deploy); and a few-shot vs zero-shot
+measurement of this subagent's report-format examples (7.6), which no run has made yet. Passing
+offline tests establishes protocol behaviour, not live quality.

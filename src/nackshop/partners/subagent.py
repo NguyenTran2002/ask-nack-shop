@@ -24,8 +24,13 @@ from nackshop.pricing.stats import compute_price_stats
 
 _clock = time.monotonic
 _FX_CLIENT = FrankfurterClient()  # Lazy, thread-safe reference-rate cache; no import-time HTTP.
-_MAX_RECORD_BYTES = 128_000
-_MAX_REPORT_CHARS = 24_000
+# Report bounds (F42): five runs at both bounds plus a full cart stay inside the signed state's
+# 1 MiB (F33's 5 runs, F36's `max_state_bytes`) with mostly-ASCII text, with room to spare, and
+# still fit with 3-byte (CJK) text; the text bound counts characters, the state limit bytes, so
+# 4-byte text could pass it (then `partner_limit`). At 128 KB and 24k characters, five worst-case
+# reports with a full cart signed to about 1.04 MB. A typical report is far below either bound.
+_MAX_RECORD_BYTES = 96_000
+_MAX_REPORT_CHARS = 16_000
 # A number followed by one of these is a quantity or size ("1 TB", "42 piece"), not a house
 # number. Only multi-letter units and counts that don't double as street names or letters: never
 # "W", "K", "M", "Bay", "Port", "Car", "Seat" ("100 W Madison Street", "12 Bay Road").

@@ -322,6 +322,53 @@ def test_the_prompt_counts_colour_and_size_variants_as_the_same_product():
     assert "Different colors, sizes, capacities" not in text  # the old default is gone
 
 
+def test_the_prompt_says_how_to_label_the_target_among_the_candidates():
+    # F43: price_stats and the partner comparison send the target as a candidate; without this
+    # rule the real judge labelled it unclear in about half the calls. The target follows the
+    # same condition rules as any candidate: a renewed store target is same_used (F38).
+    from nackshop.pricing.judge import JUDGE_PROMPT, JUDGE_TARGET_RULE
+
+    text = " ".join(JUDGE_PROMPT.split())
+    assert JUDGE_PROMPT.endswith(JUDGE_TARGET_RULE)
+    assert "When the target is among the candidates" in text
+    assert "label it like any candidate, by the same rules" in text
+    assert (
+        "a store target is same_new unless its title says used, refurbished, renewed or "
+        "open-box (then same_used)" in text
+    )
+    assert "a partner target is same_new, same_used or unclear by its condition evidence" in text
+    assert "a store target is same_new;" not in text  # the unconditional first wording is gone
+
+
+def test_the_prompt_makes_gendered_versions_different_products():
+    # F43, amending F38 (the lead's ruling): men's and women's (and boys' and girls') versions
+    # of one model are different products, not size variants.
+    from nackshop.pricing.judge import JUDGE_PROMPT
+
+    text = " ".join(JUDGE_PROMPT.split())
+    assert "Nor do men's and women's versions of one model (likewise boys' and girls')" in text
+    assert "so they are different products, not size variants" in text
+
+
+def test_the_prompt_counts_a_shopify_inferred_condition_as_condition_evidence():
+    # F43, amending F38 (the lead's ruling, which replaced "treat it as missing"): production
+    # marks every known Shopify condition as inferred, so an inferred condition must still count;
+    # only an offer with no condition at all is unclear, and inferred is never called verified.
+    from nackshop.pricing.judge import JUDGE_PROMPT
+
+    text = " ".join(JUDGE_PROMPT.split())
+    assert "A condition marked Shopify-inferred is still condition evidence" in text
+    assert "an inferred new offer can be same_new and an inferred used offer same_used" in text
+    assert "never call it verified" in text
+    assert "with no condition evidence at all, stated or inferred, is unclear, never new" in text
+    assert (
+        "a partner offer whose condition_hint (stated or Shopify-inferred) or title says new"
+        in text
+    )
+    assert "do not describe Shopify-inferred information as verified fact" in text
+    assert "treat it as missing" not in text  # the reversed ruling is gone
+
+
 # --- run_judge: bounded, and honest about a failed call ----------------------------------------
 
 

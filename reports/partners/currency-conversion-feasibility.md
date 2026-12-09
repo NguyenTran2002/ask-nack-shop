@@ -1,169 +1,132 @@
-# Free reference-rate conversion: feasibility check
+# Reference-rate conversion for partner price comparisons
 
-Status: Frankfurter conversion is implemented and wired into the partner comparison loop.
-All five Kevin entry points are implemented and checked offline; see
-[store-price-stats.md](store-price-stats.md) for current validation and remaining live checks.
-The original feasibility probe was checked December 8, 2026, at 20:51 America/Chicago
-(December 9, 02:51 UTC). The results below describe that probe, not new live calls.
+Status (December 9, 2026): conversion is decided (F37), implemented and wired into the partner
+comparison loop, with the follow-ups of `b64746e`. A live check of the production fetch on
+December 9 returned every currency we need (below). The original feasibility probe of December 8
+is kept further down as history. Current validation for the whole seat is in
+[store-price-stats.md](store-price-stats.md) and [judge-label-eval.md](judge-label-eval.md).
 
-## Updated instruction
+## The decision (F37)
 
-Kevin relayed the lead's newer direction: first try an open/free source to convert foreign
-currency offers to USD for comparison. If a reliable conversion is unavailable, use only native
-USD offers for the judge/statistics, retain other currencies for display, and report exclusions.
-Kevin then explicitly selected Frankfurter and requested the conversion component. These session
-instructions supersede the unconditional USD-only policy in `handoffs/2026-12-08-kevin-pr3.md`.
-Shared contracts and existing entry-point signatures remain unchanged.
+On December 9 the lead chose currency conversion over USD-only statistics (decision F37 in
+`ARCHITECTURE.md`). It amends the published handoff `handoffs/2026-12-08-kevin-pr3.md`, which had
+said other-currency offers are "never converted". What F37 guarantees:
 
-## Implemented component and usage
+- **The merchant's own price comes first, everywhere.** A converted figure is never stated on its
+  own, only after the merchant's quote and as an approximation:
+  `EUR 30.00 (≈USD 33.33 at the Frankfurter reference rate of 2026-12-08)`.
+- **Code writes every converted figure with the mark `≈USD`** (`fx.approx_usd`, to the cent, half
+  up). The agent's number checks take marked figures out of the exact evidence
+  (`fx.split_approximate`) and accept one in an answer only when an approximation word or sign
+  directly precedes it ("about $33.33", "≈ USD 33.33", "~$33"; also "approximately", "approx.",
+  "roughly", "around"), matched at its written precision.
+- **A statistic over any converted offer opens with "Approximate USD comparison"** and says how
+  many of its offers were converted, with the rate dates. Converted offers may count toward the
+  three-comparable minimum because the line says so; excluded offers keep their explicit count.
+- **Credited as "Frankfurter reference rates"**, never as one central bank: Frankfurter v2's
+  default feed blends rates from many central banks and official sources. An ECB-only feed would
+  drop 8 of the 14 non-USD currencies seen in the Shopify exploration.
+- **No rate values or retrieval timestamps in report text**: their digits would vouch for
+  unrelated figures in the main agent's number checks. The prepared entries keep them.
+- Partner records and the UI keep native currencies; the cart still prices a partner product at
+  its lowest new USD offer.
 
-- `src/nackshop/partners/fx.py`: `FrankfurterClient`, immutable rate provenance and snapshot views.
-- `src/nackshop/partners/pricing.py`: `prepare_partner_listings`, normalized Listings, original
-  price/conversion provenance, exclusions and deterministic report disclosure.
-- `tests/unit/partners/test_fx.py`: 42 synthetic HTTP/cache/validation cases.
-- `tests/unit/partners/test_pricing.py`: 17 conversion, fallback, statistics and report cases.
-- `src/nackshop/pricing/stats.py`: docstring updated to identify the USD adapter; arithmetic and
-  public signature unchanged.
+## Implemented component
+
+- `src/nackshop/partners/fx.py`: `FrankfurterClient` (one USD-base table, cached), `FxRate`,
+  `FxSnapshot`, and the `≈USD` helpers `approx_usd` and `split_approximate`.
+- `src/nackshop/partners/pricing.py`: `prepare_partner_listings` (USD `Listing`s for the judge
+  and statistics, original quotes kept, exclusions counted), `merchant_price`, `converted_note`
+  and the deterministic disclosure `describe_fx`.
+- `src/nackshop/partners/reporting.py`: the code-written statistic lines and retained-offer
+  lines of a partner report.
+- Tests (synthetic `MockTransport` bodies only): `tests/unit/partners/test_fx.py` (48 cases) and
+  `tests/unit/partners/test_pricing.py` (21 cases).
 
 ```python
 from nackshop.partners.fx import FrankfurterClient
 from nackshop.partners.pricing import prepare_partner_listings
 
-fx = FrankfurterClient()  # Reuse the instance to reuse its in-memory cache.
+fx = FrankfurterClient()  # reuse one instance: it holds the day's table
 prepared = prepare_partner_listings(products, fx)  # products: list[PartnerProduct]
-candidates = prepared.listings  # All amounts are now USD; original products are unchanged.
-fx_note = prepared.describe_fx()  # Preserve this disclosure in PartnerReport.text.
+candidates = prepared.listings  # USD amounts; the original products are unchanged
+fx_note = prepared.describe_fx()  # deterministic disclosure for PartnerReport.text
 ```
 
-Pass these candidates through the comparables judge before computing statistics. Its 50-candidate
-limit still applies; the subagent owns total run limits and target selection.
-The adapter's counts refer to prepared/excluded offer records, before comparability checks and
-deduplication, and must not be presented as the final `PriceStats.count`.
+The adapter's counts refer to prepared and excluded offer records, before comparability checks
+and deduplication; they are never the final `PriceStats.count`. `fx=None` selects native-USD-only
+mode.
 
-The client fetches one complete USD-base rate table rather than a query for each offer. This
-avoids an unsupported currency invalidating an otherwise supported filtered request. A requested
-currency missing from that table is excluded individually. It makes no request for USD-only or
-empty input, sends no shopper data, and follows no redirects or automatic retries.
+## Fetch, cache and failure behaviour (current defaults)
 
-Defaults are configurable: a 1-hour success cache, a 60-second failure cache, a maximum reference
-date age of 3 UTC calendar days, and an httpx timeout of 5 seconds per HTTP operation. Failed
-refreshes never silently reuse expired successes. Cached rows are checked for age on every use;
-future dates, duplicate rate rows, wrong bases, nonfinite or nonpositive rates are rejected.
-Concurrent callers share the cache under a lock. The HTTP timeout is not a whole partner-run
-deadline; the implemented subagent separately enforces the whole-run deadline.
+| Setting | Default | Why |
+| --- | --- | --- |
+| Request | one `GET https://api.frankfurter.dev/v2/rates?base=USD`, the full table | one unsupported currency can't fail a filtered request; no shopper data, key, redirect or retry |
+| Time bound | 3 s over the whole request (DNS, connect, headers and body), a hard wait on a worker of its own; httpx also gets 3 s per operation | fits inside one tool call's 15 s (F33, F39) |
+| Size cap | 512 KB body (`MAX_RESPONSE_BYTES`) | a full table is a few tens of KB |
+| Success cache | per UTC day: a table serves the rest of its UTC day, at most 24 h (`cache_ttl_s` 86,400) | the rates are daily reference rates |
+| Failure cache | 60 s | a failing service isn't hammered |
+| Freshness gate | a rate dated more than 3 UTC calendar days back is refused (`stale_rate`); a future date too | allows weekends; an old observation never passes as current |
+| Concurrency | one refresh at a time, outside the lock; other callers wait at most the timeout plus 1 s, then fail closed | no caller blocks on the network under the lock |
 
-`PartnerOffer.price` must already be in major currency units. The Shopify client owns
-minor-unit normalization. JPY/JOD tests verify that the adapter does not divide a normalized
-amount by 100 again; raw Shopify payload parsing is covered separately by the client's tests.
-Conversion uses Decimal; the shared Listing stores its existing float field. Values that cannot
-be represented as a positive finite float are excluded, and intermediate prices are not rounded
-to cents before statistics. Original amounts, currencies, rates, rate dates, retrieval times and
-source URLs remain available in the returned entries. Passing `fx=None` explicitly selects
-native-USD-only mode.
+Expired data is cleared before a refresh, so a failed refresh never reuses old rates. Duplicate
+rows, wrong bases, nonfinite or nonpositive rates and malformed dates are rejected per currency.
+On any failure the comparison falls back to native USD offers and states how many offers were
+excluded and why. Conversion uses `Decimal` (`usd = amount / units_per_usd`); the shared
+`Listing` stores a float, unrounded, and code rounds only for display. `PartnerOffer.price` is
+already in major units: the Shopify client normalizes minor units by the currency's exponent
+(JPY none, JOD three), and the adapter never divides again.
 
-Local listing IDs are deterministic hashes of product ID, merchant, URL, currency and condition.
-They are not Shopify lookup IDs. Identical records keep the same ID and cannot inflate the
-existing statistics; conflicting prices for one identity trigger its existing refusal. This is
-not entity resolution across different URLs or product groups.
+Local listing IDs are deterministic hashes of product ID, merchant, URL, currency and condition,
+not Shopify lookup IDs, so identical records can't inflate a statistic and conflicting prices for
+one identity trigger its refusal. This is not entity resolution across URLs or product groups.
 
-Historical validation at the conversion-component milestone: `make lint test` passed
-(1301 passed, 78 skipped, 0 failed). The 59 new tests use only
-synthetic MockTransport responses, including the connection from converted Listings to the real
-statistics function and from FX disclosure to the real main-agent report serializer. The usual
-offline test subprocess removes inherited proxy variables to avoid the environment's optional
-SOCKS dependency issue; project network guards remain enabled. No dependencies were added and
-no live API/model request was made while implementing or testing the component.
+## Live check of the production fetch (December 9, 2026)
 
-## Sources and measured results
+One call through the production `FrankfurterClient` at 08:42 UTC (02:42 Chicago), asking for the
+14 non-USD currencies the exploration saw (AUD, BDT, BND, CAD, DOP, EUR, GBP, GEL, INR, JOD, KES,
+THB, TZS, UYU): the full table arrived in 0.14 s with 189 currencies; all 14 came back valid,
+every one dated 2026-12-09, none unavailable; a second request in the same process was served
+from the cache with no network call. This confirms the v2 endpoint shape the rewritten `fx.py`
+expects (review Minor 16). It is one observation, not a statement about availability over time.
+No rate values are recorded here.
 
-Two bounded, unauthenticated GET requests were made from the project environment. No Shopify
-requests, shopper data, model calls, API keys, or paid services were involved.
+## History: the feasibility probe of December 8
 
-The existing exploration report on `kevin/partners` identified these 14 non-USD currencies:
-AUD, BDT, BND, CAD, DOP, EUR, GBP, GEL, INR, JOD, KES, THB, TZS, UYU.
+Two bounded, unauthenticated GET requests on December 8, 2026, at 20:51 Chicago (December 9,
+02:51 UTC). No Shopify requests, shopper data, model calls, API keys or paid services.
 
 | Source | Access and update model | Actual response |
 | --- | --- | --- |
 | [Frankfurter v2](https://frankfurter.dev/) | Free, keyless, open-source API; reference rates updated as official sources publish, not tick-level market quotes | HTTP 200; all 14 requested currencies present; all rates positive and finite, base USD; 8 rows dated December 8 and 6 dated December 9, 2026, in the API's calendar-date convention |
 | [ExchangeRate-API open endpoint](https://www.exchangerate-api.com/docs/free) | Free and keyless; daily updates; attribution required on pages using the rates; caching allowed, redistribution restricted | HTTP 200; success, base USD; 166 currency entries, including all 14 needed; last update December 9 at 00:02:32 UTC, about 2.82 hours before validation |
 
-The rates are suitable candidates for an explicitly labelled reference-price comparison.
-This small probe establishes reachability, response shape, coverage and reported freshness at
-one point in time, not ongoing availability or independent accuracy of the rate values.
-
-Frankfurter is the preferred candidate because it is free, keyless and open source, and this
-probe covered every observed currency. Its [methodology](https://frankfurter.dev/methodology/)
-uses blended official-source reference rates; individual contributors may have different ages
-and rates can be revised. Its [license page](https://frankfurter.dev/license/) distinguishes
-the MIT software license from underlying data-provider terms. Preserve source attribution and
-the exact rate/date used; do not describe the output as an official transaction quote.
-
-ExchangeRate-API is an alternative, not an automatically configured backup. Its
-[terms](https://www.exchangerate-api.com/terms) and documentation require attribution for the
-open endpoint and prohibit republishing a rates API. Any use in the app must include the
-required attribution; the probe does not add that UI or enable this provider in production.
-
-## Reproduce the requests
+Frankfurter was preferred: free, keyless, open source, and it covered every observed currency.
+Its [methodology](https://frankfurter.dev/methodology/) blends official-source reference rates
+whose contributors may have different ages, and rates can be revised; its
+[license page](https://frankfurter.dev/license/) separates the MIT software license from the data
+providers' terms. So the app credits the source and the rate date, and never presents a figure as
+a transaction quote. ExchangeRate-API stays an unused alternative: its
+[terms](https://www.exchangerate-api.com/terms) require attribution and forbid republishing a
+rates API.
 
 ```bash
 curl --fail --silent --show-error --connect-timeout 10 --max-time 20 \
   'https://api.frankfurter.dev/v2/rates?base=USD&quotes=AUD,BDT,BND,CAD,DOP,EUR,GBP,GEL,INR,JOD,KES,THB,TZS,UYU&expand=providers'
-
-curl --fail --silent --show-error --connect-timeout 10 --max-time 20 \
-  'https://open.er-api.com/v6/latest/USD'
 ```
 
-The locally retained, git-ignored checks and timestamps are in
-`data/partners/fx-feasibility-20261209T025153Z.json`. That summary has no raw rate table or merchant
-records. Raw probe bodies are temporary local files, not committed fixtures or deliverables.
+The probe's local, git-ignored summary (no raw rate table, no merchant records) is
+`data/partners/fx-feasibility-20261209T025153Z.json`.
 
-## Integration boundary
+## Boundaries that still hold
 
-1. Keep each `PartnerOffer.price` and `PartnerOffer.currency` as the merchant's original quote.
-   Normalize Shopify minor units using the currency's exponent, not a blanket division by 100.
-2. Fetch/cache one USD-base reference-rate table and select the currencies actually needed.
-   One snapshot serves a comparison run; do not fetch once per merchant offer or send shopper
+1. Each `PartnerOffer.price` and `currency` stays the merchant's original quote.
+2. One table per UTC day serves every comparison; never one request per offer; never shopper
    details to the FX API.
-3. For a USD-base response, `rate[C]` means units of currency C per USD. Compute
-   `usd_amount = original_major_amount / rate[C]`, using decimal arithmetic. Native USD stays
-   unchanged. For example, a synthetic rate of 2 C per USD makes 100 C equal 50 USD, not 200 USD.
-   Round for presentation, preserving sufficient precision for the statistics.
-4. Construct `Listing` objects with the normalized USD amounts only after validating each rate.
-   Retain original amount, currency, rate, rate date, source and retrieval time internally.
-   Existing `Listing` and `PriceStats` signatures need not change for the arithmetic, but the
-   caller must enforce the USD boundary because those models cannot validate currency.
-5. Explain approximate USD conversions and their rate dates in deterministic report text.
-   `PartnerReport.text` is retained by the main agent's existing `compact_report` and number
-   evidence; synthetic integration tests now verify that this disclosure survives the existing
-   serializer. The implemented subagent appends it to comparison reports. Original offer records
-   continue to drive the partner panel. Do not relabel converted values as merchant USD quotes.
-6. Keep product identity, model/variant, condition, bundle and listing-year checks. Currency
-   conversion alone does not make two offers comparable or include shipping, tax and payment fees.
-
-The current card/cart helper selects native new USD offers. This investigation concerns reference
-comparisons, not changing cart pricing or checkout behavior; those remain outside this change.
-
-## Fallback behavior and integration status
-
-- Missing/unsupported currency, timeout, HTTP error, invalid/zero/nonfinite rate, wrong base or
-  unusable date: keep the original offer for display, exclude it from USD comparison and count it.
-  If FX fails for the entire run, statistics use only native USD offers.
-- The configurable freshness gate defaults to a reference date no older than three UTC calendar
-  days, allowing ordinary weekends; older dates fall back rather than being silently treated as
-  current. This is an implementation default, not a service guarantee or a lead-set requirement.
-  A fetched timestamp does not make an old source observation fresh.
-- Label outputs as approximate USD equivalents using the latest available reference rates.
-  If the requirement means second-by-second live market rates, neither tested source establishes
-  that requirement and the USD-only fallback remains appropriate.
-- Tests use synthetic HTTP responses and cover direction, normalized JPY/JOD major units,
-  native USD identity, cache/freshness, partial coverage, failures, retained original quotes,
-  exclusion counts, and the existing minimum of three comparable retained listings. Raw Shopify
-  minor-unit parsing and judge/subagent integration have their own synthetic unit checks.
-
-The conversion component and partner-loop integration are complete offline. The loop calls the
-adapter, judges the resulting candidates and preserves the deterministic disclosure in its
-report. Real-model evaluation is deferred for this implementation submission, and a hosted
-agent profile is still required for a production catalog smoke test. The earlier reference-rate
-probe does not establish current service availability or live end-to-end comparison quality.
-The exploration deliverables remain on `kevin/partners` / PR #3, not this independent branch.
-Shared contracts remain unchanged.
+3. A USD-base rate means units of currency C per USD, so `usd = original / rate[C]` (a synthetic
+   rate of 2 C per USD makes 100 C equal 50 USD, not 200).
+4. Conversion alone never makes two offers comparable: identity, model, variant, condition,
+   bundle and listing-year checks still apply, and shipping, tax and payment fees are not added.
+5. A converted figure is a reference comparison, never a checkout price or a merchant's USD price.
+   If second-by-second market rates were ever required, neither tested source provides them and
+   the USD-only fallback is the answer.
