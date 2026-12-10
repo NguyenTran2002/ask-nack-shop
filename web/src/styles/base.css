@@ -29,3 +29,9 @@ ol, ul { list-style: none; }
 .stage[data-stage="start"] .top { opacity: 0; pointer-events: none; }
 .stage[data-stage="clearing"] .top { opacity: 0; }
 .stage[data-stage="receipt"] .top, .stage[data-stage="returning"] .top { display: none; }
+
+/* The verdigris dot after the wordmark (BrandDot.tsx), wherever it is set: the header, the Start page, the receipt. It
+   takes the place and size of Shippori Mincho's own full stop at weight 600 (ink 0.128 em round, 0.07 em after the w,
+   its foot 0.015 em under the baseline), so it scales with each wordmark's font size and soaks in with the word. */
+.brand-dot { display: inline-block; width: .128em; height: .128em; margin-left: .07em; vertical-align: -.015em;
+  border-radius: 50%; background: var(--accent); }

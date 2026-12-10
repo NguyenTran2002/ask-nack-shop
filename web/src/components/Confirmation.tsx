@@ -11,6 +11,7 @@ import { formatMoney, linePrice, lineSource } from "../format";
 import { Paper } from "../paper/Paper";
 import { formatOrderDate, type Order } from "../state/order";
 import "../styles/confirmation.css";
+import { BrandDot } from "./BrandDot";
 
 export interface ConfirmationProps { order: Order; leaving: boolean; onContinue: () => void }
 
@@ -27,7 +28,7 @@ export function Confirmation({ order, leaving, onContinue }: ConfirmationProps) 
       <div className="rc-wrap">
         <Paper seed={RECEIPT_SEED} large className="rc">
           <div className="rc-in">
-            <p className="rc-brand">Flow</p>
+            <p className="rc-brand">Flow<BrandDot /></p>
             <h2 className="rc-title" tabIndex={-1} ref={heading}>Order placed</h2>
             <p className="rc-thanks">Thank you for shopping with Flow.</p>
             <dl className="rc-meta">

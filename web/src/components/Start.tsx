@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Paper } from "../paper/Paper";
 import type { Example } from "../state/examples";
 import "../styles/start.css";
+import { BrandDot } from "./BrandDot";
 
 export interface StartProps { examples: Example[]; onExample: (ex: Example) => void }
 
@@ -14,7 +15,7 @@ const slipSeed = (i: number) => 17 + i * 37;
 export function Start({ examples, onExample }: StartProps) {
   return (
     <section className="start" aria-label="Start a conversation">
-      <h1 className="start-word">Flow</h1>
+      <h1 className="start-word" aria-label="Flow">Flow<BrandDot /></h1>
       <p className="start-tag">The store where you simply ask</p>
       <p className="start-hint">Ask NACK about anything we sell. A photo works too.</p>
       <ul className="examples">
