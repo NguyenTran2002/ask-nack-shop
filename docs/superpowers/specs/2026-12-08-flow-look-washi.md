@@ -164,12 +164,16 @@ One column, 680 px wide. The composer at the bottom has the photo icon, the inpu
 Sheets are 440 px and come in from the right while the thread slides left. Below 1180 px the sheet overlays
 the thread instead. Nothing in the UI shows cost, Amazon, or orange and navy.
 
-The product detail view (December 9) is one large deckled sheet, 880 px wide (the window less 64 px at most),
-centred over the veil: a 296 px photo on a white mount tipped -0.8°, beside the brand (small capitals, ink3),
-the title (Mincho 600, 24 px; 21 px past 90 characters), the rating, the price (Mincho 600, 30 px) and the facts
-between hairlines (labels ink3, 13.5 px sans; a fact's note under it in 12 px ink3). Under them, the bullets
-(verdigris drops) beside the details, then the description at a 720 px measure; section heads Mincho 600 17 px;
-folds are verdigris underlined text. Under 980 px the sections stack; on a phone the sheet fills the window. The
+The product detail view (December 9) is one large deckled sheet, 920 px wide (the window if narrower), hung from
+a fixed top margin, centred over the veil. One grid: a 300 px photo on a white mount tipped -0.8° (pinned while
+the words scroll; in a window under 600 px tall it scrolls with them), a 52 px gap, then the reading column: the
+category trail (13 px ink3), the title (Mincho 600, 23 px; a long one split at a comma, spaced bar or parenthesis,
+the rest under it in 14 px ink2), a meta line (brand, rating, ages; 13 px), the price (Mincho 600, 30 px), then the
+source as a verdigris stamp tipped -1.5°. Below a hairline: About, Details and Description in one column, heads
+Mincho 600 17 px; folds are verdigris underlined text. A listing's lead-ins are medium weight; shouted text is
+smaller and tracked, never re-cased (no `text-transform` or small caps). A chosen offer gets a verdigris stroke in
+the margin. Under 980 px the photo column narrows to 34%; on a phone the grid stacks and the sheet fills the window.
+The
 shopper's prints: in the question slip up to 184 px on the long side, tipped -1.6°; in the composer a 76 px print
 rising above the strip, tipped -3°. Shadows on prints are filter drop-shadows, so a press's tone keeps them.
 

@@ -219,27 +219,34 @@ partner group or one of its offers. It is a large deckled washi sheet over a vei
 paper (a modal dialog, labelled by the product's title; focus moves to the title and back to what
 opened it; Escape, Close and a click on the veil close it, and Escape never also closes the side
 sheet; Tab stays inside; the page behind is inert and the thread doesn't scroll). It drifts in and
-settles; it lifts away. 880 px wide on a laptop, the full window on a phone.
+settles; it lifts away. 920 px wide on a laptop, the full window on a phone.
 - **A store product** (`GET /api/products/{catalog}/{product_id}`, Section 7): what its card says
-  shows at once (photo, title, price); the rest soaks in. The photo large on a white mount beside
-  the brand, the title, the rating and its count (2023: "4.8 out of 5 · 90,121 ratings", never
-  reviews), the price, and a short list of facts: category path, ages, the colors a model judged
-  ("judged by a model from the photo", the note that left the tags), and the **source**: "2020
-  catalog" or "2023 range", "Listed in 2020" or "2023" under it (the year that left the tags).
+  shows at once (photo, title, price); the rest soaks in. One grid (F76): the photo large on a
+  white mount at the left, pinned beside the words as they scroll (in a window under 600 px tall
+  it scrolls with them), its caption the colors a model judged ("judged by a model from the
+  photo", the note that left the tags). At the right, in order: the category trail, the title (a
+  long one split at a comma, spaced bar or parenthesis, the rest under it), a meta line (brand,
+  the rating and its count (2023: "4.8 out of 5 · 90,121 ratings", never reviews), ages), the
+  price, and the **source** stamped under it: "2020 catalog" or "2023 range", "Listed in 2020" or
+  "2023" beside it (the year that left the tags).
   A product branded "Amazon" gets no exemption: its title and brand stay as written (F41), but
   sentences such as "An Amazon brand" or "the Amazon Renewed Guarantee" are dropped.
-  Then the listing's bullets and details side by side and its description across under them, each
-  folded when long ("Show all 8 points", "Show all 12 details", "Read more"). The API drops the
+  Then the listing's bullets ("About this item"), details and description, one under another in
+  the reading column, each folded when long ("Show all 8 points", "Show all 12 details", "Read
+  more"). The view never changes a listing's characters, only how they look (F76: only decorative
+  marks before a bullet and the 【】 around a lead are dropped; shouted text is set smaller, never
+  re-cased). The API drops the
   source store's apparatus (URLs, its own codes and sales ranks, shipping notes, sentences that
   sell through Amazon) and never adds the word Amazon; a product's own title and brand stay as
   written (F41). No link to an original listing.
 - **A partner product**: from the report the page holds: photo, title, "7 offers from 7
   merchants", "from $13.99" (the price its tag shows: the cheapest new offer in dollars), every
   offer cheapest first, dollars first (merchant linking to its own store in a new
-  tab, price, and what Shopify inferred as plain facts: "Condition: new (inferred by Shopify)",
-  "Age range: Level 2 (3m+, Medium Flow) (inferred by Shopify)"), the offer clicked in the sheet
-  washed in the accent, and the source "Shopify catalog". Answers no longer mention inference, so
-  this and the sheet's labels are where it shows. A partner tag whose report the page no longer
+  tab, price, and only what sets that offer apart, as plain facts: "Age range: Level 2 (3m+,
+  Medium Flow) (inferred by Shopify)"). A fact every offer shares is said once, under Details:
+  "Condition: New", noted "all 7 offers, inferred by Shopify". The offer clicked in the sheet gets
+  a short verdigris stroke in the margin, not a wash. The source is "Shopify catalog". Answers no
+  longer mention inference, so this and the sheet's labels are where it shows. A partner tag whose report the page no longer
   holds shows what its card carries.
 - **The shopper's photo**, full size, captioned "Your photo".
 The scripted demo opens its products offline from details the API's own builder made from the
