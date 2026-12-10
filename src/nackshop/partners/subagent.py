@@ -12,7 +12,11 @@ How a run ends (F83, F85): the model's final JSON selects the listings the repor
 reply that can't be used (or no final reply) gets one repair turn asking for only the JSON; if
 that fails too, the report keeps the products the model read in detail, and if it read none, no
 listings, with a note that the search couldn't finish. Unrelated search hits never reach the
-shopper as a fallback."""
+shopper as a fallback.
+
+The model's sentence (F91): when the filter refuses the final reply's text, one text repair names
+the refused words and asks for the sentence again; it is a model step under `max_steps`, inside
+the run's time bound. If the rewrite fails too, the fixed sentence stands."""
 
 import json
 import logging
@@ -44,9 +48,15 @@ from nackshop.partners.prompts import (
     PARTNER_PROMPT,
     SHOWN_PER_SEARCH,
     repair_text,
+    text_repair_text,
     tool_specs,
 )
-from nackshop.partners.reporting import FALLBACK_TEXT, Comparison, qualitative_text
+from nackshop.partners.reporting import (
+    FALLBACK_TEXT,
+    Comparison,
+    qualitative_text,
+    refused_words,
+)
 from nackshop.pricing.judge import run_judge
 from nackshop.pricing.stats import compute_price_stats
 
@@ -262,6 +272,8 @@ class _Run:
         self.call_ids: set[str] = set()
         self.understood = question.strip()[:1000] or "Products resembling the supplied photo"
         self.prose = FALLBACK_TEXT
+        self.final_reply: str | None = None  # the final reply the selection came from
+        self.refused: list[str] = []  # the words that made the filter refuse its text (F91)
         self.selected: list[str] | None = None
         self.chose_none = False  # the final reply's partner_ids was an empty list
         self.unusable: tuple[str | None, str] | None = None  # the reply to repair, and why
@@ -293,7 +305,7 @@ class _Run:
 
     def show(self, product: PartnerProduct):
         """Marks a product as shown to the model: its ID becomes selectable and its title a
-        source of model identifiers (F49)."""
+        source of the numbers the model's text may copy (F49, F88)."""
         self.shown.add(product.partner_id)
         self.titles.add(product.title[:1000])
 
@@ -633,10 +645,12 @@ class _Run:
             self.note("Unrecognized or no-longer-available product references were omitted.")
         # A model-written request summary is not another route for invented prices into the
         # signed report. Numeric/financial summaries fall back to the original shopper text.
-        # Model numbers copied from an observed product title may stay.
+        # Numbers copied from an observed product title may stay (F49, F88).
         if qualitative_text(understood, self.titles) == understood.strip():
             self.understood = understood.strip()
         self.prose = qualitative_text(prose, self.titles)
+        self.final_reply = content
+        self.refused = refused_words(prose, self.titles) if self.prose == FALLBACK_TEXT else []
 
     def report_ids(self) -> list[str]:
         """The report's products (F83): the model's selection; without one, the products it read
@@ -715,25 +729,39 @@ class _Run:
             catalog_calls=self.catalog_calls,
         )
 
-    def _ask(self, *, wrap_up: bool = False, repair: str | None = None):
+    def _ask(
+        self,
+        *,
+        wrap_up: bool = False,
+        repair: str | None = None,
+        rewrite: list[str] | None = None,
+    ):
         """One model step on the current snapshot: the reply's message, or None (with a note)
         when the reply is not a complete usable response. The wrap-up and repair steps offer no
         tools: they stay declared, because the transcript holds tool calls, but `tool_choice` is
         "none". A repair turn (F85) sends the unusable reply back with the reason and asks for
-        only the final JSON; it is not counted against `max_steps`."""
+        only the final JSON; it is not counted against `max_steps`. A text repair (F91,
+        `rewrite`: the refused words) sends the final reply back with those words and asks for
+        the sentence again; it is a model step like any other, and it adds no note."""
         if repair is None:
             self.steps += 1
         snapshot = self.snapshot()
         if wrap_up:
             snapshot["wrap_up"] = True
         tail = []
-        if repair is not None:
-            content = self.unusable[0] if self.unusable else None
+        if repair is not None or rewrite is not None:
+            content = self.unusable[0] if repair is not None and self.unusable else None
+            content = self.final_reply if rewrite is not None else content
             if content:
                 tail.append({"role": "assistant", "content": content[:16_000]})
             # No tools remain: the snapshot says so too (review Minor 5).
             snapshot.update(wrap_up=True, remaining_model_steps=0, remaining_catalog_calls=0)
-            snapshot["repair"] = repair_text(repair)
+            if repair is not None:
+                snapshot["repair"] = repair_text(repair)
+            else:
+                # Only the text is asked for: no reminder of the three-key JSON (review M4).
+                snapshot.pop("final_reply", None)
+                snapshot["text_repair"] = text_repair_text(rewrite)
         request = {
             "model": self.model,
             "messages": self.base
@@ -743,7 +771,7 @@ class _Run:
             "tools": tool_specs(self.limits.max_listings_per_call),
             "max_tokens": 4096,
         }
-        if wrap_up or repair is not None:
+        if wrap_up or repair is not None or rewrite is not None:
             request["tool_choice"] = "none"
         completion = _bounded(
             lambda: self.llm.chat.completions.create(**request), self.deadline, "partner-model"
@@ -754,8 +782,9 @@ class _Run:
             or choice.message.refusal
             or choice.finish_reason not in {"stop", "tool_calls"}
         ):
-            self.unusable = (None, "the reply was incomplete")
-            self.note(INCOMPLETE_NOTE)
+            if rewrite is None:  # a failed text repair keeps the fixed sentence, and no note
+                self.unusable = (None, "the reply was incomplete")
+                self.note(INCOMPLETE_NOTE)
             return None
         return choice.message
 
@@ -882,12 +911,38 @@ class _Run:
             return
         self._final(message.content)
 
+    def _text_repair(self):
+        """One text repair (F91) when the filter refused the final reply's text: the refused
+        words go back with the reply, and the model writes the sentence again without them. It
+        needs a model step left under `max_steps` and runs inside the run's time bound. A rewrite
+        the filter refuses too, a reply without a usable "text", a failed call or the time limit
+        keep the fixed sentence, with no note: the selection and the report stand. Logs name the
+        outcome and the word count only, never the words or the text."""
+        if not self.refused or self.selected is None or self.steps >= self.limits.max_steps:
+            return
+        try:
+            message = self._ask(rewrite=self.refused)
+        except (_RunExpired, APIError, httpx.HTTPError, TimeoutError, ConnectionError) as error:
+            log.warning("partner run: the text repair failed (%s)", type(error).__name__)
+            return
+        try:
+            text = _final_object(message.content, 16_000).get("text") if message else None
+        except (ValueError, RecursionError, TypeError):
+            text = None
+        if message is None or message.tool_calls or not isinstance(text, str):
+            log.warning("partner run: the text repair gave no usable text")
+            return
+        self.prose = qualitative_text(text, self.titles)
+        kept = self.prose != FALLBACK_TEXT
+        log.info("partner run: text repair for %s words, kept=%s", len(self.refused), kept)
+
     def execute(self) -> PartnerReport:
         try:
             if self._explore() and self.steps < self.limits.max_steps:
                 self._wrap_up()
             if self.selected is None:
                 self._repair()
+            self._text_repair()
         except _RunExpired:
             self.note("The partner-search time limit was reached.")
         except (APIError, httpx.HTTPError, TimeoutError, ConnectionError) as error:
@@ -912,9 +967,10 @@ def run_partner_search(
     content is `{"query_understood", "text", "partner_ids"}` (text around that one object is
     discarded), or at a limit (still a report). The last step `limits.max_steps` allows is a
     wrap-up without tools, so a run that reaches the catalog-call or step limit still ends with
-    the model's reply, in at most `max_steps` model calls, plus one repair turn when the final
-    reply can't be used or never came (F85). The report keeps the model's selection; without
-    one, the products it read in detail; without those, none. Records come only from `catalog`
+    the model's reply, in at most `max_steps` model calls (a text repair, F91, is one of them),
+    plus one repair turn when the final reply can't be used or never came (F85). The report
+    keeps the model's selection; without one, the products it read in detail; without those,
+    none. Records come only from `catalog`
     results. Offers are judged, when you choose to, through `judge` (None: `judge_comparables`
     with the same `llm` and `model`).
 

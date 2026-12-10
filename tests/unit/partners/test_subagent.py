@@ -62,6 +62,11 @@ def final(*ids, text="Check the selected configuration."):
     )
 
 
+def rewrite(text):
+    """The model's reply to a text repair (F91)."""
+    return ScriptedReply(content=json.dumps({"text": text}))
+
+
 def comparison(*ids, target=None, index=0):
     return call(
         "compare_offers",
@@ -146,27 +151,25 @@ def test_exploration_prompt_is_zero_shot_with_the_final_json_shape():
 
 
 def test_exploration_prompt_text_rules_match_the_filter_and_never_teach_verified():
-    # K3 fix pass: the text is short and free of price words, model numbers are copied from a
-    # title (the filter keeps those), and "verified amounts" no longer invites "verified" claims.
+    # F92 (the lead): the prompt says plainly, and briefly, what the filter refuses and what it
+    # allows; the no-counting line is gone, and "verified amounts" never invites "verified".
     from nackshop.partners.prompts import PARTNER_PROMPT
 
     text = " ".join(PARTNER_PROMPT.split())
     assert (
-        "The text is one or two short sentences and never uses the words price, cost or cheap"
-        in text
-    )
-    assert (
-        "Write a model identifier only as a listing title writes it, letters and digits together "
-        "(a code like AB-123C), and never a standalone number; leave sizes, capacities and other "
-        "measurements out of the text."
+        "The text is one or two short sentences describing what the offers are like. Code writes "
+        "every amount, statistic and exact count, so neither field may hold: - a price, cost, "
+        "saving or currency amount, or the words price, cost or cheap in any form; - a digit, "
+        "except a number copied as a listing title writes it (a code like AB-123C, or a word and "
+        'its number, as in "Stage 2"), so leave out other ages, sizes and measurements; - a '
+        'number word from "two" up ("two", "three", "dozen"). Words like "one of", "both", '
+        '"several", "a few" and "all" are fine. No URLs or purchase instructions, and never '
+        "claim an offer is the cheapest overall."
     ) in text
-    # The lead's ruling on number words: counts stay code-written (Principle 3), so the prompt
-    # forbids counting in digits or words, and the filter still replaces number words.
-    assert (
-        'Never count in the text, in digits or in words ("one", "two", "both", "several", '
-        '"a few", "all of them"): describe what the offers are like; code writes how many.'
-    ) in text
-    assert "code appends the amounts, comparison outcomes and limitations" in text
+    # F88: the prompt names the title phrase, not the age mark the filter also keeps (the lead:
+    # its example may invite marks no title holds).
+    assert "6m+" not in text
+    assert "Never count" not in text and "all of them" not in text  # lifted by F92
     assert "verified amounts" not in text
     assert 'A snapshot with "wrap_up": true means no tools remain' in text
 
@@ -319,7 +322,9 @@ def test_an_empty_selection_shows_no_listings_and_says_so():
     ],
 )
 def test_model_numbers_labels_and_urls_are_not_signed_report_evidence(text):
-    report, _, _, _ = run([call(), final("p", text=text)])
+    # F91: the refused text gets one rewrite; a rewrite with the same words keeps the fallback.
+    report, llm, _, _ = run([call(), final("p", text=text), rewrite(text)])
+    assert len(llm.requests) == 3
     assert text not in report.text
     assert "Review the returned merchant listings" in report.text
 
@@ -361,7 +366,8 @@ def test_a_model_number_from_an_observed_title_reaches_the_shopper(text):
 )
 def test_other_digits_and_price_words_still_replace_the_text(text):
     items = [titled("xm5", XM5_TITLE), titled("xm6", "Sony WH-1000XM6 Wireless Headphones")]
-    report, _, catalog, _ = run([call(query="WH-1000XM5"), final("xm5", text=text)], products=items)
+    replies = [call(query="WH-1000XM5"), final("xm5", text=text), rewrite(text)]  # F91
+    report, _, catalog, _ = run(replies, products=items)
     assert [r["query"] for r in catalog.requests] == ["WH-1000XM5"]
     assert [p.partner_id for p in report.records] == ["xm5"]  # the XM6 was never observed
     assert text not in report.text and "Review the returned merchant listings" in report.text
@@ -375,7 +381,8 @@ def test_a_title_the_model_was_never_shown_is_no_model_number_source():
     xm5 = titled("xm5", "Synthetic helmet " + XM5_TITLE)
     text = "The WH-1000XM5 listings differ only in colour."
     report, _, _, _ = run(
-        [call(query="Synthetic helmet"), final("h0", "xm5", text=text)], products=[*helmets, xm5]
+        [call(query="Synthetic helmet"), final("h0", "xm5", text=text), rewrite(text)],
+        products=[*helmets, xm5],
     )
     assert [p.partner_id for p in report.records] == ["h0"] and text not in report.text
     assert "Review the returned merchant listings" in report.text
@@ -401,6 +408,37 @@ def test_query_understood_keeps_a_model_number_from_an_observed_title():
     assert unseen.query_understood == "Find a black small helmet"  # no observed title holds it
 
 
+def test_a_title_phrase_and_age_mark_from_an_observed_title_reach_the_shopper():
+    # F88: "Level 2" and "6M+" as a shown title writes them, in the text and in query_understood.
+    nipple = titled("n2", "Synthetic Brand Narrow Nipple, Level 2, 6M+, 2-Pack")
+    reply = ScriptedReply(
+        content=json.dumps(
+            {
+                "partner_ids": ["n2"],
+                "query_understood": "Synthetic Brand narrow-neck Level 2 nipples, new",
+                "text": "These Level 2 nipples are marked 6M+ and fit narrow-neck bottles.",
+            }
+        )
+    )
+    report, _, _, _ = run([call(query="Level 2"), reply], products=[nipple])
+    assert report.query_understood == "Synthetic Brand narrow-neck Level 2 nipples, new"
+    assert "These Level 2 nipples are marked 6M+ and fit narrow-neck bottles." in report.text
+    # A count beside it still replaces the text, and the phrase falls back to the question.
+    counted = ScriptedReply(
+        content=json.dumps(
+            {
+                "partner_ids": ["n2"],
+                "query_understood": "Level 2 nipples, 2-Pack",
+                "text": "The Level 2 nipples come as a 2-Pack.",
+            }
+        )
+    )
+    again = rewrite("The Level 2 nipples come as a 2-Pack.")  # F91: the rewrite keeps the count
+    report, _, _, _ = run([call(query="Level 2"), counted, again], products=[nipple])
+    assert report.query_understood == "Find a black small helmet"
+    assert "Review the returned merchant listings" in report.text
+
+
 def understood(phrase: str) -> ScriptedReply:
     return ScriptedReply(
         content=json.dumps({"query_understood": phrase, "text": TEXT, "partner_ids": ["p"]})
@@ -417,8 +455,8 @@ def test_the_prompt_asks_for_a_short_phrase_never_the_question_repeated():
         "model, type, configuration, colour, condition), as in \"Dr. Brown's narrow-neck bottle "
         "nipples, new\"; never the shopper's question repeated." in text
     )
-    # The phrase follows the text's number rules, which the filter enforces on it too.
-    assert "leave out digits and number words except a model identifier copied from a title" in text
+    # The phrase follows the same rules, which the filter enforces on it too.
+    assert "so neither field may hold" in text
 
 
 def test_a_short_phrase_is_kept_and_a_reply_echoing_the_question_is_still_accepted():
@@ -1479,3 +1517,130 @@ def test_a_comparison_whose_listings_were_cut_is_left_out(monkeypatch):
     assert len(judge.requests) == 1
     assert [p.partner_id for p in report.records] == ["a0", "a1"]
     assert "median" not in report.text and "price comparison was left out" in report.text
+
+
+# --- the text repair (F91) ------------------------------------------------------------------------
+
+REFUSED = "Two merchants list it, and the lowest cost is open-box."
+
+
+def test_a_refused_text_gets_one_repair_naming_its_words_and_the_rewrite_reaches_the_shopper():
+    first = final("p", text=REFUSED)
+    # A rewrite that also carries other keys changes only the text: the selection stands.
+    again = ScriptedReply(
+        content=json.dumps({"text": "Merchants list it new and open-box.", "partner_ids": ["q"]})
+    )
+    report, llm, _, _ = run([call(), first, again], products=[product(), product("q")])
+    assert "Merchants list it new and open-box." in report.text
+    assert "Review the returned merchant listings" not in report.text
+    assert [p.partner_id for p in report.records] == ["p"]
+    assert report.query_understood == "a black small helmet"
+    assert len(llm.requests) == 3
+    request = llm.requests[2]
+    assert request["tool_choice"] == "none"
+    assert request["messages"][-2] == {"role": "assistant", "content": first.content}
+    snapshot = json.loads(request["messages"][-1]["content"])
+    assert snapshot["text_repair"] == (
+        'Your text can\'t reach the shopper: it uses "Two", "lowest", "cost". Code writes every '
+        "amount, statistic and exact count, so write the text again, one or two short sentences, "
+        'without those words or any other price word, digit or exact number ("several" or "both" '
+        "are fine). Keep every claim exactly as accurate as before: drop a detail you can't state "
+        'without a refused word rather than change it. No tools remain. Reply with only {"text": '
+        '"the new sentence"}.'
+    )
+    assert snapshot["remaining_model_steps"] == 0 and "repair" not in snapshot
+    assert "final_reply" not in snapshot  # no three-key reminder beside it (review M4)
+
+
+def test_a_rewrite_the_filter_refuses_too_keeps_the_fixed_sentence_and_adds_no_note():
+    report, llm, _, _ = run([call(), final("p", text=REFUSED), rewrite("Three merchants.")])
+    assert len(llm.requests) == 3
+    assert "Review the returned merchant listings" in report.text
+    assert "Three merchants" not in report.text and REFUSED not in report.text
+    assert "could not" not in report.text and "did not" not in report.text
+
+
+def test_a_kept_text_gets_no_repair():
+    report, llm, _, _ = run([call(), final("p", text="Several merchants list it, all new.")])
+    assert len(llm.requests) == 2 and "Several merchants list it, all new." in report.text
+
+
+def test_the_text_repair_is_a_model_step_and_needs_one_left():
+    # Two steps: the search, then the wrap-up's final reply. No step is left for the repair, so
+    # the run stays within max_steps (+ the JSON repair, F85) and keeps the fixed sentence.
+    report, llm, _, _ = run([call(), final("p", text=REFUSED)], max_steps=2)
+    assert len(llm.requests) == 2
+    assert llm.requests[1]["tool_choice"] == "none"  # the wrap-up
+    assert "Review the returned merchant listings" in report.text
+
+
+def test_a_failed_text_repair_call_keeps_the_report_and_says_nothing_of_it():
+    scripted = ScriptedLLM([call(), final("p", text=REFUSED)])
+
+    class FailingThird:
+        def __init__(self):
+            self.chat = self
+            self.completions = self
+
+        def create(self, **kwargs):
+            if len(scripted.requests) == 2:
+                raise httpx.ConnectError("the model endpoint is down")
+            return scripted.chat.completions.create(**kwargs)
+
+    report, _, _, _ = run(FailingThird())
+    assert [p.partner_id for p in report.records] == ["p"]
+    assert "Review the returned merchant listings" in report.text
+    assert "model request failed" not in report.text and "time limit" not in report.text
+
+
+def test_the_text_repair_is_metered_with_the_run():
+    inner = ScriptedLLM([call(), final("p", text=REFUSED), rewrite("Merchants list it new.")])
+    llm = _metered(inner)
+    report, _, _, _ = run(llm)
+    assert "Merchants list it new." in report.text
+    assert len(llm.meter.entries) == 3
+    assert {(entry.who, entry.purpose) for entry in llm.meter.entries} == {("partners", "search")}
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        "The Level 2 nipples are one cent more here.",
+        "One merchant sells the Level 2 for one buck.",
+        "The Level 2 nipples are a few bucks less here.",
+        "A double-pack of Level 2 nipples.",
+        "Both listings are new; one merchant charges one buck more for the Level 2 nipples.",
+    ],
+)
+def test_a_rewrite_that_turns_an_amount_into_money_words_keeps_the_fixed_sentence(rewritten):
+    # Review I1: the rewrite passes the same filter, so "$1" can't come back as "one buck".
+    nipple = titled("n2", "Synthetic Brand Narrow Nipple, Level 2, 2-Pack")
+    first = final("n2", text="The Level 2 nipples are $1 more here.")
+    report, llm, _, _ = run([call(query="Level 2"), first, rewrite(rewritten)], products=[nipple])
+    assert len(llm.requests) == 3  # the repair ran
+    assert rewritten not in report.text
+    assert "Review the returned merchant listings" in report.text
+
+
+def test_a_deadline_that_passes_during_the_text_repair_keeps_the_report(monkeypatch):
+    # Review M10: the repair's call ends after the run's deadline; the report stands, with the
+    # fixed sentence and no time-limit note.
+    now = [0.0]
+    monkeypatch.setattr(subagent, "_clock", lambda: now[0])
+    scripted = ScriptedLLM([call(), final("p", text=REFUSED), rewrite("Merchants list it new.")])
+
+    class LateThird:
+        def __init__(self):
+            self.chat = self
+            self.completions = self
+
+        def create(self, **kwargs):
+            if len(scripted.requests) == 2:
+                now[0] = 10_000.0  # the repair call returns past the deadline
+            return scripted.chat.completions.create(**kwargs)
+
+    report, _, _, _ = run(LateThird())
+    assert [p.partner_id for p in report.records] == ["p"]
+    assert "Merchants list it new." not in report.text
+    assert "Review the returned merchant listings" in report.text
+    assert "time limit" not in report.text

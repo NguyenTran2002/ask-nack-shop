@@ -247,7 +247,20 @@ def test_the_follow_up_sets_prices_side_by_side_and_keeps_to_its_tools():
 def test_checkout_counts_the_one_product_the_conversation_settled_on():
     assert "that one counts as chosen" in CHECKOUT_NOTE
     assert "options you listed that they didn't pick" in CHECKOUT_NOTE
-    assert "If nothing is clearly chosen, don't guess" in CHECKOUT_NOTE
+    # F90 (the lead, December 10, after Checkout asked which pack in a real run): Checkout fills
+    # the cart with the store's recommendation when several options were offered, then invites a
+    # change (F31, F87); it asks only when no answer recommended a product. The recommendation is
+    # exempt from "options you didn't pick", and a partner follow-up's offer is no recommendation
+    # (review M3).
+    assert (
+        "and options you listed that they didn't pick, other than the one the store's answer "
+        "recommended. Never ask before filling the cart: when the conversation offered more than "
+        "one option and the shopper picked none, add the product the store's answer recommended "
+        "for that need (not an offer from a partner follow-up), and step 4's invitation lets them "
+        "change it. Only when no answer recommended a product, add nothing and ask which products "
+        "they'd like in the cart." in one_line(CHECKOUT_NOTE)
+    )
+    assert "don't guess" not in CHECKOUT_NOTE
     # F87 (the lead): a partner follow-up offering the same item in another pack is no choice.
     assert (
         "Only the shopper's own words change that: the product the store's answer recommended "
@@ -952,14 +965,29 @@ def test_a_blank_last_message_is_this_turns_photo_only_when_told():
 
 
 def test_by_default_every_blank_message_is_an_earlier_photo():
-    # run_partner_button passes the messages before the question: a slice that ends with a
-    # photo-only message ends with an earlier photo, which the subagent doesn't get.
+    # Without a marked turn, a photo-only message is an earlier photo, which the subagent
+    # doesn't get.
     history = history_for_partners(PHOTO_TURNS)
     assert [m["content"] for m in history] == [
         EARLIER_PHOTO_TEXT,
         "That looks like a skate helmet.",
         EARLIER_PHOTO_TEXT,
     ]
+
+
+def test_the_buttons_blank_question_is_the_photo_only_message():
+    # F89: run_partner_button passes everything before the press, past the question it searches
+    # for; a blank question there is the photo-only message whose photo goes with the search.
+    turns = [*PHOTO_TURNS, ChatMessage(role="assistant", content="Those are skate helmets.")]
+    history = history_for_partners(turns, question_at=2)
+    assert [m["content"] for m in history] == [
+        EARLIER_PHOTO_TEXT,
+        "That looks like a skate helmet.",
+        PHOTO_ONLY_TEXT,
+        "Those are skate helmets.",
+    ]
+    # ask_partners' history (run_turn) is unchanged: only the last message can be this turn's.
+    assert history_for_partners(turns, last_is_this_turn=True)[2]["content"] == EARLIER_PHOTO_TEXT
 
 
 def test_history_for_partners_renders_pressed_turns():

@@ -6,17 +6,21 @@ removed. The final JSON shape is specified by the schema line alone.
 
 The same eval found the model's sentence replaced by the code's filter in 50 of 55 final replies
 (model numbers with digits, price words) and "verified" echoed from this prompt, so the text rules
-now ask for one or two short sentences without price, cost or cheap words, model identifiers
-copied exactly from a title (the filter keeps those; never a standalone number) and no counting
-in digits or words (counts stay code-written, Principle 3; the filter still replaces number
-words). They no longer say "verified amounts". The snapshot's `wrap_up` flag marks the last
+ask for one or two short sentences and no longer say "verified amounts". F92 (the lead, December
+10: refuse only what protects the shopper) states them plainly as what the filter refuses: price,
+cost, saving and currency amounts and the price, cost and cheap words; digits except a number
+copied as a title writes it (a model identifier or a title phrase such as "Stage 2", F88; the
+filter also keeps an age mark copied from a title, which the prompt doesn't name, so as not to
+invite marks no title holds); number words from "two" up. Vague words ("one of", "both",
+"several", "a few", "all") are allowed. A text the filter refuses gets one rewrite
+(`text_repair_text`, F91) naming the refused words. The snapshot's `wrap_up` flag marks the last
 step, which offers no tools.
 
 `query_understood` is asked for as a short phrase (the product and its key constraints), never the
 shopper's question repeated (the lead, December 9: a real run echoed the whole question). The code
-still accepts any phrase the filter keeps, the whole question included; a phrase with a digit or
-number word the filter refuses falls back to the shopper's question, so the prompt asks for none
-but a model identifier copied from a title.
+still accepts any phrase the filter keeps, the whole question included; a phrase the filter
+refuses falls back to the shopper's question (no repair), and the prompt's rules cover both
+fields.
 
 F82, F83 and F85 (December 10): the model reads compact search results and a snapshot of only the
 latest searches and the products it read in detail, with a generous budget, so the prompt tells it
@@ -83,18 +87,15 @@ fits) and nothing after it:
  "text": "short qualitative summary"}.
 Select only IDs shown in this run. query_understood is a short phrase naming the product
 and its key constraints (brand, model, type, configuration, colour, condition), as in
-"Dr. Brown's narrow-neck bottle nipples, new"; never the shopper's question repeated. It follows
-the text's rules on numbers below, so leave out digits and number words except a model
-identifier copied from a title: code replaces a phrase that has them with the shopper's own
-question. The text is one or two short sentences and never
-uses the words price, cost or cheap, in any form. Do not put prices, statistics, counts, savings,
-currency amounts, purchase instructions, or URLs into text: code appends the amounts, comparison
-outcomes and limitations. Never count in the text, in digits or in words ("one", "two",
-"both", "several", "a few", "all of them"): describe what the offers are like; code writes how
-many. Write a model identifier only as a listing title writes it, letters and digits together
-(a code like AB-123C), and never a standalone number; leave sizes, capacities and other
-measurements out of the text.
-Do not claim that an offer is the cheapest overall.
+"Dr. Brown's narrow-neck bottle nipples, new"; never the shopper's question repeated. The text
+is one or two short sentences describing what the offers are like. Code writes every amount,
+statistic and exact count, so neither field may hold:
+- a price, cost, saving or currency amount, or the words price, cost or cheap in any form;
+- a digit, except a number copied as a listing title writes it (a code like AB-123C, or a word
+  and its number, as in "Stage 2"), so leave out other ages, sizes and measurements;
+- a number word from "two" up ("two", "three", "dozen").
+Words like "one of", "both", "several", "a few" and "all" are fine. No URLs or purchase
+instructions, and never claim an offer is the cheapest overall.
 Raw judge labels/reasons must not be quoted. Mention uncertain identity/configuration when
 appropriate. If no result was obtained, say so without claiming the catalog has no such item.
 """
@@ -117,6 +118,23 @@ def repair_text(why: str) -> str:
         "now with only the final JSON object, all three keys: "
         '{"partner_ids": [the IDs shown in this run that fit the shopper\'s need], '
         '"query_understood": ..., "text": ...}. Nothing before or after it.'
+    )
+
+
+def text_repair_text(words: list[str]) -> str:
+    """The text repair's request (F91): the exact words the filter refused in the model's text
+    (code's list, at most ten, each cut to 60 characters), and the sentence again without them.
+    Every claim stays as accurate as before, and a detail that needs a refused word is dropped,
+    never changed (the lead, after a real rewrite turned "rated for babies 3 months+" into
+    "rated for older babies")."""
+    quoted = ", ".join(f'"{word[:60]}"' for word in words[:10])
+    return (
+        f"Your text can't reach the shopper: it uses {quoted}. Code writes every amount, "
+        "statistic and exact count, so write the text again, one or two short sentences, without "
+        'those words or any other price word, digit or exact number ("several" or "both" are '
+        "fine). Keep every claim exactly as accurate as before: drop a detail you can't state "
+        'without a refused word rather than change it. No tools remain. Reply with only {"text": '
+        '"the new sentence"}.'
     )
 
 

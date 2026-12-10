@@ -2,6 +2,7 @@
 on, runs one partner search for their last typed question, returns the report inside the signed
 state, and NACK follows up in a few sentences, on the same meter, under the same checks."""
 
+import json
 import threading
 import time
 from types import SimpleNamespace
@@ -20,13 +21,15 @@ from nackshop.agent.loop import (
     run_partner_button,
     run_turn,
 )
-from nackshop.agent.prompts import EARLIER_PHOTO_TEXT, PARTNER_FOLLOWUP_NOTE
+from nackshop.agent.prompts import EARLIER_PHOTO_TEXT, PARTNER_FOLLOWUP_NOTE, PHOTO_ONLY_TEXT
 from nackshop.agent.state import ConversationState
 from nackshop.agent.tools import partner_timeout_s
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage, MessageKind
 from nackshop.contracts.events import UNVERIFIED_OPEN
 from nackshop.contracts.partners import PartnerLimits
+from nackshop.partners.prompts import PARTNER_PROMPT
+from nackshop.partners.subagent import run_partner_search
 from nackshop.testing.fixtures import fixture_image
 from nackshop.testing.llm import ScriptedReply
 from nackshop.testing.partners import FakePartnerCatalog, fixture_partner_products
@@ -119,7 +122,9 @@ def test_button_turns_partners_on_and_reports():
     assert state.conversation_id == start.conversation_id
     assert [r.report for r in state.partner_reports] == [report.report]
     [call] = search.calls
-    assert call["question"] == "Do you have Triple Eight helmets?" and call["history"] == []
+    assert call["question"] == "Do you have Triple Eight helmets?"
+    # F89: the history runs to the press, so it holds the question too, as the shopper typed it.
+    assert call["history"] == [{"role": "user", "content": "  Do you have Triple Eight helmets?  "}]
     assert call["llm"].who == "partners"
     [done] = of(events, "done")
     assert done.trace_id and done.cost_usd > 0  # the follow-up's model call is metered
@@ -186,6 +191,8 @@ def test_button_passes_the_photo_only_when_sent():
     button(kit, [pressed("partners")], photo=photo)  # no typed message at all
     assert [c["image"] for c in search.calls] == [photo, None, photo, photo]
     assert search.calls[2]["question"] == PHOTO_QUESTION
+    # The blank question is this search's photo-only message: its photo goes along (F89).
+    assert search.calls[2]["history"] == [{"role": "user", "content": PHOTO_ONLY_TEXT}]
     assert search.calls[3]["question"] == PHOTO_QUESTION and search.calls[3]["history"] == []
 
 
@@ -202,11 +209,37 @@ def test_button_searches_the_last_typed_question():
     assert types(events) == ["step", "partner_report", "text", "state", "done"]
     [call] = search.calls
     assert call["question"] == "Do you have Triple Eight helmets?"
+    # F89: everything before the press, the store's answer to the question included.
     assert call["history"] == [
         {"role": "user", "content": "Do you have mothman plush toys?"},
         {"role": "assistant", "content": "We carry one in our extended range."},
+        {"role": "user", "content": "Do you have Triple Eight helmets?"},
+        {"role": "assistant", "content": "We carry three of them."},
     ]
     assert verify(kit, events).partners_on_at == 3
+
+
+def test_the_subagents_first_message_holds_the_stores_answer():
+    # F89: the real subagent on the shared scripted model. Its first request's user message is
+    # the conversation before the press, so it reads what the store identified and recommended.
+    answer = "Those are narrow-neck bottles with Level 1 teats; try the Level 2 nipples."
+    final = '{"partner_ids": [], "query_understood": "narrow-neck nipples", "text": "None fit."}'
+    kit = make_kit(
+        [ScriptedReply(content=final), FOLLOW_UP],
+        partner_search=run_partner_search,
+        partner_catalog=FakePartnerCatalog([]),
+    )
+    question = "The flow feels too slow. What should I get?"
+    events = press(kit, question, answer)
+    assert "partner_report" in types(events)
+    first = kit.llm.requests[0]["messages"]
+    assert first[0]["content"] == PARTNER_PROMPT  # the subagent's request, not the follow-up's
+    sent = json.loads(first[1]["content"])
+    assert sent["question"] == question
+    assert sent["conversation"] == [
+        {"role": "user", "content": question},
+        {"role": "assistant", "content": answer},
+    ]
 
 
 def test_an_earlier_photo_only_message_reads_as_an_earlier_photo():
@@ -216,6 +249,7 @@ def test_an_earlier_photo_only_message_reads_as_an_earlier_photo():
     assert search.calls[0]["history"] == [
         {"role": "user", "content": EARLIER_PHOTO_TEXT},
         {"role": "assistant", "content": "That looks like a skate helmet."},
+        {"role": "user", "content": "Any in red?"},
     ]
 
 

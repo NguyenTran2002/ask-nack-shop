@@ -14,8 +14,10 @@ Regenerate from the code before carrying (never from the current code, which wou
     PYTHONPATH=/tmp/head/src uv run python -m tests.acceptance.agent.test_no_records_golden
 
 One exception so far: the checkout case alone was replaced on December 10 for the Checkout
-note's two edits (F87: the store's recommendation stays chosen; the invitation to
-change names no other product), each time after checking that the three chat cases and their
+note's edits (F87: the store's recommendation stays chosen; the invitation to
+change names no other product; then F90, Checkout never asks before filling the cart when
+several options were offered, edited once more after review), each time after checking that the
+three chat cases and their
 system prompts were byte-identical to the stored copy, and that the checkout requests differed
 only in their system prompt, by that edit alone. A later change to a turn
 note is handled the same way: replace only the case it reaches, never the chat cases.

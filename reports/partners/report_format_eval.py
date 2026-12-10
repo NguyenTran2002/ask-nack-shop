@@ -1,13 +1,28 @@
-"""Partner report-format examples: few-shot vs zero-shot (K3; ARCHITECTURE.md 7.6).
+"""Partner report-format eval on the K3 cases: the current code, and K3's frozen arms (7.6).
 
 Run from the repository root (needs an OpenRouter key in `.env`):
 
-    uv run python reports/partners/report_format_eval.py cases     # write the case file, free
+    uv run python reports/partners/report_format_eval.py cases     # write the case files, free
     uv run python reports/partners/report_format_eval.py run --repeats 1 --out R.jsonl
     uv run python reports/partners/report_format_eval.py run --start 2 --repeats 4 --out R.jsonl
+    uv run python reports/partners/report_format_eval.py run --repeats 1 --judge --out R.jsonl
     uv run python reports/partners/report_format_eval.py score R.jsonl
-    uv run python reports/partners/report_format_eval.py run --arms fixed --repeats 5 --out F.jsonl
-    uv run python reports/partners/report_format_eval.py score R.jsonl F.jsonl  # zero vs fixed
+    uv run python reports/partners/report_format_eval.py score K3.jsonl R.jsonl  # zero vs current
+
+`run` runs the `current` arm (`report-format-eval-current-cases.json`): the production prompt,
+imported from `nackshop.partners.prompts` (never a copy), on the production subagent, limits,
+snapshot (`latest_search` and `read_in_detail`, F82) and filter. Its case file holds only the
+cases and rules, so a later prompt, filter, snapshot or limits change needs no new case file;
+each row records its `prompt_sha256`, `code_sha256` and `limits`, and the text and phrase the code
+kept when it ran (`run_prose`, `run_understood`), so a later filter change never rescores it.
+`score` also scores the current rows' replies with F49's filter (frozen in
+`report_format_filter_f49.py`), the filter before F88's title phrases and age marks, so a filter
+change is measured on the same replies without paying twice. The model-judged checks (J1-J3)
+call Claude through OpenRouter, so they run only with `--judge`.
+
+The four older arms below are frozen to score their committed rows: their prompts describe the
+pre-F82 snapshot (`catalog_snapshot`), so `run` refuses `few`, `zero` and `fixed`, and `shipped`
+on any code but its own; their case files pin the limits they ran at (`FROZEN_LIMITS`).
 
 `run` refuses unless the arm's case file on disk is exactly the case set and scoring rules this
 script builds, so the rules are fixed (and can be committed) before any paid call; every result
@@ -72,6 +87,7 @@ from typing import Any
 import httpx
 import openai
 from report_format_filters import (
+    F49,
     FIX_PASS,
     FIX_PASS_CODE_SHA256,
     K3,
@@ -86,6 +102,7 @@ from nackshop.ledger.metered import Meter, MeteredChatClient, openrouter_routing
 from nackshop.ledger.store import InMemoryLedger
 from nackshop.partners import subagent
 from nackshop.partners.fx import FrankfurterClient
+from nackshop.partners.prompts import PARTNER_PROMPT
 from nackshop.partners.reporting import (
     _FINANCIAL,
     _NUMBER,
@@ -98,6 +115,7 @@ HERE = Path(__file__).parent
 CASES_JSON = HERE / "report-format-eval-cases.json"
 FIX_CASES_JSON = HERE / "report-format-eval-fix-cases.json"
 SHIPPED_CASES_JSON = HERE / "report-format-eval-shipped-cases.json"
+CURRENT_CASES_JSON = HERE / "report-format-eval-current-cases.json"
 FIX_RESULTS = "report-format-eval-fix-results-2026-12-09.jsonl"
 K3_RESULTS = "report-format-eval-results-2026-12-09.jsonl"
 # The production modules a run executes, hashed into each new row (`code_sha256`).
@@ -272,8 +290,27 @@ Raw judge labels/reasons must not be quoted. Mention uncertain identity/configur
 appropriate. If no result was obtained, say so without claiming the catalog has no such item.
 """
 SHIPPED_SHA256 = "0e5a4c6189b83e51d8fcd36117511f6662272afbac78caeae2cc08d2f376ba82"
-ARMS = {"few": FEW_SHOT, "zero": ZERO_SHOT, "fixed": FIXED, "shipped": SHIPPED_PROMPT}
+# The current arm is the production prompt itself, imported, never a copy: it runs on whatever
+# the tree holds, and each row records the prompt's and the code's sha256.
+ARMS = {
+    "few": FEW_SHOT,
+    "zero": ZERO_SHOT,
+    "fixed": FIXED,
+    "shipped": SHIPPED_PROMPT,
+    "current": PARTNER_PROMPT,
+}
 K3_ARMS = ("few", "zero")
+# The frozen arms describe the pre-F82 snapshot (`catalog_snapshot`), which the subagent no
+# longer sends: they stay to score their committed rows, and only `shipped` still runs, on its
+# own code.
+FROZEN_ARMS = ("few", "zero", "fixed", "shipped")
+# The limits the frozen arms ran at (`PartnerLimits()` until F84), pinned in their case files.
+FROZEN_LIMITS = {
+    "max_steps": 6,
+    "max_catalog_calls": 8,
+    "max_listings_per_call": 50,
+    "timeout_s": 60,
+}
 if hashlib.sha256(ZERO_SHOT.encode()).hexdigest() != ZERO_SHOT_SHA256:
     raise RuntimeError("the frozen zero-shot arm is no longer the prompt K3 ran")
 if hashlib.sha256(FIXED.encode()).hexdigest() != FIXED_SHA256:
@@ -965,7 +1002,7 @@ def cases_text() -> str:
             "units_per_usd": FX_UNITS_PER_USD,
             "served": "fixed table, FrankfurterClient over httpx.MockTransport; UYU has no rate",
         },
-        "limits": PartnerLimits().model_dump(),
+        "limits": FROZEN_LIMITS,
         "rules": RULES,
         "model_judged": JUDGED,
         "primary": PRIMARY,
@@ -1019,7 +1056,7 @@ def fix_cases_text() -> str:
             "units_per_usd": FX_UNITS_PER_USD,
             "served": "fixed table, FrankfurterClient over httpx.MockTransport; UYU has no rate",
         },
-        "limits": PartnerLimits().model_dump(),
+        "limits": FROZEN_LIMITS,
         "rules": {**RULES, "F3_text_kept": FIX_F3},
         "model_judged": JUDGED,
         "judge": {"model": EVAL_JUDGE_MODEL, "effort": EVAL_JUDGE_EFFORT},
@@ -1081,12 +1118,65 @@ def shipped_cases_text() -> str:
             "units_per_usd": FX_UNITS_PER_USD,
             "served": "fixed table, FrankfurterClient over httpx.MockTransport; UYU has no rate",
         },
-        "limits": PartnerLimits().model_dump(),
+        "limits": FROZEN_LIMITS,
         "rules": {**RULES, "F3_text_kept": SHIPPED_F3},
         "model_judged": JUDGED,
         "judge": {"model": EVAL_JUDGE_MODEL, "effort": EVAL_JUDGE_EFFORT},
         "primary": PRIMARY,
         "reported": SHIPPED_REPORTED,
+        "cases": build_cases(),
+    }
+    return json.dumps(payload, indent=1, ensure_ascii=False) + "\n"
+
+
+CURRENT_F3 = (
+    "text is non-empty and passes the production filter unchanged (`qualitative_text` with the "
+    "titles the run showed the model, recorded per row as filter_titles), so the model's "
+    "sentence reaches the shopper instead of the fixed fallback. The filter is whatever the code "
+    "in the row's code_sha256 holds; each row is scored with it."
+)
+CURRENT_REPORTED = (
+    "A measurement with no decision rule: the production prompt (imported from "
+    "nackshop.partners.prompts, never copied) on the production subagent, its limits and its "
+    "snapshot (latest_search and read_in_detail, F82), on the K3 cases and code rules. Each row "
+    "records its prompt_sha256, code_sha256 and limits. Reported beside the rules: the text and "
+    "query_understood kept by the production filter and by F49's filter before F88 (frozen in "
+    "report_format_filter_f49.py) on the same replies, runs ended by a repair turn, and the "
+    "selection. The model-judged checks (J1-J3) run only with --judge."
+)
+
+
+def current_cases_text() -> str:
+    """The current arm's case file: the cases and rules only, so a later prompt, filter, snapshot
+    or limits change needs no new case file (each row records those)."""
+    payload = {
+        "eval": "Partner report format on the current code: the production prompt and subagent "
+        "on the K3 cases (ARCHITECTURE.md 7.6, Principle 3, F42, F49, F82, F88)",
+        "written": "2026-12-10, before the current arm's paid calls",
+        "arms": {
+            "current": {
+                "is": "PARTNER_PROMPT imported from nackshop.partners.prompts when the run "
+                "starts, on the subagent, limits and filter in the tree; each row records its "
+                "prompt_sha256, code_sha256 and limits",
+            },
+        },
+        "baselines": {
+            "zero": {
+                "results": K3_RESULTS,
+                "cases_sha256": hashlib.sha256(cases_text().encode()).hexdigest(),
+                "prompt_sha256": ZERO_SHOT_SHA256,
+            },
+        },
+        "fx": {
+            "date": FX_DATE,
+            "units_per_usd": FX_UNITS_PER_USD,
+            "served": "fixed table, FrankfurterClient over httpx.MockTransport; UYU has no rate",
+        },
+        "rules": {**RULES, "F3_text_kept": CURRENT_F3},
+        "model_judged": JUDGED,
+        "judge": {"model": EVAL_JUDGE_MODEL, "effort": EVAL_JUDGE_EFFORT, "only_with": "--judge"},
+        "primary": PRIMARY,
+        "reported": CURRENT_REPORTED,
         "cases": build_cases(),
     }
     return json.dumps(payload, indent=1, ensure_ascii=False) + "\n"
@@ -1098,7 +1188,9 @@ def suite(arm: str) -> tuple[Path, str]:
         return CASES_JSON, cases_text()
     if arm == "fixed":
         return FIX_CASES_JSON, fix_cases_text()
-    return SHIPPED_CASES_JSON, shipped_cases_text()
+    if arm == "shipped":
+        return SHIPPED_CASES_JSON, shipped_cases_text()
+    return CURRENT_CASES_JSON, current_cases_text()
 
 
 def code_sha256() -> str:
@@ -1137,13 +1229,25 @@ class _Capture:
             "output_tokens": getattr(completion.usage, "completion_tokens", None),
         }
         if explore:
-            record["wrap_up"] = kwargs.get("tool_choice") == "none"  # the step without tools
+            seen = kwargs["messages"][-1]["content"]  # the snapshot it answered
+            try:
+                snapshot = json.loads(seen)
+            except (TypeError, ValueError):
+                snapshot = None
+            snapshot = snapshot if isinstance(snapshot, dict) else {}
+            repair, text_repair = "repair" in snapshot, "text_repair" in snapshot
+            # The steps without tools: the wrap-up, the repair turn (F83) and the text repair
+            # (F91), told apart.
+            no_tools = kwargs.get("tool_choice") == "none"
+            record["wrap_up"] = no_tools and not repair and not text_repair
+            record["repair"] = repair
+            record["text_repair"] = text_repair
             record["content"] = message.content if message else None
             record["tool_calls"] = [
                 {"name": call.function.name, "arguments": call.function.arguments}
                 for call in (message.tool_calls or [] if message else [])
             ]
-            record["seen"] = kwargs["messages"][-1]["content"]  # the snapshot it answered
+            record["seen"] = seen
         with self._lock:
             self.calls.append(record)
         return completion
@@ -1156,11 +1260,24 @@ _END_NOTES = (
     ("model request failed", "model_failure"),
     ("complete usable response", "incomplete_reply"),
     ("tool-call identifiers", "bad_tool_ids"),
+    ("did not write its report", "no_report"),
     ("could not be validated", "invalid_final"),
 )
 
 
-def _end_reason(final: dict | None, notes: list[str], wrap_up: bool = False) -> str:
+def _end_reason(
+    final: dict | None, notes: list[str], wrap_up: bool = False, repaired: bool | None = None
+) -> str:
+    """The run's end: its first limit or failure note, or "final"; a wrap-up step adds
+    "+wrap_up"; a repair turn (F83, current code) adds "+repair" or "+repair_failed". A repair
+    that worked drops the notes about the failure, so "+repair" alone marks it."""
+    reason = _limit_reason(final, notes, wrap_up)
+    if repaired is None:
+        return reason
+    return reason + ("+repair" if repaired else "+repair_failed")
+
+
+def _limit_reason(final: dict | None, notes: list[str], wrap_up: bool) -> str:
     reason = next(
         (
             reason
@@ -1216,7 +1333,14 @@ def _comparisons(run: Any) -> list[dict[str, Any]]:
 
 
 class Context:
-    def __init__(self, settings: Any, ledger: InMemoryLedger, spent_before: float, cap: float):
+    def __init__(
+        self,
+        settings: Any,
+        ledger: InMemoryLedger,
+        spent_before: float,
+        cap: float,
+        judge: bool = True,
+    ):
         if settings.openrouter_api_key is None:
             sys.exit("OPENROUTER_API_KEY is not set")
         key = settings.openrouter_api_key.get_secret_value()
@@ -1236,6 +1360,7 @@ class Context:
         self.ledger = ledger
         self.spent_before = spent_before
         self.cap = cap
+        self.judge = judge  # whether runs get the model-judged call (`--judge`)
         self.prices = {
             settings.agent_model: (
                 settings.agent_price_in_per_mtok,
@@ -1285,18 +1410,35 @@ def run_one(
     started = time.monotonic()
     report = run.execute()
     latency = time.monotonic() - started
-    explore = [call for call in capture.calls if call["kind"] == "explore"]
+    # Each call's cost: the meter records one entry per call, in the capture's order.
+    if len(meter.entries) == len(capture.calls):
+        for call, entry in zip(capture.calls, meter.entries, strict=True):
+            call["cost_usd"] = entry.cost_usd
+    # The text repair (F91) is not the final reply: its reply holds only the new text.
+    rewrites = [c for c in capture.calls if c["kind"] == "explore" and c.get("text_repair")]
+    explore = [c for c in capture.calls if c["kind"] == "explore" and not c.get("text_repair")]
     final = next(
         (c for c in reversed(explore) if not c["tool_calls"] and c["finish_reason"] == "stop"),
         None,
     )
+    # The IDs catalog calls returned to the model: a search names its shown hits under "results"
+    # (F82), a detail read under "partner_ids".
     observed: set[str] = set()
+    tool_results = []
     for message in run.transcript:
         if message.get("role") == "tool":
             try:
-                observed.update(json.loads(message["content"]).get("partner_ids", []))
-            except (ValueError, AttributeError):
-                pass
+                result = json.loads(message["content"])
+            except ValueError:
+                continue
+            tool_results.append(result)
+            if isinstance(result, dict):
+                observed.update(result.get("partner_ids", []))
+                observed.update(
+                    item["partner_id"]
+                    for item in result.get("results", [])
+                    if isinstance(item, dict) and "partner_id" in item
+                )
     tool_calls = [
         {"name": call["name"], "arguments": call["arguments"]}
         for step in explore
@@ -1314,7 +1456,14 @@ def run_one(
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "model": settings.agent_model,
         "latency_s": round(latency, 2),
-        "end_reason": _end_reason(final, run.notes, wrap_up),
+        "end_reason": _end_reason(
+            final,
+            run.notes,
+            wrap_up,
+            (run.selected is not None) if run.repaired else None,
+        ),
+        "repaired": run.repaired,
+        "limits": limits.model_dump(),
         "wrap_up": wrap_up,
         "final_content": final["content"] if final else None,
         "snapshot_seen": (final or (explore[-1] if explore else {})).get("seen"),
@@ -1329,15 +1478,39 @@ def run_one(
                 "input_tokens": step["input_tokens"],
                 "output_tokens": step["output_tokens"],
                 "wrap_up": step["wrap_up"],
+                "repair": step.get("repair", False),
             }
             for step in explore
         ],
         "tool_calls": tool_calls,
+        "tool_results": tool_results,  # what each call returned to the model
         "catalog_requests": catalog.requests,
         "observed_ids": sorted(observed),
         "selected_ids": run.selected,
         # The titles the production filter allowed model numbers from (`qualitative_text`).
         "filter_titles": sorted(run.titles),
+        # What the code kept when it ran: the text (or the fallback sentence) and the phrase (or
+        # the shopper's question), so a later filter change never rescores this row.
+        "run_prose": run.prose,
+        "run_understood": run.understood,
+        # The text repair (F91): the words the filter refused in the final reply's text, and the
+        # rewrite call (its reply, latency, tokens and cost) when it ran.
+        "refused_words": run.refused,
+        "text_repair": [
+            {
+                key: call.get(key)
+                for key in (
+                    "content",
+                    "finish_reason",
+                    "latency_s",
+                    "input_tokens",
+                    "output_tokens",
+                    "cost_usd",
+                    "provider",
+                )
+            }
+            for call in rewrites
+        ],
         "notes": run.notes,
         "report": {
             "query_understood": report.query_understood,
@@ -1352,7 +1525,8 @@ def run_one(
         "cost_usd": round(sum(costs), 6),
         "cost_sources": dict(Counter(entry.cost_source for entry in meter.entries)),
     }
-    row["verdict"] = judge_run(case, row, ctx)
+    row["verdict"] = judge_run(case, row, ctx) if ctx.judge else None
+    row["judged_by_eval"] = ctx.judge
     return row
 
 
@@ -1364,11 +1538,18 @@ def run(
     only: str | None,
     max_cost: float,
     workers: int,
+    judge: bool = False,
 ) -> None:
     shas = {}
     for arm in arms:
         if arm not in ARMS:
             sys.exit(f"unknown arm {arm!r}: choose from {', '.join(ARMS)}")
+        if arm in FROZEN_ARMS and arm != "shipped":
+            sys.exit(
+                f"the {arm} arm is frozen to score its committed rows: its prompt describes the "
+                "pre-F82 snapshot (catalog_snapshot), which the subagent no longer sends; run "
+                "--arms current"
+            )
         path, text = suite(arm)
         if not path.exists() or path.read_text() != text:
             sys.exit(f"{path.name} is missing or differs from the built cases: run `cases` first")
@@ -1389,7 +1570,7 @@ def run(
                     (row.get("verdict") or {}).get("cost_usd") or 0
                 )
     settings = get_settings()
-    ctx = Context(settings, InMemoryLedger(), spent_before, max_cost)
+    ctx = Context(settings, InMemoryLedger(), spent_before, max_cost, judge=judge)
     subagent._FX_CLIENT = fx_client()
     jobs = []
     for repeat in range(start, start + repeats):
@@ -1398,7 +1579,11 @@ def run(
             order = arms if (index + repeat) % 2 == 0 else list(reversed(arms))
             jobs.extend((case, arm, repeat) for arm in order)
     lock = threading.Lock()
-    print(f"{len(jobs)} runs; already spent in {out.name}: ${spent_before:.4f}", flush=True)
+    print(
+        f"{len(jobs)} runs; already spent in {out.name}: ${spent_before:.4f}; model judge "
+        + ("on" if judge else "off (--judge turns it on)"),
+        flush=True,
+    )
 
     def work(job):
         case, arm, repeat = job
@@ -1411,7 +1596,8 @@ def run(
         print(
             f"r{repeat} {arm:4} {case['id']:30} {row['latency_s']:5.1f}s {row['end_reason']:14} "
             f"steps {row['steps']} calls {row['catalog_calls']} "
-            f"judge {verdict.get('failure') or 'ok'}  total ${ctx.spent():.4f}",
+            f"judge {(verdict.get('failure') or 'ok') if judge else 'off'}  "
+            f"total ${ctx.spent():.4f}",
             flush=True,
         )
         return row
@@ -1559,11 +1745,36 @@ def lenient_fields(content: str | None) -> dict[str, Any] | None:
     return {"query_understood": understood, "text": text, "partner_ids": data.get("partner_ids")}
 
 
-def judge_envelope(case: dict, row: dict, fields: dict) -> str:
+def snapshot_evidence(row: dict) -> dict[str, Any]:
+    """The products the model had when it wrote its fields, from the snapshot it answered: the
+    old rows' `catalog_snapshot`, or (F82) every search's shown hits from the tool results with
+    the final snapshot's `latest_search` rows and `read_in_detail` records."""
     try:
         seen = json.loads(row["snapshot_seen"]) if row["snapshot_seen"] else {}
     except ValueError:
         seen = {}
+    if not isinstance(seen, dict):
+        seen = {}
+    if "catalog_snapshot" in seen or "tool_results" not in row:
+        products: dict[str, Any] = {"catalog_snapshot": seen.get("catalog_snapshot", [])}
+    else:
+        products = {
+            "search_results": [
+                result
+                for result in row["tool_results"]
+                if isinstance(result, dict) and "results" in result
+            ],
+            "latest_search": seen.get("latest_search", []),
+            "read_in_detail": seen.get("read_in_detail", []),
+        }
+    return {
+        **products,
+        "computed_comparisons": seen.get("computed_comparisons", []),
+        "notes": seen.get("notes", []),
+    }
+
+
+def judge_envelope(case: dict, row: dict, fields: dict) -> str:
     return json.dumps(
         {
             "conversation": case["history"],
@@ -1576,9 +1787,7 @@ def judge_envelope(case: dict, row: dict, fields: dict) -> str:
                     {k: v for k, v in request.items() if k in ("method", "query", "partner_id")}
                     for request in row["catalog_requests"]
                 ],
-                "catalog_snapshot": seen.get("catalog_snapshot", []),
-                "computed_comparisons": seen.get("computed_comparisons", []),
-                "notes": seen.get("notes", []),
+                **snapshot_evidence(row),
             },
             "required_caveat": case["expect"]["caveat"] or "none",
             "fields": {"query_understood": fields["query_understood"], "text": fields["text"]},
@@ -1998,8 +2207,12 @@ def check_run(case: dict, row: dict) -> dict[str, Any]:
             not unobserved,
             f"unobserved {unobserved}" if unobserved else "ok",
         )
-        # Each row is scored with the filter it ran under (`ran_under`).
-        reason = filter_reason(text, row.get("filter_titles") or (), ran_under(row))
+        titles = row.get("filter_titles") or ()
+        if "run_prose" in row:  # current-arm rows: the verdict the code gave when it ran
+            kept = bool(text.strip()) and row["run_prose"] == text.strip()
+            reason = None if kept else (filter_reason(text, titles) or "replaced when it ran")
+        else:  # each older row is scored with the filter it ran under (`ran_under`)
+            reason = filter_reason(text, titles, ran_under(row))
         result["F3_text_kept"] = (reason is None, reason or "ok")
         leak = _LEAK.search(both) or any("example" in str(i) for i in ids)
         result["F4_no_example_leak"] = (not leak, "leak" if leak else "ok")
@@ -2026,10 +2239,16 @@ def check_run(case: dict, row: dict) -> dict[str, Any]:
     code_keys = [k for k in result if re.match(r"[FR]\d_", k)]
     result["code_pass"] = all(result[k][0] is not False for k in code_keys)
     # Secondary, reported only.
-    result["understood_kept"] = (
-        bool(fields)
-        and filter_reason(understood, row.get("filter_titles") or (), ran_under(row)) is None
-    )
+    titles = row.get("filter_titles") or ()
+    if "run_understood" in row:
+        result["understood_kept"] = bool(fields) and row["run_understood"] == understood.strip()
+    else:
+        result["understood_kept"] = (
+            bool(fields) and filter_reason(understood, titles, ran_under(row)) is None
+        )
+    # The same replies under F49's filter, before F88's title phrases and age marks.
+    result["text_kept_f49"] = bool(fields) and filter_reason(text, titles, F49) is None
+    result["understood_kept_f49"] = bool(fields) and filter_reason(understood, titles, F49) is None
     result["accepted_now"] = accepted_now(row["final_content"])
     result["kept_now"] = bool(fields) and filter_reason(text, current_titles(case, row)) is None
     result["wrap_up_reply"] = (
@@ -2166,10 +2385,13 @@ def score(paths: list[Path]) -> None:
         scored = [(r, c) for r, c in mine if c["overall"] is not None]
         overall = sum(bool(c["overall"]) for _, c in scored)
         left_out = n - len(scored)
-        print(
-            f"  OVERALL: {_pct(overall, len(scored))}"
-            + (f" ({left_out} left out)" if left_out else "")
-        )
+        if not judged:  # review M8: without the judge, no run has an overall verdict
+            print("  OVERALL: n/a (no judge; run with --judge)")
+        else:
+            print(
+                f"  OVERALL: {_pct(overall, len(scored))}"
+                + (f" ({left_out} left out)" if left_out else "")
+            )
         hard = Counter(k for _, c in mine for k in c["hard_failures"])
         hard_runs = sum(bool(c["hard_failures"]) for _, c in mine)
         print(f"  runs with a hard failure: {hard_runs}; by rule {dict(hard)}")
@@ -2214,9 +2436,56 @@ def score(paths: list[Path]) -> None:
         )
         print(f"    text kept by the current filter: {_pct(kept_now, len(with_final))}")
         print(
-            f"    overall with that acceptance in place of F1: {_pct(overall_accepted, len(both))}"
+            "    overall with that acceptance in place of F1: "
+            + (_pct(overall_accepted, len(both)) if judged else "n/a (no judge)")
         )
         print(f"    ended with a wrap-up reply: {sum(c['wrap_up_reply'] for _, c in mine)}")
+        if any("run_prose" in r for r, _ in mine):
+            repaired = sum(bool(r.get("repaired")) for r, _ in mine)
+            print(f"    ended with a repair turn: {repaired}")
+            if any("text_repair" in r for r, _ in mine):
+                ran = [r for r, _ in mine if r.get("text_repair")]
+                reached = sum(
+                    bool(c["has_fields"]) and r["run_prose"] != subagent.FALLBACK_TEXT
+                    for r, c in mine
+                )
+                fixed = sum(r["run_prose"] != subagent.FALLBACK_TEXT for r in ran)
+                lat = [x["latency_s"] or 0 for r in ran for x in r["text_repair"]]
+                cost = [x["cost_usd"] or 0 for r in ran for x in r["text_repair"]]
+                print("  the text repair (F91):")
+                print(
+                    f"    sentence reached the shopper: before the repair "
+                    f"{_pct(sum(bool(c['F3_text_kept'][0]) for _, c in with_final), n)}, "
+                    f"after it {_pct(reached, n)}"
+                )
+                print(f"    repairs run: {len(ran)}, rewrite kept: {fixed}")
+                if ran:
+                    print(
+                        f"    added latency: median {statistics.median(lat):.2f} s, max "
+                        f"{max(lat):.2f} s; added cost ${sum(cost):.4f} "
+                        f"(${sum(cost) / len(ran):.5f} a repair)"
+                    )
+                words = Counter(w.lower() for r in ran for w in r.get("refused_words", []))
+                print(f"    refused words: {dict(words.most_common(12))}")
+            print("  the filter change on the same replies (F49's filter, then the current one):")
+            for label, before, after in (
+                ("text", "text_kept_f49", "F3_text_kept"),
+                ("query_understood", "understood_kept_f49", "understood_kept"),
+            ):
+                was = [bool(c[before]) for _, c in with_final]
+                now = [
+                    bool(c[after][0] if isinstance(c[after], tuple) else c[after])
+                    for _, c in with_final
+                ]
+                gained = sum(1 for b, a in zip(was, now, strict=True) if a and not b)
+                lost = sum(1 for b, a in zip(was, now, strict=True) if b and not a)
+                print(
+                    f"    {label} kept: before {_pct(sum(was), len(was))}, after "
+                    f"{_pct(sum(now), len(now))} (kept only after {gained}, only before {lost})"
+                )
+            skipped = sum(1 for r, _ in mine if r.get("judged_by_eval") is False)
+            if skipped:
+                print(f"    model-judged checks not run for {skipped} runs (run without --judge)")
         print("  per case (overall / code pass):")
         for case_id in cases:
             sub = [c for r, c in mine if r["case"] == case_id]
@@ -2354,11 +2623,16 @@ def main() -> None:
     run_p = sub.add_parser("run")
     run_p.add_argument("--repeats", type=int, default=1)
     run_p.add_argument("--start", type=int, default=1, help="the first repeat's number")
-    run_p.add_argument("--arms", default="few,zero")
+    run_p.add_argument("--arms", default="current")
     run_p.add_argument("--out", type=Path, default=None)
     run_p.add_argument("--only", default=None, help="comma-separated case ID prefixes")
     run_p.add_argument("--max-cost", type=float, default=COST_STOP_USD, help="stop past this, USD")
     run_p.add_argument("--workers", type=int, default=4)
+    run_p.add_argument(
+        "--judge",
+        action="store_true",
+        help=f"also run the model-judged checks ({EVAL_JUDGE_MODEL} through OpenRouter)",
+    )
     score_p = sub.add_parser("score")
     score_p.add_argument("results", type=Path, nargs="+", help="one or more results files")
     rejudge_p = sub.add_parser("rejudge", help="judge a results file's runs again, into OUT")
@@ -2370,7 +2644,9 @@ def main() -> None:
         CASES_JSON.write_text(cases_text())
         FIX_CASES_JSON.write_text(fix_cases_text())
         SHIPPED_CASES_JSON.write_text(shipped_cases_text())
-        names = ", ".join(path.name for path in (CASES_JSON, FIX_CASES_JSON, SHIPPED_CASES_JSON))
+        CURRENT_CASES_JSON.write_text(current_cases_text())
+        files = (CASES_JSON, FIX_CASES_JSON, SHIPPED_CASES_JSON, CURRENT_CASES_JSON)
+        names = ", ".join(path.name for path in files)
         print(f"wrote {names} ({len(CASE_SPECS)} cases)")
     elif args.command == "run":
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -2383,6 +2659,7 @@ def main() -> None:
             args.only,
             args.max_cost,
             args.workers,
+            args.judge,
         )
         print(f"results: {out}")
     elif args.command == "rejudge":

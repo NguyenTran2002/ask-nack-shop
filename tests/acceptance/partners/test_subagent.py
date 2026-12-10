@@ -77,7 +77,9 @@ def _search(query: str) -> ScriptedReply:
 def _final(partner_ids: list[str]) -> ScriptedReply:
     report = {
         "query_understood": "The Triple Eight Sweatsaver helmet, black, size small",
-        "text": "Two partners list it new; both also have used offers.",
+        # A text the filter keeps, so no text repair (F91) follows: the scripted replies still
+        # cover only the search loop.
+        "text": "Partners list it new, and some also have used offers.",
         "partner_ids": partner_ids,
     }
     return ScriptedReply(content=json.dumps(report))

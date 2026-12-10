@@ -410,8 +410,10 @@ def run_partner_button(
 
     The messages end with the Partners press. The search is for the last typed user message; a
     blank one, or none, searches for the photo (`PHOTO_ONLY_QUESTION`; the API admits that only
-    with a photo). A state that the report would push past `max_state_bytes` ends the stream with
-    one `partner_limit` error; a search still running after `partner_timeout_s`, with one
+    with a photo). The subagent reads the whole conversation before the press, the store's answer
+    to that message included (F89). A state that the report would push past `max_state_bytes`
+    ends the stream with one `partner_limit` error; a search still running after
+    `partner_timeout_s`, with one
     `unavailable` error (`PARTNER_TIMEOUT_TEXT`); any other failure before the report, with one
     internal error. None of them sends a state: the conversation's state is unchanged.
 
@@ -430,7 +432,10 @@ def run_partner_button(
         typed = [i for i, m in enumerate(messages) if m.role == "user" and m.kind == "text"]
         at = typed[-1] if typed else len(messages) - 1  # with no typed message: the (empty) press
         question = messages[at].content.strip() or PHOTO_ONLY_QUESTION
-        history = history_for_partners(messages[:at])
+        # Everything before the press (F89): the question and the store's answer to it too, so
+        # the subagent reads what the store identified and recommended. A blank question there is
+        # the photo-only message whose photo goes with the search.
+        history = history_for_partners(messages[:-1], question_at=at)
         # Every user message counts, the press included (partners_on_at).
         user_messages = sum(1 for message in messages if message.role == "user")
         llm = services.turn_client(settings, trace_id)

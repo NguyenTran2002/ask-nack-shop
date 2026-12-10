@@ -594,8 +594,11 @@ change that: the product the store's answer recommended stays chosen unless they
 and a partner offer of the same item in another pack, mentioned after a partner search, is not \
 their choice. Leave out anything they rejected, \
 anything they moved on from for another product for the same need, and options you listed that \
-they didn't pick. If nothing is clearly chosen, don't guess: add nothing, and ask which products \
-they'd like in the cart.
+they didn't pick, other than the one the store's answer recommended. Never ask before filling the \
+cart: when the conversation offered more than one option and the shopper picked none, add the \
+product the store's answer recommended for that need (not an offer from a partner follow-up), and \
+step 4's invitation lets them change it. Only when no answer recommended a product, add nothing \
+and ask which products they'd like in the cart.
 3. Add what the cart lacks, all in one step: cart_add for each chosen product, by the product ID \
 in an earlier answer's sources (a partner product by its partner_id), with the quantity they \
 asked for, else one. Quantities add up, so skip a product the cart already holds at that \
@@ -733,13 +736,18 @@ def build_messages(
 
 
 def history_for_partners(
-    messages: Sequence[ChatMessage], *, last_is_this_turn: bool = False
+    messages: Sequence[ChatMessage],
+    *,
+    last_is_this_turn: bool = False,
+    question_at: int | None = None,
 ) -> list[dict]:
     """The conversation for the partner subagent: role and text only (no sources, no photo). A
     pressed button reads as `PRESSED_TEXT`. Any other blank user message is `EARLIER_PHOTO_TEXT`,
     except that with `last_is_this_turn` (the history ends with this turn's message, as in
     `run_turn`) a blank last message is this turn's photo-only message, whose photo goes along
-    with the call (`PHOTO_ONLY_TEXT`)."""
+    with the call (`PHOTO_ONLY_TEXT`). `question_at` does the same for the message at that index:
+    the partner button's history runs to the press, past the question it searches for (F89), and
+    a blank question there is the photo-only message whose photo goes with the search."""
     last = len(messages) - 1
     history = []
     for index, message in enumerate(messages):
@@ -747,7 +755,7 @@ def history_for_partners(
         if message.kind in PRESSED_TEXT:  # before the blank check: a pressed message is empty
             content = PRESSED_TEXT[message.kind]
         elif message.role == "user" and not content.strip():
-            this_turn = last_is_this_turn and index == last
+            this_turn = (last_is_this_turn and index == last) or index == question_at
             content = PHOTO_ONLY_TEXT if this_turn else EARLIER_PHOTO_TEXT
         history.append({"role": message.role, "content": content})
     return history

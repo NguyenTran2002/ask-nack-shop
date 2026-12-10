@@ -13,6 +13,11 @@ committed rows:
   `report_format_filter_shipped.py`: model-number-shaped title tokens only, a bare number only
   after a word in a phrase copied from one title, counting words and "www." refused.
 
+- `F49`: the filter of F49 (code `082ca3a`, unchanged through `99e25bf`), from
+  `report_format_filter_f49.py`: model identifiers from observed titles only, never a standalone
+  number. Not the filter any committed row ran under: the current arm scores its replies with it
+  as well, as the "before" of F88's title phrases and age marks, on the same replies.
+
 Rows run on later code are scored with the current production filter. Copied verbatim from
 those versions; never edit them.
 """
@@ -21,6 +26,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+import report_format_filter_f49 as f49
 import report_format_filter_shipped as shipped
 
 NUMBER = re.compile(
@@ -111,3 +117,4 @@ SHIPPED = Filter(
     "shipped", shipped._without_title_numbers, shipped._NUMBER, shipped._FINANCIAL, www=True
 )
 SHIPPED_CODE_SHA256 = "bd840858"  # prefix of the shipped rows' `code_sha256`
+F49 = Filter("f49", f49._without_title_numbers, f49._NUMBER, f49._FINANCIAL, www=True)
