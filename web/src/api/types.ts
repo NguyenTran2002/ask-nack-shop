@@ -1,4 +1,4 @@
-// Mirrors src/nackshop/contracts/ (events.py, chat.py, partners.py, products.py, colors.py, and
+// Mirrors src/nackshop/contracts/ (events.py, chat.py, partners.py, products.py, colors.py, detail.py, and
 // cards.py and cart.py from the checkout backend plan's Task 1) plus design Section 7 (ProductCard,
 // CitationEvent.card, CartLine, Cart, CartEvent, ChatMessage.kind).
 export type Catalog = "project-2020" | "extended-2023";
@@ -6,7 +6,7 @@ export type CardSource = Catalog | "partner";
 export type Color = "black" | "white" | "gray" | "silver" | "red" | "pink" | "orange" | "yellow"
   | "gold" | "green" | "blue" | "purple" | "brown" | "beige" | "clear" | "multicolor";
 export type ErrorCode = "internal" | "bad_request" | "bad_state" | "bad_photo" | "too_long"
-  | "photo_too_large" | "rate_limited" | "budget_exhausted" | "partner_limit" | "unavailable";
+  | "photo_too_large" | "rate_limited" | "budget_exhausted" | "partner_limit" | "unavailable" | "not_found";
 /** "network" is client-only: the fetch failed, or the response was not an SSE body. */
 export type UiErrorCode = ErrorCode | "network";
 export type MessageKind = "text" | "partners" | "checkout";
@@ -31,10 +31,24 @@ export type CartLabel = "2020 listing" | "2023 listing" | "partner, today";
 export interface CartLine { card: ProductCard; quantity: number; unit_price: number; label: CartLabel }
 export interface Cart { lines: CartLine[]; subtotal: number }
 
+/** One line of a product's details (contracts/detail.py `SpecRow`). */
+export interface SpecRow { label: string; value: string }
+/** A store product for the product detail view, `GET /api/products/{catalog}/{product_id}` (contracts/detail.py). Its
+ *  source is `catalog` and `listed_year`; the one URL it carries is its photo's. */
+export interface ProductDetail {
+  product_id: string; catalog: Catalog; listed_year: number; title: string;
+  price_low: number | null; price_high: number | null; main_image_url: string | null;
+  rating: number | null; rating_count: number | null; brand: string | null; category_path: string[]; age: string | null;
+  about: string[]; description: string[]; specs: SpecRow[];
+  color_primary: Color | null; color_secondary: Color | null;
+}
+
 export type ApiEvent =
   | { type: "step"; label: string }
   | { type: "tool_call"; call_id: string; name: string; arguments: Record<string, unknown> }
-  | { type: "tool_result"; call_id: string; name: string; summary: string; product_ids: string[] }
+  // `cards`: one per store product the result returned with listing data, in `product_ids` order (an ID may have none;
+  // partner products never do). Absent from recordings made before it existed: read as empty.
+  | { type: "tool_result"; call_id: string; name: string; summary: string; product_ids: string[]; cards?: ProductCard[] }
   // Markdown; a figure the checks couldn't verify comes wrapped in <unverified> tags (F51, src/unverified.ts).
   | { type: "text"; delta: string }
   | { type: "citation"; product_id: string; catalog: CardSource; card?: ProductCard }

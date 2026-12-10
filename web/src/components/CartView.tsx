@@ -2,7 +2,8 @@
 // says NACK filled it, then one line per product (its photo on a white mount, its title, the merchant that sells a
 // partner product, and its price, with the quantity when there is more than one), then the total and Place order. The
 // total is the server's `subtotal`, as given: nothing here adds anything up. No listing year or catalog label: to the
-// shopper a store price is simply the store's (the product detail view will name the source).
+// shopper a store price is simply the store's (the product detail view names the source). A line opens its product's
+// detail view: its title is the button, reaching over the line (cart.css).
 //
 // The lede and the lines are the panel's scrolling body (the Sheet resets it to the top on each cart change, through
 // `bodyRef`); the total and Place order follow the last line, and stay in view at the sheet's foot when the lines
@@ -13,6 +14,7 @@ import { useEffect, useState, type AnimationEvent, type Ref } from "react";
 import type { Cart, CartLine } from "../api/types";
 import { formatMoney, linePrice, lineSource, safeHref } from "../format";
 import { useCalm } from "../hooks/useCalm";
+import { useOpenDetail } from "../state/detail";
 import "../styles/sheet.css";
 import "../styles/cart.css";
 import { ProductPhoto } from "./ProductPhoto";
@@ -80,6 +82,7 @@ function rowsOf(cart: Cart, leaving: Leaving[]): { line: CartLine; leaving: bool
 
 export function CartView({ cart, busy, onPlaceOrder, bodyRef }: CartViewProps) {
   const calm = useCalm();
+  const open = useOpenDetail();
   // The cart as last seen and what its changes marked: adjusted while rendering when NACK sends a new cart.
   const [seen, setSeen] = useState<Seen>(() => ({ cart, marks: NO_MARKS, leaving: NO_LEAVING }));
   let now = seen;
@@ -127,7 +130,12 @@ export function CartView({ cart, busy, onPlaceOrder, bodyRef }: CartViewProps) {
                 >
                   <ProductPhoto url={photo} alt="" className="line-photo" />
                   <div>
-                    <p className="line-title">{line.card.title}</p>
+                    <p className="line-title">
+                      <button type="button" className="line-open" aria-haspopup="dialog" tabIndex={gone ? -1 : undefined}
+                        onClick={() => open({ kind: "card", card: line.card })}>
+                        <span>{line.card.title}</span>
+                      </button>
+                    </p>
                     {source && <p className={partner ? "line-src partner" : "line-src"}>{source}</p>}
                   </div>
                   {/* Keyed by what it says, so a second change while the first still inks in starts afresh. */}

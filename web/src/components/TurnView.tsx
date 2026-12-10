@@ -1,11 +1,11 @@
 // One question and NACK's reply to it: the shopper's slip (or the stamp of a pressed button), the working line and the
 // bench of tool visuals while NACK works, then the folded steps, the answer, its products as paper tags, NACK's partner
 // suggestion, or the note of a turn that failed.
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { visibleCards } from "../format";
 import { isCalm, useCalm } from "../hooks/useCalm";
 import { landingClock, LAND_APART_MS } from "../motion/landing";
-import type { Turn } from "../state/conversation";
+import { turnCards, type Turn } from "../state/conversation";
 import { benchSteps } from "../tools";
 import { Answer } from "./Answer";
 import { Bench } from "./Bench";
@@ -78,11 +78,11 @@ function Reply({ turn, suggestion, onSearchPartners, reveal, delay }: ReplyProps
   const [everything, setEverything] = useState(false);
   const { shown, more } = visibleCards(turn.cards, everything ? Infinity : MAX_TAGS);
   const grid = useRef<HTMLDivElement>(null);
-  // "+N more" sits at the foot of the answer: focus moves to the first tag it revealed (the button is gone), and the
-  // revealed row, which may land below the fold, is brought into view.
+  // "+N more" sits at the foot of the answer: focus moves to the first tag it revealed (its button: the "+N more" one is
+  // gone), and the revealed row, which may land below the fold, is brought into view.
   useEffect(() => {
     if (!everything) return;
-    (grid.current?.children[MAX_TAGS] as HTMLElement | undefined)?.focus({ preventScroll: true });
+    grid.current?.children[MAX_TAGS]?.querySelector<HTMLElement>(".tag-open")?.focus({ preventScroll: true });
     grid.current?.lastElementChild?.scrollIntoView({ block: "nearest", behavior: isCalm() ? "auto" : "smooth" });
   }, [everything]);
   // Claimed in reading order (the tags, "+N more", the suggestion), so each lands after the one above it.
@@ -122,6 +122,9 @@ export function TurnView({
   const bench = benchShown || fold.leaving;
   // A turn that failed after its answer had started keeps the working line's room, so its dimmed answer stays put.
   const held = turn.status === "error" && (turn.answer !== "" || turn.cards.length > 0);
+  // Every product the turn has a card for: the bench and the opened steps draw them as themselves.
+  const { steps, cards: cited } = turn;
+  const cards = useMemo(() => turnCards({ steps, cards: cited }), [steps, cited]);
   return (
     <article className="turn" data-turn-id={turn.id} data-status={turn.status} data-index={index} data-folded={fold.folded || undefined}>
       {turn.kind === "text"
@@ -132,8 +135,8 @@ export function TurnView({
       {(working || folding || bench || held) && (
         <div className="work" data-held={held || undefined}>
           {working && <WorkingLine turn={turn} />}
-          {folding && <Steps steps={turn.steps} initiallyOpen={stepsOpen} photo={turn.photo?.preview} />}
-          {bench && <Bench steps={turn.steps} photo={turn.photo?.preview} leaving={!benchShown} />}
+          {folding && <Steps steps={turn.steps} initiallyOpen={stepsOpen} photo={turn.photo?.preview} cards={cards} />}
+          {bench && <Bench steps={turn.steps} photo={turn.photo?.preview} leaving={!benchShown} cards={cards} />}
         </div>
       )}
       {(turn.answer || turn.cards.length > 0 || suggestion !== null) && (

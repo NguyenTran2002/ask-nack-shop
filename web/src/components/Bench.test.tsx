@@ -1,14 +1,15 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { TimedEvent } from "../api/player";
 import type { MessageKind } from "../api/types";
 import {
   askPartnersTurn, cartChangeTurn, cartCheckTurn, checkoutTurn, colorsTurn, compareTurn, extendedTurn, figuresTurn, helmetTurn, partnersTurn, photoTurn,
 } from "../demo/scripted";
-import { initialConversation, reduce, type Conversation, type Step } from "../state/conversation";
+import { initialConversation, reduce, turnCards, type Conversation, type Step } from "../state/conversation";
+import { DetailContext, type DetailTarget } from "../state/detail";
 import { Bench } from "./Bench";
 
 afterEach(cleanup);
@@ -25,6 +26,11 @@ function play(events: TimedEvent[], upTo = events.length, kind: MessageKind = "t
   );
 }
 const stepsOf = (conv: Conversation): Step[] => conv.turns.at(-1)!.steps;
+/** The products the conversation's last turn has cards for, as TurnView gives them to the bench. */
+const cardsOf = (conv: Conversation) => turnCards(conv.turns.at(-1)!);
+/** A stream as an older recording made it, before tool results carried cards. */
+const withoutCards = (events: TimedEvent[]): TimedEvent[] =>
+  events.map((e) => (e.event.type === "tool_result" ? { ...e, event: { ...e.event, cards: undefined } } : e));
 /** The index just after the `n`th event of `type` (1-based) in a stream. */
 function after(events: TimedEvent[], type: string, n = 1): number {
   let seen = 0;
@@ -48,26 +54,68 @@ describe("the bench", () => {
     expect(document.querySelector(".bench")!.getAttribute("aria-hidden")).toBe("true");
   });
 
-  test("a search lays its query as a slip; while it runs, faint tags wait; then a blank tag lands for each product found", () => {
+  test("a search lays its query as a slip; while it runs, faint tags wait; then each product found lands as itself", () => {
     const ev = helmetTurn();
-    const { rerender } = render(<Bench steps={stepsOf(play(ev, after(ev, "tool_call")))} />);
+    const at = (n: number) => play(ev, n);
+    const { rerender } = render(<Bench steps={stepsOf(at(after(ev, "tool_call")))} cards={cardsOf(at(after(ev, "tool_call")))} />);
     const search = row(0);
     expect(search.dataset.state).toBe("working");
     expect(search.querySelector(".t-slip")!.textContent).toBe("skateboard helmet");
     expect(all(search, ".mini.ghost")).toHaveLength(3);
     expect(note(search)).toBeNull();
 
-    rerender(<Bench steps={stepsOf(play(ev, after(ev, "tool_result")))} />);
+    const done = at(after(ev, "tool_result"));
+    rerender(<Bench steps={stepsOf(done)} cards={cardsOf(done)} />);
     expect(row(0)).toBe(search); // the same row, now done: nothing is laid twice
     expect(search.dataset.state).toBe("done");
     expect(all(search, ".mini.ghost")).toHaveLength(0);
     const tags = all(search, ".t-found .mini");
-    // At most five tags, then "+N".
-    expect(tags).toHaveLength(5);
-    expect(search.querySelector(".t-more")!.textContent).toBe("+1");
-    // Never invented: the tags carry no title, price or photo, since no card has arrived yet.
-    expect(tags.every((t) => t.textContent === "" && !t.querySelector("img"))).toBe(true);
+    // At most four tags, then "+N".
+    expect(tags).toHaveLength(4);
+    expect(search.querySelector(".t-more")!.textContent).toBe("+2");
+    // Each is the product its result's card names: its photo and its title, in the result's order.
+    const result = done.turns[0].steps[0].cards!;
+    expect(tags.map((t) => t.classList.contains("real"))).toEqual([true, true, true, true]);
+    expect(tags.map((t) => t.querySelector(".mini-title")!.textContent)).toEqual(result.slice(0, 4).map((c) => c.title));
+    expect(tags.map((t) => t.querySelector("img")!.getAttribute("src"))).toEqual(result.slice(0, 4).map((c) => c.image_url));
     expect(note(search)).toBe("6 products found");
+  });
+
+  test("a result without cards (an older recording) lands blank tags: never invented", () => {
+    const ev = withoutCards(helmetTurn());
+    const done = play(ev, after(ev, "tool_result"));
+    render(<Bench steps={stepsOf(done)} cards={cardsOf(done)} />);
+    const tags = all(row(0), ".t-found .mini");
+    expect(tags).toHaveLength(4);
+    expect(tags.every((t) => !t.classList.contains("real") && t.textContent === "" && !t.querySelector("img"))).toBe(true);
+  });
+
+  test("a product on the bench opens the detail view with a click, but is never a Tab stop (the bench is for the eye)", () => {
+    const open = vi.fn<(t: DetailTarget) => void>();
+    const done = play(helmetTurn());
+    render(<DetailContext value={open}><Bench steps={stepsOf(done)} cards={cardsOf(done)} /></DetailContext>);
+    const first = all(row(0), ".t-found .mini")[0];
+    expect(first.tagName).toBe("BUTTON");
+    expect(first.getAttribute("tabindex")).toBe("-1");
+    expect(first.hasAttribute("aria-label")).toBe(false); // the bench is hidden from readers as a whole
+    fireEvent.click(first);
+    expect(open).toHaveBeenCalledWith({ kind: "card", card: done.turns[0].steps[0].cards![0] });
+  });
+
+  test("the listings a step reads and the product a comparison is about show as themselves while they run", () => {
+    const ev = compareTurn();
+    const reading = play(ev, after(ev, "tool_call", 2));
+    const { rerender } = render(<Bench steps={stepsOf(reading)} cards={cardsOf(reading)} />);
+    // The search found them first, so the cards being read are already the products, before their result.
+    const fan = all(row(1), ".fan .card");
+    expect(fan.map((c) => c.querySelector(".mini-title")?.textContent)).toEqual([
+      "Mongoose Kids Mountain Bike Helmet Zone Collection",
+      "Hornit Mini Lids Multi-Sport Helmet with Rear Light | CPSC Certified for Biking, Skateboarding, and Skating | Fully Adjustable for Comfort and Safety",
+      "Triple Eight Sweatsaver Liner Skateboarding Helmet, Zest Rubber, Small",
+    ]);
+    const comparing = play(ev, after(ev, "tool_call", 3));
+    rerender(<Bench steps={stepsOf(comparing)} cards={cardsOf(comparing)} />);
+    expect(row(2).querySelector(".subject .mini-title")!.textContent).toBe("Mongoose Kids Mountain Bike Helmet Zone Collection");
   });
 
   test("a search by the shopper's photo shows that photo on its slip", () => {
@@ -90,8 +138,8 @@ describe("the bench", () => {
     const step: Step = { label: "s", callId: "c", tool: "search", args: { text: "x" }, summary: "14 products found", done: true,
       productIds: Array.from({ length: 14 }, (_, i) => `P${i}`) };
     render(<Bench steps={[step]} />);
-    expect(all(row(0), ".t-found .mini")).toHaveLength(5);
-    expect(row(0).querySelector(".t-more")!.textContent).toBe("+9");
+    expect(all(row(0), ".t-found .mini")).toHaveLength(4);
+    expect(row(0).querySelector(".t-more")!.textContent).toBe("+10");
   });
 
   test("reading listings turns one card per listing asked for, and marks the ones read", () => {
@@ -333,5 +381,20 @@ describe("the bench", () => {
     render(<Bench steps={stepsOf(play(helmetTurn()))} leaving />);
     expect(document.querySelector(".bench")!.classList.contains("leaving")).toBe(true);
     expect(rows().map((r) => r.style.getPropertyValue("--j"))).toEqual(["0", "1"]);
+  });
+});
+
+describe("rows scrolled off the bench (fix round 1)", () => {
+  test("are gone for the pointer and the Tab key too: no click meant for the print or the working line lands on them", () => {
+    const steps: Step[] = Array.from({ length: 6 }, (_, i) => ({
+      label: "s", callId: `c${i}`, tool: "search", args: { text: `q${i}` }, summary: "1 product found", done: true, productIds: ["B01MYTOKV8"],
+    }));
+    render(<Bench steps={steps} />);
+    expect(rows().map((r) => r.classList.contains("gone"))).toEqual([true, true, false, false, false, false]);
+    const rule = /\.bench \.tool\.gone \{([^}]*)\}/.exec(sheet("tools.css").replace(/\/\*[\s\S]*?\*\//g, ""))?.[1] ?? "";
+    expect(rule).toMatch(/opacity: 0/);
+    expect(rule).toMatch(/visibility: hidden/); // out of hit-testing and focus, once faded
+    expect(rule).toMatch(/pointer-events: none/);
+    expect(rule).toMatch(/visibility 0s linear \.35s/);
   });
 });

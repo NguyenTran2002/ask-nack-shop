@@ -2,12 +2,21 @@
 // built, tested and shown without a server. Catalog cards copy fixtures/records and
 // fixtures/colors.jsonl; partner records copy fixture_partner_products() in
 // src/nackshop/testing/partners.py. Step labels and summaries follow src/nackshop/agent/tools.py.
+// A tool result carries the cards of the store products it returned with listing data (search hits, listings read,
+// the listings a price comparison used), as the live API's do. The product detail view reads these products from
+// SCRIPTED_DETAILS (details.json: the API's own detail builder run on the same fixture records, checked by
+// tests/unit/api/test_detail.py), so the demo opens every product offline.
 import type { Transport } from "../api/client";
 import { playEvents, type TimedEvent } from "../api/player";
 import type {
-  ApiEvent, Cart, CartLabel, CartLine, CardSource, ChatRequest, Color, PartnerProduct, ProductCard, SignedPartnerReport, UiErrorCode,
+  ApiEvent, Cart, CartLabel, CartLine, CardSource, ChatRequest, Color, PartnerProduct, ProductCard, ProductDetail, SignedPartnerReport,
+  UiErrorCode,
 } from "../api/types";
+import details from "./details.json";
 import type { Recording } from "./types";
+
+/** The scripted products' detail view data, by product ID. */
+export const SCRIPTED_DETAILS = details as Record<string, ProductDetail>;
 
 export const HELMET_Q = "A skateboard helmet under $40?";
 export const HELMET_ANSWER =
@@ -125,8 +134,13 @@ const cite = (t: number, id: string): Row => {
 };
 const call = (t: number, call_id: string, name: string, args: Record<string, unknown>): Row =>
   [t, { type: "tool_call", call_id, name, arguments: args }];
-const result = (t: number, call_id: string, name: string, summary: string, product_ids: string[] = []): Row =>
-  [t, { type: "tool_result", call_id, name, summary, product_ids }];
+/** The tools whose results carry their store products' cards (a cart tool's line carries its own; a partner product
+ *  never has one). */
+const LISTING_TOOLS = new Set(["search", "get_products", "price_stats"]);
+const result = (t: number, call_id: string, name: string, summary: string, product_ids: string[] = []): Row => {
+  const cards = LISTING_TOOLS.has(name) ? product_ids.flatMap((id) => (id in CARDS ? [CARDS[id]] : [])) : [];
+  return [t, { type: "tool_result", call_id, name, summary, product_ids, cards }];
+};
 const step = (t: number, label: string): Row => [t, { type: "step", label }];
 const finish = (t: number, name: string): Row[] => [[t, { type: "state", state: `scripted-${name}` }], [t, { type: "done", cost_usd: 0.002 }]];
 /** Citations 200 ms apart from `t`, then the rest of the rows' tail. */

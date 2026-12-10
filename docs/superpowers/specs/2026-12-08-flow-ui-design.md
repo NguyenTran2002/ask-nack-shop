@@ -53,17 +53,20 @@ the model takes is visible, but quietly, and the final answer stays the focal po
   served 74,991 of 75,000 in our download). A photo that fails to load shows a paper placeholder.
 - Labels the data requires: colors labelled as judged by a model from the photo (F6); partner
   fields Shopify marks "Inferred" labelled (7.4). Since December 9 (Nguyen): the store reads as
-  real. Answers, cart lines, the order confirmation and the steps name no listing year or range,
-  and every store price reads as the store's own; nothing calls the cart or the order simulated,
-  and nothing claims a payment, charge, shipping or delivery either. Where a product comes from
-  (2020 data, 2023 data, Shopify) is the product detail view's to show; the product tags keep
-  their listing year and "2023 range" note until that view lands.
+  real. Answers, tags, cart lines, the order confirmation and the steps name no listing year or
+  range, and every store price reads as the store's own; nothing calls the cart or the order
+  simulated, and nothing claims a payment, charge, shipping or delivery either. Where a product
+  comes from ("2020 catalog", "2023 range", "Shopify catalog", with the year a store price was
+  listed in) and the colors a model judged are the product detail view's to show (5.11), the one
+  place they appear; the tags dropped their year, range and color notes when it landed.
 - Image assets, if any, may use OpenAI's image model within the $50 cap shared with the ad;
   default to CSS and SVG.
 
 ## 4. Approaches considered
 
-**How the cards get their data** (today `CitationEvent` has only `product_id` and `catalog`):
+**How the cards get their data** (today `CitationEvent` has only `product_id` and `catalog`; since
+December 9 a `tool_result` carries its store products' cards too, so the steps show real products:
+Section 7):
 
 1. **The citation carries the card** (chosen). When the checks pass a citation, the server already
    holds that product's record from this turn's tool results, so the `citation` event gains a
@@ -110,8 +113,9 @@ keyboard shortcut) lists the recorded replays.
   those labels and pieces rather than as tool names and arguments in monospace (Nguyen, December
   9, F52); the result's words stay text for screen readers. Never cost or tokens.
 - The **answer** is the focal point: Markdown prose, then the cited products as **paper tags**
-  (photo, title, price, quiet labels), in citation order, at most six with "+N more". A product
-  the answer mentions only to rule it out gets no tag (December 9).
+  (photo, title, price; a partner product's merchant), in citation order, at most six with
+  "+N more". A product the answer mentions only to rule it out gets no tag (December 9). Each tag
+  opens the product detail view (5.11).
 - If the agent emits `suggest_partners`, a one-line paper note under the answer offers the
   Partners pill (pointing at it); the pill itself gets a gentle nudge.
 
@@ -120,6 +124,17 @@ keyboard shortcut) lists the recorded replays.
   gathering on a quiet scale, figures inking in, merchants visited, a line sliding into the cart),
   to keep the shopper engaged while waiting, as Ask NACK's timeline did. It folds into "N steps"
   when the answer lands, without moving the answer. Web plan Task 17.
+- **Update (December 9, the lead):** the products on the bench are real. A step's tags (70 × 64,
+  about a third of an answer tag's width) show the product whenever the turn has its card (a
+  result's `cards`, a citation's, a cart line's): it lands with the first words of its title
+  inking in and its photo soaking into the tag's white window as it arrives; the listings a step
+  reads and the product a price comparison is about are often ones a search already found, so they
+  show as themselves while they run. A search shows four tags,
+  then "+N". A tag stays blank only where no card came (a recording from before results carried
+  cards). At the fold the rows lift away and the answer's tags land: the same products, full size,
+  the few NACK chose. Every product on the bench and in the opened steps opens the detail view; in
+  the opened steps each is a button named by its title (the bench, drawn for the eye, answers a
+  click only).
 
 ### 5.3 Partners
 - The **Partners** pill is always present (7.4). The first click turns partners on for the
@@ -130,8 +145,12 @@ keyboard shortcut) lists the recorded replays.
   this is one step; its own searches stay inside the Prices & Partners seat's entry point), then
   the `partner_report` slides the **sheet** over from the right: what the subagent understood it
   searched for (its opening line), offers grouped by product (photo, title, merchant, price,
-  condition, "Inferred" labels), each offer linking out to the merchant in a new tab. No source
-  line or "live today" label: where the offers came from is the product detail view's to say.
+  condition, "Inferred" labels), each offer linking out to the merchant in a new tab. A group shows
+  its three cheapest offers, then "+N more" for the rest (a real group carried seven, $13.99 to
+  $42.65, some from sellers whose listing was another product). A group's title opens the product
+  detail view with every offer, and so does a click on an offer's row (its merchant link still
+  goes to the merchant). No source line or "live today" label: where the offers came from is the
+  detail view's to say.
 - Then the conversation continues in the main thread: in the same `/api/partners` request, the
   main agent writes a short follow-up (one to three sentences) comparing the partner offers with
   what the store carries, under the same checks as any answer (my call: one more model call, but
@@ -147,7 +166,8 @@ keyboard shortcut) lists the recorded replays.
   adds the lines with cart tools, says what it added in one or two lines, and invites changes.
 - The **sheet** shows the cart: each line's photo, title, quantity and unit price (a partner line
   also names the merchant that sells it, "Sold by Ramp Life"), and the **Total**, computed in
-  code. No listing year, source label or note on the total (December 9).
+  code. No listing year, source label or note on the total (December 9). A line's title opens the
+  product detail view.
 - The shopper keeps chatting to change it ("drop the blue one", "two of those"); each change
   updates the sheet with a small animation.
 - One slide-over slot: when both a partner report and a cart exist, the sheet has two tabs
@@ -167,8 +187,11 @@ keyboard shortcut) lists the recorded replays.
 ### 5.6 Photos
 One photo per message, on the latest message only: JPEG, PNG or WebP. The browser downsizes it
 to a 1,024 px long edge (the size the API normalizes to) before sending; the API still refuses anything over 5 MiB, 16 million
-pixels or 4,096 px a side. A preview chip in the composer has a remove button. Never stored
-(ARCHITECTURE 8).
+pixels or 4,096 px a side. Never stored (ARCHITECTURE 8). Since December 9 (the lead: "photos
+attached should be bigger to be visible") the shopper sees it: in the composer, a 76 px print
+tucked into the strip and rising above its edge, with its remove button; in the thread, a print
+in the question's slip, whole, up to 184 px on its long side, beside the words (above them on a
+phone). Either print opens the photo full size in the detail view's shell.
 
 ### 5.7 Errors and limits
 An error appears in the thread as a paper note in plain words with a retry button. Rate limits
@@ -189,6 +212,41 @@ order and the confirmation are client-side, so a replay ends with the cart open 
 clicks Place order live. The player and a recording script are built now; tests use recordings
 made against the fixtures; the demo recordings are made from the live API once the real
 retriever and partner subagent have landed (tonight), and re-made if they change.
+
+### 5.11 The product detail view (December 9, the lead)
+Every product the shopper sees opens one view: an answer's tag, a step's product, a cart line, a
+partner group or one of its offers. It is a large deckled washi sheet over a veil of the page's own
+paper (a modal dialog, labelled by the product's title; focus moves to the title and back to what
+opened it; Escape, Close and a click on the veil close it, and Escape never also closes the side
+sheet; Tab stays inside; the page behind is inert and the thread doesn't scroll). It drifts in and
+settles; it lifts away. 880 px wide on a laptop, the full window on a phone.
+- **A store product** (`GET /api/products/{catalog}/{product_id}`, Section 7): what its card says
+  shows at once (photo, title, price); the rest soaks in. The photo large on a white mount beside
+  the brand, the title, the rating and its count (2023: "4.8 out of 5 · 90,121 ratings", never
+  reviews), the price, and a short list of facts: category path, ages, the colors a model judged
+  ("judged by a model from the photo", the note that left the tags), and the **source**: "2020
+  catalog" or "2023 range", "Listed in 2020" or "2023" under it (the year that left the tags).
+  A product branded "Amazon" gets no exemption: its title and brand stay as written (F41), but
+  sentences such as "An Amazon brand" or "the Amazon Renewed Guarantee" are dropped.
+  Then the listing's bullets and details side by side and its description across under them, each
+  folded when long ("Show all 8 points", "Show all 12 details", "Read more"). The API drops the
+  source store's apparatus (URLs, its own codes and sales ranks, shipping notes, sentences that
+  sell through Amazon) and never adds the word Amazon; a product's own title and brand stay as
+  written (F41). No link to an original listing.
+- **A partner product**: from the report the page holds: photo, title, "7 offers from 7
+  merchants", "from $13.99" (the price its tag shows: the cheapest new offer in dollars), every
+  offer cheapest first, dollars first (merchant linking to its own store in a new
+  tab, price, and what Shopify inferred as plain facts: "Condition: new (inferred by Shopify)",
+  "Age range: Level 2 (3m+, Medium Flow) (inferred by Shopify)"), the offer clicked in the sheet
+  washed in the accent, and the source "Shopify catalog". Answers no longer mention inference, so
+  this and the sheet's labels are where it shows. A partner tag whose report the page no longer
+  holds shows what its card carries.
+- **The shopper's photo**, full size, captioned "Your photo".
+The scripted demo opens its products offline from details the API's own builder made from the
+same fixture records (`web/src/demo/details.json`), without colors (the fixture's are synthetic,
+and beside the photo they would read as a model's mistake).
+Every pressable piece answers a tap with a ring of verdigris ink that opens where it was pressed
+and spreads as it fades (look spec, `tap-pulse`); the piece itself stays still.
 
 ## 5.10 Milestones and cuts
 
@@ -234,6 +292,19 @@ All in the lead's contracts (`src/nackshop/contracts/`); the agent and API core 
   plus its `ColorRecord`, or a `PartnerProduct` (its lowest new USD offer).
 - **`CitationEvent.card: ProductCard`** (required): set by the citation check from this turn's
   tool results.
+- **`ToolResultEvent.cards: list[ProductCard]`** (December 9, default empty): one card per store
+  product the tool returned with listing data (search hits, listings read, the listings a price
+  comparison used), in `product_ids` order, built like a citation's card; partner products never
+  (the report carries them). The web reads a missing field as empty, so older recordings play.
+- **Product detail** (December 9): `GET /api/products/{catalog}/{product_id}` returns a
+  `ProductDetail` (`src/nackshop/contracts/detail.py`): product ID, catalog and listing year, title,
+  price, `main_image_url` (its one URL), rating and count, brand, category path, age in words,
+  bullets, description paragraphs, details as label and value, judged colors. Read through the
+  retriever's `get_products` and the color table, no model call. Any other catalog, a non-ASIN ID or
+  a product not in that catalog is a 404; it has its own per-client limit (60 a minute, 600 an
+  hour, 2,000 a day), apart from chat's; a catalog that can't be read is a clean 503. Refusals are
+  the chat routes' one `error` event. The browser may keep a detail an hour; the page keeps every
+  detail it read.
 - **Cart**: `CartLine` (`card: ProductCard`, `quantity` 1 to 10, `unit_price`, `label`: one of
   `"2020 listing"`, `"2023 listing"`, `"partner, today"`, kept as data: since December 9 neither
   the shopper nor the model reads it; a partner line's merchant is on its card), `Cart` (`lines`, at most 20; `subtotal` computed in code), carried in the signed
@@ -264,7 +335,13 @@ All in the lead's contracts (`src/nackshop/contracts/`); the agent and API core 
 ## 8. Testing
 
 - Vitest for the event reducer (a stream of events in, the screen state out), the cart sheet, the
-  replay player and the reset after Continue chatting, driven by recorded and scripted streams.
+  replay player and the reset after Continue chatting, driven by recorded and scripted streams;
+  the product detail view and the steps' real products on scripted streams and a synthetic partner
+  report shaped like a live one (`web/src/dev/partnerReport.ts`: fictional merchants, `.example`
+  links, a group of seven offers with junk-priced sellers).
+- Python tests for the detail route and builder (found, unknown, bad catalog, the limit, a database
+  error, nothing that says Amazon or links to a listing; the scripted demo's details match the
+  builder on the fixture records).
 - Python tests for the card builder, the cart tools (prices from records and signed reports only;
   rejects unknown IDs, tampered state and quantities out of range), the checkout turn and
   `CartEvent`, on the existing fakes.

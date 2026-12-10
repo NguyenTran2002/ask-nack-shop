@@ -1,10 +1,10 @@
 /* A step's pieces (StepVisual.tsx), on the bench (Bench.tsx) while NACK works and at rest in the opened steps (Steps.tsx)
    once the answer is in. While NACK works, each tool call lays its own piece on the page under the working line, a
-   smaller rehearsal of the answer's tags (about a fifth of their scale). Rows are 60 px tall, 14 px apart (a 74 px
+   smaller rehearsal of the answer's tags (about a third of their width). Rows are 60 px tall, 14 px apart (a 74 px
    pitch), at most four (282 px); their pieces start where the working line's words do (25 px). Nothing reaches the
    answer's 21 px, and the heaviest text is exactly the tag's price (19 px Mincho 600). Full ink only for slip text and
-   results; everything else ink2 or ink3; the one accent only on the drops, the thread, the seeking and visiting drops and
-   "2023 range". Every motion here moves transform and opacity only (aside from the soak's blur on small text, the halo
+   results; everything else ink2 or ink3; the one accent only on the drops, the thread and the seeking and visiting
+   drops. Every motion here moves transform and opacity only (aside from the soak's blur on small text, the halo
    of words inking in, and the fill of a 7 px drop), with the look spec's easings; paper keeps a still shadow no deeper than the paper's, and
    nothing blends while it moves. Every loop runs on the compositor: a still screen with all of them running repaints
    nothing. */
@@ -17,7 +17,9 @@
 .tool { position: relative; display: flex; align-items: center; gap: 14px; height: 60px; white-space: nowrap; }
 .bench .tool { padding-left: 25px; }
 .bench .tool + .tool { margin-top: calc(var(--pitch) - 60px); } /* 14 px; narrow windows widen the pitch (narrow.css) */
-.bench .tool.gone { opacity: 0; transition: opacity .35s var(--soak); }
+/* A row scrolled off the bench is gone for the pointer too: it fades, then hides, so its products (buttons) can't catch
+   a click meant for the working line or the shopper's print beneath where it lies. */
+.bench .tool.gone { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .35s var(--soak), visibility 0s linear .35s; }
 /* The Partners button's search opens its turn, words and row together: on a later turn both wait the .3 s the slip waits
    for the scroll (thread.css), so the row never shows before its words. */
 .turn + .turn .bench:not(.leaving) .tool[data-opening] { animation: appear .5s var(--soak) .3s backwards; }
@@ -63,21 +65,40 @@
 .t-photo { flex: none; width: 34px; height: 34px; margin: -5px 0 -5px -8px; object-fit: cover; border: 3px solid var(--mount);
   transform: rotate(-2.5deg); box-shadow: 0 1px 2px rgba(var(--sh), .2); }
 
-/* A product as a blank tag (40 × 52): torn washi with the paper's shadow at half size, a deckled 32 × 22 white photo
-   window and two lines of ink for its words (100 % and 60 % wide). Always blank: no photo, title or price. */
-.mini { position: relative; flex: none; width: 40px; height: 52px; isolation: isolate; transform: rotate(var(--tt, 0deg));
-  filter: drop-shadow(0 1px .5px rgba(var(--sh), .07)) drop-shadow(0 4px 9px rgba(var(--sh), .11)); }
+/* A product's tag (70 × 64, standing 2 px past its 60 px row at each edge): torn washi with the paper's shadow at half
+   size, a deckled 62 × 31 white photo window, and under it the product's title in two lines of small sans. Blank (no
+   card), the title's place holds two lines of ink (100 % and 60 % wide) instead. The product itself (`.real`): its title
+   inks in from a lighter ink as it lands, and its photo soaks into the window as it arrives, printed onto the white
+   (multiply). A real tag is a button that opens the product detail view: under the pointer it lifts a little toward
+   the eye. */
+.mini { position: relative; flex: none; display: block; width: 70px; height: 64px; padding: 0; isolation: isolate; text-align: left;
+  transform: rotate(var(--tt, 0deg)); filter: drop-shadow(0 1px .5px rgba(var(--sh), .07)) drop-shadow(0 4px 9px rgba(var(--sh), .11)); }
 .mini::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--fib-s), var(--sheet); clip-path: var(--deckle); }
-.mini i { position: absolute; left: 4px; top: 4px; width: 32px; height: 22px; background: var(--mount); clip-path: var(--deckle-w); }
-.mini::after { content: ""; position: absolute; left: 4px; right: 4px; top: 33px; height: 6px; transform-origin: left;
+.mini i, .mini-window { position: absolute; left: 4px; top: 4px; width: 62px; height: 31px; background: var(--mount); clip-path: var(--deckle-w); }
+.mini::after { content: ""; position: absolute; left: 5px; right: 5px; top: 43px; height: 6px; transform-origin: left;
   background: linear-gradient(color-mix(in srgb, var(--ink) 42%, transparent), color-mix(in srgb, var(--ink) 42%, transparent)) 0 0 / 100% 1px no-repeat,
               linear-gradient(color-mix(in srgb, var(--ink) 42%, transparent), color-mix(in srgb, var(--ink) 42%, transparent)) 0 5px / 60% 1px no-repeat; }
+.mini.real::after { content: none; }
+.mini-window { padding: 2px 4px; }
+.mini-window img { width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
+.mini-window img:not([data-loaded]) { opacity: 0; }
+.mini-window img[data-loaded] { animation: soak .7s var(--soak) backwards; }
+.mini-window .photo-missing { background: none; }
+.mini-window .photo-missing svg { width: 14px; height: 14px; }
+.mini-title { position: absolute; left: 5px; right: 4px; top: 38px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; white-space: normal; font: 500 9.5px/1.2 var(--sans); letter-spacing: .005em; color: var(--ink2); overflow-wrap: anywhere;
+  animation: ink-in 1.1s var(--soak) backwards; }
+button.mini { --press-tone: drop-shadow(0 1px .5px rgba(var(--sh), .07)) drop-shadow(0 9px 14px rgba(var(--sh), .16)) brightness(.95);
+  cursor: pointer; transition: transform .5s var(--soak), filter .5s var(--soak); }
+button.mini:hover { transform: rotate(var(--tt, 0deg)) translateY(-3px);
+  filter: drop-shadow(0 1px .5px rgba(var(--sh), .07)) drop-shadow(0 9px 14px rgba(var(--sh), .16)); }
+button.mini:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Waiting for products: three faint outlines of tags, breathing. */
 .mini.ghost { filter: none; animation: breathe 1.8s var(--soak) calc(var(--k) * .3s) infinite alternate both; }
 .mini.ghost::before { background: none; clip-path: none; border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(var(--sh), .3); }
 .mini.ghost i, .mini.ghost::after { display: none; }
 
-/* A search: the found products land as blank tags, one after another. */
+/* A search: the found products land as tags, one after another. */
 .t-found { flex: none; display: flex; align-items: center; gap: 8px; }
 .t-found .mini:not(.ghost) { animation: settle-rest .9s var(--soak) calc(var(--k) * 60ms) backwards; }
 
@@ -90,12 +111,14 @@
 .stroke.ghost { background: rgba(var(--sh), .3); animation: breathe 1.8s var(--soak) calc(var(--k) * .25s) infinite alternate both; }
 
 /* Reading listings: a hand of cards fanned around their bottom edge, turned one at a time like pages on their left edge
-   while NACK reads; each listing read inks in its lines, and one the store doesn't have stays blank and pales. */
+   while NACK reads; each listing read inks in its lines (a blank card), and one the store doesn't have stays blank and
+   pales. A card that is the product shows it from the start: the listing being read. */
 .fan { flex: none; display: flex; align-items: center; padding: 0 6px; }
 .fan .card { transform-origin: left bottom; animation: settle-rest .9s var(--soak) calc(var(--k) * 60ms) backwards; }
-.fan .card + .card { margin-left: -16px; }
+.fan .card + .card { margin-left: -14px; }
 .fan .card::after { transform: scaleX(0); transition: transform .6s var(--soak) calc(var(--k) * 80ms); }
 .fan .card.read::after { transform: none; }
+.fan button.card:hover { z-index: 1; }
 .fan .card.missing { opacity: .4; transition: opacity .6s var(--soak); }
 .tool[data-state="working"] .fan .card {
   animation: settle-rest .9s var(--soak) calc(var(--k) * 60ms) backwards, turn-page 2.4s var(--soak) calc(.9s + var(--k) * .4s) infinite; }
@@ -156,8 +179,10 @@
   transform: rotate(var(--rot)); animation: settle-rest .9s var(--soak) backwards; }
 .tool[data-kind="cart"][data-state="done"]:not(:has(.out)) .cart-slip { animation: give .5s var(--press) .25s; }
 .line-slip { flex: none; display: flex; align-items: center; gap: 11px; width: 300px; height: 50px; margin-left: -8px; padding: 0 14px 0 5px;
-  transform: rotate(var(--tilt)); transition: transform .9s var(--soak), opacity .9s var(--soak);
+  text-align: left; transform: rotate(var(--tilt)); transition: transform .9s var(--soak), opacity .9s var(--soak);
   animation: settle-rest .9s var(--soak) .1s backwards; }
+button.line-slip { --press-tone: drop-shadow(0 1px .5px rgba(var(--sh), var(--sh-1))) drop-shadow(0 8px 18px rgba(var(--sh), var(--sh-2))) brightness(.96); }
+button.line-slip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .line-slip.blank { transform: translateX(18px) rotate(var(--tilt)); opacity: .75; }
 .line-slip.out { transform: translateX(32px) rotate(1.5deg); opacity: .55; }
 .line-slip.out.blank { transform: rotate(var(--tilt)); opacity: .75; } /* a removal waits in the cart, then slides out */
@@ -179,7 +204,8 @@
 .ls-src { font: 400 11.5px/1 var(--sans); color: var(--ink2); }
 .line-slip.gone .ls-title { text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: rgba(var(--sh), .5); }
 
-/* A tool the page doesn't know: a blank written page, and its summary. */
+/* A tool the page doesn't know: a blank written page (40 × 52), and its summary. */
+.mini.page { width: 40px; height: 52px; }
 .mini.page i { display: none; }
 .mini.page::after { top: 8px; height: 22px;
   background: linear-gradient(rgba(var(--sh), .36), rgba(var(--sh), .36)) 0 0 / 100% 1px no-repeat,

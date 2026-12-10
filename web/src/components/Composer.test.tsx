@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { DetailContext, type DetailTarget } from "../state/detail";
 import { Composer, type ComposerProps } from "./Composer";
 
 afterEach(cleanup);
@@ -14,8 +15,9 @@ function setup(over: Partial<ComposerProps> = {}) {
     replay: null, inputRef: { current: null }, partnersReady: true, preparing: false,
     ...over,
   };
-  const view = render(<Composer {...props} />);
-  return { props, view, user: userEvent.setup(), box: () => screen.getByRole("textbox", { name: "Message NACK" }) as HTMLInputElement };
+  const open = vi.fn<(t: DetailTarget) => void>();
+  const view = render(<DetailContext value={open}><Composer {...props} /></DetailContext>);
+  return { props, view, open, user: userEvent.setup(), box: () => screen.getByRole("textbox", { name: "Message NACK" }) as HTMLInputElement };
 }
 
 const pill = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
@@ -153,5 +155,16 @@ describe("Composer", () => {
     view.rerender(<Composer {...props} replay={null} />);
     expect(box().hasAttribute("data-instruction")).toBe(false);
   });
-});
 
+  test("the attached photo is a print that opens full size; while it is prepared, the empty mount is no control", async () => {
+    const { open, user, view } = setup({ photo: PHOTO });
+    const print = screen.getByRole("button", { name: "Your photo, open full size" });
+    expect(print.className).toBe("c-chip-mount");
+    await user.click(print);
+    expect(open).toHaveBeenCalledWith({ kind: "photo", src: "blob:flow-chip" });
+    view.unmount();
+    setup({ photo: null, preparing: true });
+    expect(screen.queryByRole("button", { name: "Your photo, open full size" })).toBeNull();
+    expect(document.querySelector("span.c-chip-mount")).not.toBeNull();
+  });
+});

@@ -1,10 +1,14 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { TimedEvent } from "../api/player";
 import type { ProductCard } from "../api/types";
 import { extendedTurn, manyCardsTurn, partnersTurn } from "../demo/scripted";
 import { buildScene } from "../dev/scenes";
+import { DetailContext, type DetailTarget } from "../state/detail";
 import { ProductTag } from "./ProductTag";
 import { Thread } from "./Thread";
 
@@ -19,64 +23,57 @@ const tag = () => document.querySelector("article.tag") as HTMLElement;
 afterEach(cleanup);
 
 describe("ProductTag", () => {
-  test("a tag shows the price with its listing year and the model-judged color", () => {
+  test("a tag shows the photo, the title and the price, with no listing year, catalog or judged color (F54)", () => {
     render(<ProductTag card={card("B01MYTOKV8")} index={0} />);
     expect(screen.getByRole("heading", { name: "Triple Eight Sweatsaver Liner Skateboarding Helmet, Zest Rubber, Small" })).toBeTruthy();
     expect(screen.getByText("$33.81")).toBeTruthy();
-    expect(screen.getByText("2020 listing")).toBeTruthy();
-    expect(screen.getByText("Green, judged by a model from the photo")).toBeTruthy();
-    expect(tag().querySelectorAll(".swatch")).toHaveLength(1);
+    expect(tag().textContent).not.toMatch(/listing|range|judged|2020|2023|today|Inferred/);
+    expect(tag().querySelectorAll(".swatch")).toHaveLength(0);
     // Named by its title, which carries the whole title for when it is clamped.
     expect(screen.getByRole("article", { name: "Triple Eight Sweatsaver Liner Skateboarding Helmet, Zest Rubber, Small" })).toBe(tag());
     expect(screen.getByRole("heading").getAttribute("title")).toBe("Triple Eight Sweatsaver Liner Skateboarding Helmet, Zest Rubber, Small");
-    // A tag is paper to look at, not a control.
-    expect(tag().hasAttribute("tabindex")).toBe(false);
+    // Never a link out (F1).
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  test("two judged colors show two swatches", () => {
-    render(<ProductTag card={card("B0714JQV6D")} index={0} />);
-    expect(screen.getByText("Purple and gray, judged by a model from the photo")).toBeTruthy();
-    expect(tag().querySelectorAll(".swatch")).toHaveLength(2);
+  test("the tag's title is the button that opens the product detail view", async () => {
+    const open = vi.fn<(t: DetailTarget) => void>();
+    const zest = card("B01MYTOKV8");
+    render(<DetailContext value={open}><ProductTag card={zest} index={0} /></DetailContext>);
+    const button = screen.getByRole("button", { name: zest.title });
+    expect(button.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(button.closest("h3")).toBe(screen.getByRole("heading"));
+    await userEvent.setup().click(button);
+    expect(open).toHaveBeenCalledWith({ kind: "card", card: zest });
   });
 
-  test("a color judged twice shows one swatch", () => {
-    render(<ProductTag card={{ ...card("B0039TJYSS"), color_secondary: "blue" }} index={0} />);
-    expect(tag().querySelectorAll(".swatch")).toHaveLength(1);
-  });
-
-  test("an extended-range tag says 2023 range", () => {
+  test("an extended-range tag reads like any other: no range or year", () => {
     render(<ProductTag card={card("B09X9XW42H")} index={0} />);
     expect(screen.getByText("$18.99")).toBeTruthy();
-    expect(screen.getByText("2023 listing")).toBeTruthy();
-    expect(screen.getByText("2023 range")).toBeTruthy();
-    expect(screen.getByText("Brown and silver, judged by a model from the photo")).toBeTruthy();
+    expect(tag().textContent).not.toMatch(/2023|range|listing|judged/);
   });
 
-  test("a partner tag shows 'today' and its merchant", () => {
+  test("a partner tag names its merchant and offer count, never 'today' or Inferred", () => {
     render(<ProductTag card={card("fx-p2")} index={0} />);
     expect(screen.getByText("$39.95")).toBeTruthy();
-    expect(screen.getByText("today")).toBeTruthy();
     expect(screen.getByText("from Ramp Life, 2 offers")).toBeTruthy();
-    expect(screen.queryByText("Inferred")).toBeNull();
+    expect(tag().textContent).not.toMatch(/today|Inferred/);
   });
 
-  test("a partner tag with one offer names only the merchant, and marks inferred fields", () => {
-    render(<ProductTag card={{ ...card("fx-p2"), offer_count: 1, inferred_fields: ["price"] }} index={0} />);
+  test("a partner tag with one offer names only the merchant; inferred fields are the detail view's to say", () => {
+    render(<ProductTag card={{ ...card("fx-p2"), offer_count: 1, inferred_fields: ["condition"] }} index={0} />);
     expect(screen.getByText("from Ramp Life")).toBeTruthy();
-    expect(screen.getByText("Inferred")).toBeTruthy();
+    expect(screen.queryByText(/Inferred/)).toBeNull();
   });
 
   test("a tag with no price says so", () => {
     render(<ProductTag card={card("B0164GYRBG")} index={0} />);
     expect(screen.getByText("No listed price")).toBeTruthy();
-    expect(screen.queryByText("2020 listing")).toBeNull();
   });
 
   test("a price range shows both ends", () => {
     render(<ProductTag card={card("B07944PNH6")} index={0} />);
     expect(screen.getByText("$29.44–$49.99")).toBeTruthy();
-    expect(screen.getByText("2020 listing")).toBeTruthy();
   });
 
   test("a photo that fails to load becomes the paper placeholder", () => {
@@ -126,9 +123,8 @@ describe("ProductTag", () => {
     // The two revealed tags soak in, one after the other; the button has done its work.
     expect(all.slice(6).every((a) => a.classList.contains("revealed"))).toBe(true);
     expect(screen.queryByRole("button", { name: /more products$/ })).toBeNull();
-    // Focus moves to the first tag revealed (where the button was), and the revealed row is brought into view.
-    expect(document.activeElement).toBe(all[6]);
-    expect(all[6].getAttribute("tabindex")).toBe("-1");
+    // Focus moves to the first tag revealed (its button, where "+N more" was), and the revealed row is brought into view.
+    expect(document.activeElement).toBe(within(all[6]).getByRole("button"));
     expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1)).toBe(all[7]);
   });
 });
@@ -142,5 +138,33 @@ describe("landing", () => {
     expect(delays[0]).toBeGreaterThanOrEqual(340);
     expect(Math.abs(delays[1] - delays[0] - 80)).toBeLessThanOrEqual(1);
     expect(Math.abs(delays[2] - delays[1] - 80)).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("titles clamp inside their buttons (fix round 1)", () => {
+  const css = (name: string) =>
+    readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../styles", name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = (sheet: string, selector: string) => {
+    const m = new RegExp(`(^|\\n|\\})\\s*${selector.replace(/[.>]/g, (c) => `\\${c}`)} \\{([^}]*)\\}`).exec(css(sheet));
+    return m?.[2] ?? null;
+  };
+
+  test("a button counts no lines, so the span inside it clamps: tags two lines (always two lines' room), partner groups three, cart lines two", () => {
+    for (const [sheet, button, lines] of [["tag.css", ".tag-open", 2], ["sheet.css", ".og-open", 3], ["cart.css", ".line-open", 2]] as const) {
+      const own = rule(sheet, button)!;
+      expect(own).toMatch(/display: block/);
+      expect(own).not.toMatch(/line-clamp/);
+      const span = rule(sheet, `${button} > span`)!;
+      expect(span).toMatch(new RegExp(`display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: ${lines}; overflow: hidden;`));
+    }
+    // Two lines' room on a tag, so the prices of a row of tags line up.
+    expect(rule("tag.css", ".tag-open > span")).toMatch(/min-height: 2\.8em/);
+  });
+
+  test("the tag's title is in a span inside its button", () => {
+    render(<ProductTag card={card("B01MYTOKV8")} index={0} />);
+    const button = screen.getByRole("button");
+    expect(button.firstElementChild?.tagName).toBe("SPAN");
+    expect(button.firstElementChild?.textContent).toBe(card("B01MYTOKV8").title);
   });
 });

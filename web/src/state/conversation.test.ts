@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { ApiEvent } from "../api/types";
 import { askPartnersTurn, cartChangeTurn, cartCheckTurn, checkoutTurn, extendedTurn, HELMET_ANSWER, HELMET_Q, helmetTurn, partnersTurn } from "../demo/scripted";
-import { initialConversation, reduce, type Conversation } from "./conversation";
+import { initialConversation, reduce, turnCards, type Conversation } from "./conversation";
 
 const evs = (turn: { event: ApiEvent }[]) => turn.map((e) => e.event);
 function play(conv: Conversation, id: string, events: ApiEvent[]): Conversation {
@@ -279,6 +279,23 @@ describe("the reducer", () => {
     expect(c.turns[0].steps[1].productIds).toEqual(["B01MYTOKV8", "B00M553N6G", "B0039TJYSS"]);
     const none = play(sent, "t1", evs(extendedTurn()).slice(0, 3));
     expect(none.turns[0].steps[0]).not.toHaveProperty("productIds");
+  });
+
+  test("a tool result's cards ride on its step, in its order; a result without the field (an older recording) adds none", () => {
+    const c = play(sent, "t1", evs(helmetTurn()));
+    expect(c.turns[0].steps[0].cards?.map((k) => k.product_id)).toEqual(c.turns[0].steps[0].productIds);
+    const old = evs(helmetTurn()).map((e) => (e.type === "tool_result" ? { ...e, cards: undefined } : e));
+    const legacy = play(sent, "t1", old);
+    expect(legacy.turns[0].steps.every((s) => !("cards" in s))).toBe(true);
+    const empty = play(sent, "t1", evs(helmetTurn()).map((e) => (e.type === "tool_result" ? { ...e, cards: [] } : e)));
+    expect(empty.turns[0].steps.every((s) => !("cards" in s))).toBe(true);
+  });
+
+  test("turnCards: every store card the turn has seen, by ID, steps first, then citations; never a partner's", () => {
+    const helmet = play(sent, "t1", evs(helmetTurn())).turns[0];
+    expect([...turnCards(helmet).keys()]).toEqual(["B01MYTOKV8", "B00M553N6G", "B0714JQV6D", "B0039TJYSS", "B07944PNH6", "B0164GYRBG"]);
+    const partners = play(send(initialConversation, "p1", "partners"), "p1", evs(partnersTurn())).turns[0];
+    expect([...turnCards(partners).keys()]).toEqual(["B00M553N6G"]); // the store product it cited, not fx-p2
   });
 
   test("a partner report lists its merchants, once each, on the partner search's step", () => {

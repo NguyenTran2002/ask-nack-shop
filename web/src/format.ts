@@ -1,7 +1,7 @@
-// Display helpers. Nothing here adds numbers up (Principle 3). A store price is simply the store's: cart lines and the
-// order confirmation name no listing year or catalog (only a product tag still shows one, until the product detail view
-// takes the source).
-import type { CartLine, Color, Condition, ProductCard } from "./api/types";
+// Display helpers. Nothing here adds numbers up (Principle 3). A store price is simply the store's: tags, cart lines
+// and the order confirmation name no listing year or catalog. Where a product comes from (the 2020 catalog, the 2023
+// range, Shopify's catalog) and the colors a model judged are the product detail view's to say (F54).
+import type { CardSource, CartLine, Color, Condition, ProductCard } from "./api/types";
 
 export const COLOR_PROVENANCE = "judged by a model from the photo";
 
@@ -27,24 +27,34 @@ export function priceText(card: ProductCard): string | null {
   return `${formatMoney(low)}–${formatMoney(high)}`;
 }
 
-export function priceYear(card: ProductCard): string {
-  if (card.source === "partner") return "today";
-  // A card with no listing year still belongs to one catalog: name that catalog's year.
-  const year = card.listed_year ?? (card.source === "extended-2023" ? 2023 : 2020);
-  return `${year} listing`;
-}
-
-export function rangeLabel(card: ProductCard): string | null {
-  return card.source === "extended-2023" ? "2023 range" : null;
+/** Where a product comes from, as the detail view names it: the catalog, and the year its price was listed in (a
+ *  partner's offers are its merchants', linked to their own stores). */
+export function sourceText(source: CardSource): { name: string; note: string } {
+  switch (source) {
+    case "project-2020": return { name: "2020 catalog", note: "Listed in 2020" };
+    case "extended-2023": return { name: "2023 range", note: "Listed in 2023" };
+    case "partner": return { name: "Shopify catalog", note: "Offers from partner merchants" };
+  }
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function colorNote(card: ProductCard): string | null {
-  const first = card.color_primary;
-  if (!first) return null;
-  const names = card.color_secondary ? `${capitalize(first)} and ${card.color_secondary}` : capitalize(first);
-  return `${names}, ${COLOR_PROVENANCE}`;
+/** One or two judged colors in words ("Green", "Purple and gray"); null for none. Shown with COLOR_PROVENANCE. */
+export function colorNames(primary: Color | null | undefined, secondary: Color | null | undefined): string | null {
+  if (!primary) return null;
+  return secondary && secondary !== primary ? `${capitalize(primary)} and ${secondary}` : capitalize(primary);
+}
+
+/** A rating out of 5 and its count, as the listing calls it: ratings, never reviews (F56). */
+export function ratingText(rating: number, count: number | null): { score: string; count: string | null } {
+  const score = `${rating.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} out of 5`;
+  if (count === null) return { score, count: null };
+  return { score, count: count === 1 ? "1 rating" : `${count.toLocaleString("en-US")} ratings` };
+}
+
+/** A price as the detail view writes it from low and high (one price, a range, or null). */
+export function priceOf(low: number | null | undefined, high: number | null | undefined): string | null {
+  return priceText({ price_low: low ?? null, price_high: high ?? null } as ProductCard);
 }
 
 export function workingLabel(label: string): string {

@@ -8,8 +8,8 @@ import { initialConversation, reduce } from "../state/conversation";
 import { PARTNER_SEARCH } from "../tools";
 import {
   askPartnersTurn, cartChangeTurn, cartCheckTurn, checkoutTurn, colorsTurn, compareTurn, errorTurn, extendedTurn, figuresTurn,
-  helmetTurn, makeScriptedTransport, manyCardsTurn, partnersTurn, photoTurn, pickScriptedStream, SCRIPTED_TOUR, UNVERIFIED_Q,
-  unverifiedTurn,
+  helmetTurn, makeScriptedTransport, manyCardsTurn, partnersTurn, photoTurn, pickScriptedStream, SCRIPTED_DETAILS, SCRIPTED_TOUR,
+  UNVERIFIED_Q, unverifiedTurn,
 } from "./scripted";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -335,5 +335,54 @@ describe("SCRIPTED_TOUR", () => {
     ]);
     expect(SCRIPTED_TOUR.requests[0].events).toEqual(helmetTurn());
     expect(SCRIPTED_TOUR.requests[3].events).toEqual(cartChangeTurn());
+  });
+});
+
+describe("cards on tool results, and the products' details (the detail view, offline)", () => {
+  const LISTING = new Set(["search", "get_products", "price_stats"]);
+  const results = (events: TimedEvent[]) =>
+    events.map((x) => x.event).filter((x): x is Extract<ApiEvent, { type: "tool_result" }> => x.type === "tool_result");
+
+  test("a listing tool's result carries one card per store product it named, in its order; every other result none", () => {
+    for (const [name, stream] of STREAMS) {
+      for (const r of results(stream())) {
+        expect(Array.isArray(r.cards), `${name} ${r.name}`).toBe(true);
+        if (!LISTING.has(r.name)) {
+          expect(r.cards, `${name} ${r.name}`).toEqual([]);
+          continue;
+        }
+        expect(r.cards!.map((c) => c.product_id), `${name} ${r.name}`).toEqual(r.product_ids);
+        expect(r.cards!.every((c) => c.source !== "partner")).toBe(true);
+      }
+    }
+  });
+
+  test("a result's card is the very card its citation carries (one card per product, wherever it appears)", () => {
+    const ev = helmetTurn();
+    const cited = ev.flatMap(({ event }) => (event.type === "citation" && event.card ? [event.card] : []));
+    const found = results(ev)[0].cards!;
+    for (const card of cited) expect(found.find((c) => c.product_id === card.product_id)).toEqual(card);
+  });
+
+  test("every scripted store product has its detail, from the same record: title, price and photo agree; no colors", () => {
+    const cards = new Map<string, ProductCard>();
+    for (const [, stream] of STREAMS) {
+      for (const { event } of stream()) {
+        if (event.type === "tool_result") for (const c of event.cards ?? []) cards.set(c.product_id, c);
+        if (event.type === "citation" && event.card && event.card.source !== "partner") cards.set(event.card.product_id, event.card);
+      }
+    }
+    expect(cards.size).toBeGreaterThan(5);
+    for (const card of cards.values()) {
+      const detail = SCRIPTED_DETAILS[card.product_id];
+      expect(detail, card.product_id).toBeTruthy();
+      expect([detail.catalog, detail.title, detail.price_low, detail.price_high, detail.main_image_url])
+        .toEqual([card.source, card.title, card.price_low ?? null, card.price_high ?? null, card.image_url]);
+      // The fixture's colors are synthetic: beside the photo, as a model's judgment, they would read as its mistake.
+      expect([detail.color_primary, detail.color_secondary]).toEqual([null, null]);
+    }
+    // Nothing in them presents the store as Amazon, or links anywhere but the photo.
+    const text = JSON.stringify(Object.values(SCRIPTED_DETAILS).map(({ main_image_url: _, ...rest }) => rest));
+    expect(text).not.toMatch(/amazon|https?:|www\./i);
   });
 });

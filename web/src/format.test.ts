@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
-  COLOR_PROVENANCE, COLOR_SWATCH, colorNote, conditionLabel, formatMoney, linePrice, lineSource,
-  priceText, priceYear, rangeLabel, safeHref, stepLabel, stepsCount, visibleCards, workingLabel,
+  COLOR_PROVENANCE, COLOR_SWATCH, colorNames, conditionLabel, formatMoney, linePrice, lineSource, priceOf,
+  priceText, ratingText, safeHref, sourceText, stepLabel, stepsCount, visibleCards, workingLabel,
 } from "./format";
 import type { CartLine, Color, ProductCard } from "./api/types";
 
@@ -34,23 +34,29 @@ describe("format", () => {
     expect(priceText(card({ price_low: 12, price_high: null }))).toBe("$12.00");
   });
 
-  test("priceYear and rangeLabel follow the source", () => {
-    expect(priceYear(card({ listed_year: 2020 }))).toBe("2020 listing");
-    expect(priceYear(card({ source: "partner", listed_year: null }))).toBe("today");
-    expect(priceYear(card({ source: "project-2020", listed_year: null }))).toBe("2020 listing");
-    expect(priceYear(card({ source: "extended-2023", listed_year: null }))).toBe("2023 listing");
-    expect(priceYear(card({ source: "extended-2023", listed_year: 2023 }))).toBe("2023 listing");
-    expect(rangeLabel(card({ source: "extended-2023" }))).toBe("2023 range");
-    expect(rangeLabel(card({ source: "project-2020" }))).toBeNull();
-    expect(rangeLabel(card({ source: "partner" }))).toBeNull();
+  test("priceOf writes a detail's price as priceText writes a card's", () => {
+    expect(priceOf(33.81, 33.81)).toBe("$33.81");
+    expect(priceOf(29.44, 49.99)).toBe("$29.44–$49.99");
+    expect(priceOf(null, null)).toBeNull();
   });
 
-  test("colorNote names one or two colors with their provenance", () => {
-    expect(colorNote(card({ color_primary: "green" }))).toBe("Green, judged by a model from the photo");
-    expect(colorNote(card({ color_primary: "purple", color_secondary: "gray" })))
-      .toBe("Purple and gray, judged by a model from the photo");
-    expect(colorNote(card({}))).toBeNull();
+  test("sourceText names the catalog and its listing year, or Shopify's catalog for a partner", () => {
+    expect(sourceText("project-2020")).toEqual({ name: "2020 catalog", note: "Listed in 2020" });
+    expect(sourceText("extended-2023")).toEqual({ name: "2023 range", note: "Listed in 2023" });
+    expect(sourceText("partner")).toEqual({ name: "Shopify catalog", note: "Offers from partner merchants" });
+  });
+
+  test("colorNames names one or two colors; the provenance is said beside them", () => {
+    expect(colorNames("green", null)).toBe("Green");
+    expect(colorNames("purple", "gray")).toBe("Purple and gray");
+    expect(colorNames(null, null)).toBeNull();
     expect(COLOR_PROVENANCE).toBe("judged by a model from the photo");
+  });
+
+  test("ratingText: a score out of 5 and a count of ratings, never reviews", () => {
+    expect(ratingText(4.8, 90121)).toEqual({ score: "4.8 out of 5", count: "90,121 ratings" });
+    expect(ratingText(4, 1)).toEqual({ score: "4.0 out of 5", count: "1 rating" });
+    expect(ratingText(3.25, null)).toEqual({ score: "3.3 out of 5", count: null });
   });
 
   test("COLOR_SWATCH covers every color", () => {

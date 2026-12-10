@@ -22,6 +22,7 @@ ErrorCode = Literal[
     "budget_exhausted",
     "partner_limit",
     "unavailable",
+    "not_found",  # GET /api/products/{catalog}/{product_id}: no such product in that catalog
 ]
 
 

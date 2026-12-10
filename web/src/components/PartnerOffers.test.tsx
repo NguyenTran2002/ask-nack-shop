@@ -1,7 +1,10 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { PartnerOffer, PartnerProduct, SignedPartnerReport } from "../api/types";
 import { partnersTurn } from "../demo/scripted";
+import { SAMPLE_PARTNER_REPORT } from "../dev/partnerReport";
+import { DetailContext, type DetailTarget } from "../state/detail";
 import { PartnerOffers } from "./PartnerOffers";
 
 afterEach(cleanup);
@@ -76,7 +79,7 @@ describe("PartnerOffers", () => {
     expect(screen.getByText("A skateboard helmet under $40?").closest("p")!.textContent).toBe("Searched partner merchants for A skateboard helmet under $40?");
   });
 
-  test("offers are listed cheapest first within a currency, keeping the report's order otherwise", () => {
+  test("offers are listed cheapest first within a currency, US dollars first (the tags' currency), the report's order otherwise", () => {
     render(
       <PartnerOffers
         report={withRecords([
@@ -89,8 +92,11 @@ describe("PartnerOffers", () => {
         ])}
       />,
     );
-    const merchants = [...document.querySelectorAll(".offer .m")].map((m) => m.firstChild?.textContent);
-    expect(merchants).toEqual(["Birch Boards", "Maple Boards", "Oak Boards", "Pine Boards"]);
+    // The three shown are the dollar offers first, though a Canadian one came first in the report.
+    const shown = () => [...document.querySelectorAll(".offer .m")].map((m) => m.firstChild?.textContent);
+    expect(shown()).toEqual(["Oak Boards", "Pine Boards", "Birch Boards"]);
+    fireEvent.click(screen.getByRole("button", { name: "+1 more: show 1 more offers" }));
+    expect(shown()).toEqual(["Oak Boards", "Pine Boards", "Birch Boards", "Maple Boards"]);
     // The scripted product's used offer is the cheaper one, so it comes first.
     cleanup();
     render(<PartnerOffers report={scriptedReport()} />);
@@ -120,6 +126,7 @@ describe("PartnerOffers", () => {
         ])}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: /more offers$/ }));
     expect(screen.queryAllByRole("link")).toHaveLength(0);
     expect(container.querySelector("a")).toBeNull();
     for (const merchant of ["Script Shop", "Data Shop", "Protocol Shop", "Relative Shop"]) expect(screen.getByText(merchant)).toBeTruthy();
@@ -183,5 +190,43 @@ describe("PartnerOffers", () => {
     render(<PartnerOffers report={withRecords([])} />);
     expect(screen.getByText("No partner merchant had a match.")).toBeTruthy();
     expect(screen.queryAllByRole("article")).toHaveLength(0);
+  });
+
+  test("a group with many offers shows its three cheapest, then '+N more' reveals the rest, focus on the first revealed", async () => {
+    render(<PartnerOffers report={structuredClone(SAMPLE_PARTNER_REPORT)} />);
+    const group = screen.getByRole("article", { name: /Level 2 Narrow Baby Bottle Silicone Nipple, Medium Flow, 3m\+, 6 Count/ });
+    const prices = () => within(group).getAllByRole("listitem").map((li) => li.querySelector(".o-price")!.textContent);
+    expect(prices()).toEqual(["$13.99", "$26.96", "$26.99"]);
+    const more = within(group).getByRole("button", { name: "+4 more: show 4 more offers" });
+    expect(more.textContent).toBe("+4 more");
+    // The summary still counts every merchant.
+    expect(within(group).getByText("7 merchants, new")).toBeTruthy();
+    await userEvent.setup().click(more);
+    expect(prices()).toEqual(["$13.99", "$26.96", "$26.99", "$26.99", "$26.99", "$29.64", "$42.65"]);
+    expect(within(group).queryByRole("button", { name: /more offers$/ })).toBeNull();
+    expect(document.activeElement).toBe(within(within(group).getAllByRole("listitem")[3]).getByRole("link"));
+    // A group of three or fewer has no "+N more".
+    const small = screen.getByRole("article", { name: /Natural Flow Narrow Baby Bottle Silicone Nipple, Level 2, 2-Pack/ });
+    expect(within(small).queryByRole("button", { name: /more offers$/ })).toBeNull();
+  });
+
+  test("a product's title opens the detail view; so does a click on an offer's row, but not on its merchant link", async () => {
+    const open = vi.fn<(t: DetailTarget) => void>();
+    const report = structuredClone(SAMPLE_PARTNER_REPORT);
+    render(<DetailContext value={open}><PartnerOffers report={report} /></DetailContext>);
+    const record = report.report.records[2];
+    const group = screen.getByRole("article", { name: record.title });
+    const title = within(group).getByRole("button", { name: record.title });
+    expect(title.closest("h3")).not.toBeNull(); // the heading stays a heading
+    expect(title.getAttribute("aria-haspopup")).toBe("dialog");
+    await userEvent.setup().click(title);
+    expect(open).toHaveBeenLastCalledWith({ kind: "partner", record });
+    // The second cheapest offer is the record's fifth (Lullaby Lane, $26.96): the view is told which one.
+    const row = within(group).getAllByRole("listitem")[1];
+    fireEvent.click(row.querySelector(".o-price")!);
+    expect(open).toHaveBeenLastCalledWith({ kind: "partner", record, offer: 4 });
+    open.mockClear();
+    fireEvent.click(within(row).getByRole("link"));
+    expect(open).not.toHaveBeenCalled();
   });
 });

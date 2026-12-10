@@ -4,25 +4,33 @@ import type { MessageKind } from "../api/types";
 import type { TimedEvent } from "../api/player";
 import {
   checkoutTurn, colorsTurn, compareTurn, errorTurn, extendedTurn, figuresTurn, HELMET_Q, helmetTurn, manyCardsTurn, partnersTurn,
-  UNVERIFIED_Q, unverifiedTurn,
+  photoTurn, UNVERIFIED_Q, unverifiedTurn,
 } from "../demo/scripted";
-import { initialConversation, reduce, type Conversation } from "../state/conversation";
+import { initialConversation, reduce, turnCards, type Conversation, type TurnPhoto } from "../state/conversation";
+import type { DetailTarget } from "../state/detail";
 import { makeOrder } from "../state/order";
 import type { Scene } from "../state/useSession";
+import { SAMPLE_PARTNER_REPORT } from "./partnerReport";
 
 export type SceneName = "start" | "working" | "answer" | "partners" | "cart" | "receipt" | "error" | "many" | "extended"
-  | "unverified" | "tools" | "tools-figures" | "tools-colors" | "tools-cart" | "tools-partners";
+  | "unverified" | "tools" | "tools-figures" | "tools-colors" | "tools-cart" | "tools-partners" | "photo" | "photo-working"
+  | "partners-real";
 const NAMES: readonly SceneName[] = [
   "start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended", "unverified",
-  "tools", "tools-figures", "tools-colors", "tools-cart", "tools-partners",
+  "tools", "tools-figures", "tools-colors", "tools-cart", "tools-partners", "photo", "photo-working", "partners-real",
 ];
+
+/** The shopper's photo in the photo scenes: a used skate helmet (a public example photo), as the scripted photo turn
+ *  answers with helmets. */
+const PHOTO: TurnPhoto = { preview: "examples/helmet.jpg", data: "" };
+const PHOTO_Q = "Do you have one like this?";
 
 let turnNo = 0;
 
 /** Send one turn and feed it `events` (all of them, or up to and including the `stopAfter`th step). */
-function playTurn(conv: Conversation, kind: MessageKind, text: string, events: TimedEvent[], stopAfterStep?: number): Conversation {
+function playTurn(conv: Conversation, kind: MessageKind, text: string, events: TimedEvent[], stopAfterStep?: number, photo?: TurnPhoto): Conversation {
   const id = `scene-${++turnNo}`;
-  let next = reduce(conv, { type: "send", turn: { id, kind, text } });
+  let next = reduce(conv, { type: "send", turn: { id, kind, text, ...(photo ? { photo } : {}) } });
   let steps = 0;
   for (const { event } of events) {
     next = reduce(next, { type: "event", id, event });
@@ -85,7 +93,46 @@ export function buildScene(name: SceneName, opts: { stepsOpen?: boolean } = {}):
     }
     case "tools-partners":
       return chat(playTurn(helmet(initial), "partners", "", partnersTurn().slice(0, 1)), stepsOpen);
+    // A question with the shopper's photo (the print in the slip, Start's horse), answered, or caught mid-work.
+    case "photo":
+      return chat(playTurn(initial, "text", PHOTO_Q, photoTurn(), undefined, PHOTO), stepsOpen);
+    case "photo-working":
+      return chat(playTurn(initial, "text", PHOTO_Q, upTo(photoTurn(), "tool_result", 2), undefined, PHOTO), stepsOpen);
+    // The partner sheet on the sample partner report (dev/partnerReport.ts): a record with seven offers, "+4 more".
+    case "partners-real": {
+      const events: TimedEvent[] = [
+        { t: 0, event: { type: "step", label: "Searching partner merchants" } },
+        { t: 1, event: { type: "partner_report", report: structuredClone(SAMPLE_PARTNER_REPORT) } },
+        { t: 2, event: { type: "text", delta: "Partners carry the Level 2 nipples too; the 6-pack starts at $13.99." } },
+        { t: 3, event: { type: "done", cost_usd: 0 } },
+      ];
+      return chat(playTurn(helmet(initial), "partners", "", events), stepsOpen);
+    }
   }
+}
+
+/** `&detail=` in dev: a product detail view open on the scene. `<catalog>/<id>`: a store product (its card from the
+ *  scene when it has one); `partner/<id>` (with `&offer=<n>`): a record of the scene's partner report; `photo`: the
+ *  shopper's photo of the scene's first photo turn. Null when there is none. */
+export function detailFromSearch(search: string, scene: Scene | null): DetailTarget | null {
+  const params = new URLSearchParams(search);
+  const value = params.get("detail");
+  if (!value) return null;
+  const turns = scene?.conv.turns ?? [];
+  if (value === "photo") {
+    const photo = turns.find((t) => t.photo)?.photo;
+    return photo ? { kind: "photo", src: photo.preview } : null;
+  }
+  const [where, id] = value.split("/");
+  if (!id) return null;
+  if (where === "partner") {
+    const record = scene?.conv.report?.report.records.find((r) => r.partner_id === id || r.partner_id.endsWith(`/${id}`));
+    const offer = params.get("offer");
+    return record ? { kind: "partner", record, ...(offer !== null ? { offer: Number(offer) } : {}) } : null;
+  }
+  if (where !== "project-2020" && where !== "extended-2023") return null;
+  const known = turns.map((t) => turnCards(t).get(id)).find((c) => c !== undefined);
+  return { kind: "card", card: known ?? { product_id: id, source: where, title: "", listed_year: where === "project-2020" ? 2020 : 2023 } };
 }
 
 /** `?scene=<name>` (and `&steps=open`); null when there is no scene or the name is unknown. */

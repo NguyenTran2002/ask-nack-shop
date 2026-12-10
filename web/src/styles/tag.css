@@ -1,24 +1,33 @@
 /* A product tag (ProductTag.tsx; CSS 123–137, markup 390–410): a slip of washi with the product's photo printed on it
    (multiply, so its studio white takes the sheet's tone). Each rests at its own hand-placed angle (--rest, set per tag)
    and lands 80 ms after the one before, settling from a little below and tipped (`settle-rest`, motion.css), once the
-   answer has begun to soak in (--land-delay, motion/landing.ts). On hover a tag lifts toward the eye. Tags shown by
-   "+N more" soak in instead, and can take focus. */
-.tag { padding: 12px 12px 15px; outline-offset: 4px; transform: var(--rest); transition: transform .7s var(--soak), filter .7s var(--soak);
+   answer has begun to soak in (--land-delay, motion/landing.ts). The whole tag opens the product detail view: its
+   title's button reaches over the tag (`.tag-open::after`). On hover, or with keyboard focus on that button, a tag lifts
+   toward the eye; keyboard focus also rings it. Tags shown by "+N more" soak in instead. */
+.tag { --press-tone: drop-shadow(0 2px 1px rgba(var(--sh), .07)) drop-shadow(0 18px 26px rgba(var(--sh), .17)) brightness(.96); /* its lifted shadow (hover, focus) */
+  padding: 12px 12px 15px; outline-offset: 4px; transform: var(--rest); transition: transform .7s var(--soak), filter .7s var(--soak);
   animation: settle-rest .9s var(--soak) var(--land-delay, 0ms) backwards; }
 .tag.revealed { animation-name: paper-soak; }
-.tag:hover { transform: translateY(-6px) rotate(-1deg);
+.tag:hover, .tag:has(.tag-open:focus-visible) { transform: translateY(-6px) rotate(-1deg);
   filter: drop-shadow(0 2px 1px rgba(var(--sh), .07)) drop-shadow(0 18px 26px rgba(var(--sh), .17)); }
+.tag:has(.tag-open:focus-visible) { outline: 2px solid var(--accent); }
+/* A button lays its words out as one atomic box, so neither the heading's clamp nor its own counts lines: the span
+   inside it clamps them, two lines at most and always two lines' room, so the prices of a row of tags line up. */
+.tag-open { all: unset; display: block; cursor: pointer; }
+.tag-open > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 2.8em; }
+.tag-open::after { content: ""; position: absolute; inset: 0; z-index: 1; }
 .tag-photo { height: 128px; margin-bottom: 12px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .tag-photo img { max-width: 100%; max-height: 100%; mix-blend-mode: multiply; }
 .tag-photo img:not([data-loaded]) { opacity: 0; }                              /* fetched as it lands: */
 .tag-photo img[data-loaded] { animation: soak .8s var(--soak) backwards; }     /* it soaks in, never pops */
-.tag-title { font: 500 13.5px/1.4 var(--serif); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tag-title { font: 500 13.5px/1.4 var(--serif); }
 .tag-price { margin-top: 8px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .price { font: 600 19px/1 var(--serif); }
-.year { font: 400 11.5px/1 var(--sans); color: var(--ink2); }
+.no-price { font: 400 11.5px/1 var(--sans); color: var(--ink2); }
 .tag-note { margin-top: 8px; display: flex; align-items: center; gap: 6px; font: 400 11px/1.3 var(--sans); color: var(--ink3); text-wrap: balance; }
-.tag-note.partner, .range-label { color: var(--accent); }
-/* A judged color as a dab of ink; two colors overlap a little, the second ringed in the sheet's own tone. */
+.tag-note.partner { color: var(--accent); }
+/* A judged color as a dab of ink (the detail view's colors); two colors overlap a little, the second ringed in the
+   sheet's own tone. */
 .swatches { display: flex; flex: none; }
 .swatch { width: 9px; height: 9px; border-radius: 50%; background: var(--sw); flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .18); }
 .swatch + .swatch { margin-left: -2px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .18), 0 0 0 1.5px var(--sheet); }

@@ -22,6 +22,7 @@ ERROR_TEXT: dict[ErrorCode, str] = {
     "budget_exhausted": "Today's demo budget is used up. Please try again tomorrow.",
     "partner_limit": PARTNER_LIMIT_TEXT,
     "unavailable": "The store assistant is unavailable right now. Please try again shortly.",
+    "not_found": "That product isn't in the store.",
 }
 BUDGET_TEXT: dict[Period, str] = {
     "day": ERROR_TEXT["budget_exhausted"],

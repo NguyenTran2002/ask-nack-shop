@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "./App";
 import type { StreamOutcome, Transport } from "./api/client";
 import { playEvents, type TimedEvent } from "./api/player";
-import { checkoutTurn, HELMET_Q, makeScriptedTransport, partnersTurn, SCRIPTED_TOUR } from "./demo/scripted";
+import { withDetails } from "./api/detail";
+import { checkoutTurn, HELMET_Q, makeScriptedTransport, partnersTurn, SCRIPTED_DETAILS, SCRIPTED_TOUR } from "./demo/scripted";
 import type { Recording } from "./demo/types";
 import { setReducedMotion } from "./test/setup";
 
@@ -47,9 +48,10 @@ describe("App", () => {
     expect(screen.getByText(HELMET_Q)).toBeTruthy();
     const answer = await screen.findByText(/fit under \$40/, undefined, { timeout: 4000 });
     expect(answer.textContent).toMatch(/Zest Rubber/);
-    expect(await screen.findByText(/Zest Rubber, Small/)).toBeTruthy();
-    expect(screen.getByText(/All Black Rubber, Small/)).toBeTruthy();
-    expect(screen.getByText(/Mongoose Kids Mountain Bike Helmet Zone Collection/)).toBeTruthy();
+    // Its products, as tags under the answer (the steps show them too, small).
+    expect(await screen.findByRole("article", { name: /Zest Rubber, Small/ })).toBeTruthy();
+    expect(screen.getByRole("article", { name: /All Black Rubber, Small/ })).toBeTruthy();
+    expect(screen.getByRole("article", { name: /Mongoose Kids Mountain Bike Helmet Zone Collection/ })).toBeTruthy();
   });
 
   test("two voices: the page's live region, there on every stage, and the thread's status region while it is there", async () => {
@@ -362,3 +364,73 @@ describe("the Demo menu and replays", () => {
   });
 });
 
+describe("the product detail view in the page", () => {
+  const offline = withDetails(SCRIPTED_DETAILS, async () => ({ ok: false, reason: "failed", message: "offline" }));
+  const mountWithDetails = () => render(<App transport={makeScriptedTransport({ speed: 1000 })} details={offline} />);
+
+  test("a tag opens it over an inert, still page; Escape closes it and focus goes back to the tag", async () => {
+    mountWithDetails();
+    const u = await askHelmet();
+    // The tag's button under the answer (the folded steps hold the same product, inert).
+    const tag = await waitFor(() => within(document.querySelector<HTMLElement>(".cards")!).getByRole("button", { name: /Zest Rubber, Small/ }));
+    await u.click(tag);
+    const view = screen.getByRole("dialog", { name: /Zest Rubber, Small/ });
+    expect(await within(view).findByRole("heading", { name: "About this item" })).toBeTruthy();
+    expect(within(view).getByText("2020 catalog")).toBeTruthy();
+    expect(document.querySelector(".stage-page")!.hasAttribute("inert")).toBe(true);
+    expect(screen.getByRole("main").hasAttribute("data-detail")).toBe(true);
+    await u.keyboard("{Escape}");
+    expect(document.activeElement).toBe(tag);
+    expect(document.querySelector(".stage-page")!.hasAttribute("inert")).toBe(false);
+    expect(screen.getByRole("main").hasAttribute("data-detail")).toBe(false);
+  });
+
+  test("with the cart open, a cart line opens it, and Escape closes only the detail view", async () => {
+    mountWithDetails();
+    const u = await askHelmet();
+    await u.click(screen.getByRole("button", { name: "Checkout" }));
+    const sheet = await screen.findByRole("complementary", { name: "Your cart" }, { timeout: 4000 });
+    await waitFor(() => expect(within(sheet).getAllByRole("listitem")).toHaveLength(2), { timeout: 4000 });
+    await u.click(within(sheet).getByRole("button", { name: /Zest Rubber, Small/ }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 2000 });
+    expect(screen.getByRole("main").getAttribute("data-sheet")).toBe("cart");
+  });
+
+  test("the shopper's photo opens full size from the composer's print, and from the question's once sent", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, blob: async () => new Blob(["jpg"], { type: "image/jpeg" }) })));
+    try {
+      mountWithDetails();
+      const u = user();
+      await u.click(screen.getByRole("button", { name: "Demo" }));
+      await u.click(screen.getByRole("menuitem", { name: "A used skate helmet" }));
+      const chip = await screen.findByRole("button", { name: "Your photo, open full size" });
+      expect(chip.className).toBe("c-chip-mount");
+      await u.click(chip);
+      expect(screen.getByRole("dialog", { name: "Your photo" })).toBeTruthy();
+      await u.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 2000 });
+      await u.type(screen.getByRole("textbox", { name: "Message NACK" }), "Which is cheaper?{Enter}");
+      const print = await waitFor(() => document.querySelector<HTMLElement>(".q-print")!);
+      expect(print.getAttribute("aria-label")).toBe("Your photo, open full size");
+      await u.click(print);
+      expect(screen.getByRole("dialog", { name: "Your photo" })).toBeTruthy();
+      expect(screen.getByRole("img", { name: "Your photo, full size" }).getAttribute("src")).toBe("blob:try");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("a new conversation (Alt+Shift+N) closes the detail view with the old one", async () => {
+    mountWithDetails();
+    const u = await askHelmet();
+    const tag = await waitFor(() => within(document.querySelector<HTMLElement>(".cards")!).getByRole("button", { name: /Zest Rubber, Small/ }));
+    await u.click(tag);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "˜", code: "KeyN", altKey: true, shiftKey: true });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 2000 });
+    expect(await screen.findByRole("heading", { name: "Flow" })).toBeTruthy();
+    expect(document.querySelector(".stage-page")!.hasAttribute("inert")).toBe(false);
+  });
+});

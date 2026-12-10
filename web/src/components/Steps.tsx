@@ -1,7 +1,9 @@
 // What NACK did for an answer, folded into "N steps" once it is done. Open, each step in its words (its label), and under
-// them the very piece the bench drew for it while NACK worked (StepVisual.tsx), at rest: a record, not a replay. A step
-// the bench drew nothing for (a repair round) is its words alone. Never cost or tokens.
+// them the very piece the bench drew for it while NACK worked (StepVisual.tsx), at rest: a record, not a replay. Each
+// product in it opens the product detail view. A step the bench drew nothing for (a repair round) is its words alone.
+// Never cost or tokens.
 import { useId, useState, type CSSProperties } from "react";
+import type { ProductCard } from "../api/types";
 import { stepLabel, stepsCount } from "../format";
 import type { Step } from "../state/conversation";
 import { drawnIndex, resultWords } from "../tools";
@@ -11,9 +13,11 @@ export interface StepsProps {
   steps: Step[]; initiallyOpen?: boolean;
   /** The shopper's photo for this turn (its slip's preview), for a search by photo, as the bench showed it. */
   photo?: string;
+  /** The products the turn has cards for, by ID (`turnCards`), as the bench showed them. */
+  cards?: ReadonlyMap<string, ProductCard>;
 }
 
-export function Steps({ steps, initiallyOpen = false, photo }: StepsProps) {
+export function Steps({ steps, initiallyOpen = false, photo, cards }: StepsProps) {
   const [open, setOpen] = useState(initiallyOpen);
   const bodyId = useId();
   const drawn = drawnIndex(steps); // the bench's own rule and index for each row (tools.ts)
@@ -36,7 +40,7 @@ export function Steps({ steps, initiallyOpen = false, photo }: StepsProps) {
               <li key={i} style={{ "--i": i } as CSSProperties}>
                 <span className="s-label">{stepLabel(step.label)}</span>
                 {result && <span className="visually-hidden">: {result}</span>}
-                {drawn[i] !== null && <StepVisual step={step} index={drawn[i]!} photo={photo} settled />}
+                {drawn[i] !== null && <StepVisual step={step} index={drawn[i]!} photo={photo} cards={cards} settled />}
               </li>
             );
           })}

@@ -3,11 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { TimedEvent } from "../api/player";
 import type { MessageKind } from "../api/types";
 import { checkoutTurn, compareTurn, figuresTurn, partnersTurn, photoTurn } from "../demo/scripted";
-import { initialConversation, reduce, type Step } from "../state/conversation";
+import { initialConversation, reduce, turnCards, type Step, type Turn } from "../state/conversation";
+import { DetailContext, type DetailTarget } from "../state/detail";
 import { Bench } from "./Bench";
 import { Steps } from "./Steps";
 
@@ -18,12 +19,16 @@ const STEPS: Step[] = [
   { label: "Adding to your cart", callId: "c1", tool: "cart_add", args: { product_id: "B01MYTOKV8", quantity: 1 }, summary: "Added", done: true },
 ];
 
-/** A whole scripted turn's steps, as the reducer leaves them once it is done. */
-function stepsOf(events: TimedEvent[], kind: MessageKind = "text"): Step[] {
+/** A whole scripted turn, as the reducer leaves it once it is done. */
+function turnOf(events: TimedEvent[], kind: MessageKind = "text"): Turn {
   const conv = events.reduce((c, { event }) => reduce(c, { type: "event", id: "t", event }),
     reduce(initialConversation, { type: "send", turn: { id: "t", kind, text: "q" } }));
-  return conv.turns[0].steps;
+  return conv.turns[0];
 }
+const stepsOf = (events: TimedEvent[], kind: MessageKind = "text"): Step[] => turnOf(events, kind).steps;
+/** A row's pieces, less what differs on purpose between the bench and the record: a product is a Tab stop named by its
+ *  title only in the record. */
+const pieces = (row: HTMLElement) => row.innerHTML.replace(/ (tabindex="-1"|aria-label="[^"]*"|aria-haspopup="dialog")/g, "");
 
 const toggle = () => screen.getByRole("button", { name: /^\d+ steps?$/ });
 const body = () => document.getElementById(toggle().getAttribute("aria-controls")!)!;
@@ -54,12 +59,30 @@ describe("Steps", () => {
   test("the words are text for readers, the result's included; the pieces are hidden from them, as the bench's are", () => {
     render(<Steps steps={stepsOf(compareTurn())} initiallyOpen />);
     const [search] = items();
-    const row = search.querySelector(".tool")!;
-    expect(row.getAttribute("aria-hidden")).toBe("true");
+    const row = search.querySelector<HTMLElement>(".tool")!;
     // The row draws "5 products found" for the eye; readers get the same words beside the step's own.
     expect(row.querySelector(".t-note")!.textContent).toBe("5 products found");
-    const said = [...search.childNodes].filter((n) => !(n as Element).closest?.("[aria-hidden]")).map((n) => n.textContent).join("");
-    expect(said).toBe('Searching the store for "kids helmet": 5 products found');
+    expect(row.querySelector(".t-note")!.getAttribute("aria-hidden")).toBe("true");
+    const heard = (el: Node): string => (el.nodeType === Node.TEXT_NODE ? el.textContent ?? ""
+      : (el as Element).closest("[aria-hidden]") || (el as Element).tagName === "BUTTON" ? "" : [...el.childNodes].map(heard).join(""));
+    expect([...search.childNodes].map(heard).join("")).toBe('Searching the store for "kids helmet": 5 products found');
+  });
+
+  test("each product in the record is a button named by its title that opens the product detail view", async () => {
+    const open = vi.fn<(t: DetailTarget) => void>();
+    const turn = turnOf(compareTurn());
+    render(<DetailContext value={open}><Steps steps={turn.steps} cards={turnCards(turn)} initiallyOpen /></DetailContext>);
+    const [search, read, prices] = items();
+    const names = (li: HTMLElement) => within(li).queryAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    const found = turn.steps[0].cards!.slice(0, 4).map((c) => c.title);
+    expect(names(search)).toEqual(found);
+    expect(names(read)).toHaveLength(3);
+    expect(names(prices)).toEqual(["Mongoose Kids Mountain Bike Helmet Zone Collection"]);
+    const first = within(search).getAllByRole("button")[0];
+    expect(first.hasAttribute("tabindex")).toBe(false);
+    expect(first.getAttribute("aria-haspopup")).toBe("dialog");
+    await userEvent.setup().click(first);
+    expect(open).toHaveBeenCalledWith({ kind: "card", card: turn.steps[0].cards![0] });
   });
 
   test("a calculation reads its numbers, as drawn, not just its result", () => {
@@ -77,14 +100,14 @@ describe("Steps", () => {
 
   test("each piece is the bench's own, at rest: the same markup, tilt and torn edges as the bench's finished row", () => {
     for (const [events, kind] of [[compareTurn(), "text"], [checkoutTurn(), "checkout"], [partnersTurn(), "partners"]] as const) {
-      const steps = stepsOf(events, kind);
-      render(<Bench steps={steps} />);
+      const turn = turnOf(events, kind);
+      render(<Bench steps={turn.steps} cards={turnCards(turn)} />);
       const bench = [...document.querySelectorAll<HTMLElement>(".bench .tool")];
-      const benchRows = bench.map((r) => [r.dataset.kind, r.dataset.state, r.style.getPropertyValue("--tilt"), r.innerHTML]);
+      const benchRows = bench.map((r) => [r.dataset.kind, r.dataset.state, r.style.getPropertyValue("--tilt"), pieces(r)]);
       cleanup();
-      render(<Steps steps={steps} initiallyOpen />);
+      render(<Steps steps={turn.steps} cards={turnCards(turn)} initiallyOpen />);
       const rows = [...body().querySelectorAll<HTMLElement>(".tool")];
-      expect(rows.map((r) => [r.dataset.kind, r.dataset.state, r.style.getPropertyValue("--tilt"), r.innerHTML])).toEqual(benchRows);
+      expect(rows.map((r) => [r.dataset.kind, r.dataset.state, r.style.getPropertyValue("--tilt"), pieces(r)])).toEqual(benchRows);
       // A record, not a performance: every row is settled (tools.css stills its pieces).
       expect(rows.every((r) => r.classList.contains("settled"))).toBe(true);
       cleanup();
@@ -97,7 +120,7 @@ describe("Steps", () => {
     render(<Bench steps={[search]} />);
     const [record, bench] = [...document.querySelectorAll<HTMLElement>(".tool")];
     expect(record.style.getPropertyValue("--tilt")).toBe(bench.style.getPropertyValue("--tilt"));
-    expect(record.innerHTML).toBe(bench.innerHTML);
+    expect(pieces(record)).toBe(pieces(bench));
   });
 
   test("a search by the shopper's photo shows that photo on its slip, as the bench did", () => {
@@ -121,7 +144,7 @@ describe("Steps", () => {
     expect(css("thread.css")).toMatch(/\.steps-list \.tool \{ flex-wrap: wrap; row-gap: 8px; height: auto; min-height: 60px;/);
     const narrow = css("narrow.css");
     expect(narrow).toMatch(/\.steps-list \.tool \.t-note \{ flex-basis: 100%; max-width: none; \}/);
-    expect(narrow).toMatch(/\.steps-list \.tool \.shops, \.steps-list \.tool \.figures \{ flex: 0 1 auto; flex-wrap: wrap;/);
+    expect(narrow).toMatch(/\.steps-list \.tool \.shops, \.steps-list \.tool \.figures, \.steps-list \.tool \.t-found \{ flex: 0 1 auto; flex-wrap: wrap;/);
     // The bench keeps one line a row: on a phone its caption takes a line under the pieces in a wider pitch, and its
     // thread follows the pitch; in a crowded partner row the slips give way before the caption.
     expect(narrow).toMatch(/\.bench \{ --pitch: 96px; \}/);

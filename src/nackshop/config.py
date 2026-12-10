@@ -138,6 +138,12 @@ class Settings(BaseSettings):
     rate_per_ten_minutes: int = 100
     rate_per_hour: int = 200
     rate_per_day: int = 600
+    # The product detail route's own per-client limits (`GET /api/products/...`), counted apart
+    # from the chat limits above and sized for a shopper opening products one after another (each
+    # view is one request; the web client keeps what it read).
+    detail_rate_per_minute: int = Field(default=60, ge=1)
+    detail_rate_per_hour: int = Field(default=600, ge=1)
+    detail_rate_per_day: int = Field(default=2000, ge=1)
     daily_budget_usd: float = 5.0
     weekly_budget_usd: float = 10.0
     monthly_budget_usd: float = 15.0

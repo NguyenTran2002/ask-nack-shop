@@ -61,7 +61,26 @@ def test_routing_and_limit_defaults():
     )
     assert (s.max_state_bytes, s.max_request_bytes) == (1_048_576, 8_000_000)
     assert (s.rate_per_day, s.budget_refresh_s) == (600, 60)
+    assert (s.detail_rate_per_minute, s.detail_rate_per_hour, s.detail_rate_per_day) == (
+        60,
+        600,
+        2000,
+    )
     assert s.timezone == "America/Chicago"
+
+
+def test_detail_rate_limits_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("DETAIL_RATE_PER_MINUTE", "30")
+    monkeypatch.setenv("DETAIL_RATE_PER_DAY", "500")
+    s = Settings()
+    assert (s.detail_rate_per_minute, s.detail_rate_per_hour, s.detail_rate_per_day) == (
+        30,
+        600,
+        500,
+    )
+    monkeypatch.setenv("DETAIL_RATE_PER_HOUR", "0")
+    with pytest.raises(ValidationError):
+        Settings()
 
 
 def test_state_secret_is_secret(monkeypatch):

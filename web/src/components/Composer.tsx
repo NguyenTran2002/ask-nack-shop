@@ -1,11 +1,13 @@
-// The message box: a strip of washi along the bottom of the page with the photo button, the photo chip, the
-// question, and the Partners and Checkout pills (styles/composer.css). Enter sends. Each pill holds its icon and its
+// The message box: a strip of washi along the bottom of the page with the photo button, the photo chip (a print tucked
+// into the strip, rising above it, which opens the photo full size), the question, and the Partners and Checkout pills
+// (styles/composer.css). Enter sends. Each pill holds its icon and its
 // word: wide, the word shows; below 760 px only the icon does (styles/narrow.css), and the word stays its name.
 import { useCallback, useId, useRef, type Ref } from "react";
 import type { MessageKind } from "../api/types";
 import { Paper } from "../paper/Paper";
 import type { PreparedPhoto } from "../photo";
 import type { SheetTab } from "../state/conversation";
+import { useOpenDetail } from "../state/detail";
 import "../styles/composer.css";
 import { CameraIcon, CheckoutIcon, CloseIcon, PartnersIcon } from "./Icons";
 
@@ -39,6 +41,7 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
 }
 
 export function Composer(p: ComposerProps) {
+  const openDetail = useOpenDetail();
   const fileRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLInputElement | null>(null);
   const { inputRef } = p;
@@ -90,8 +93,13 @@ export function Composer(p: ComposerProps) {
       />
       {(p.photo || p.preparing) && (
         <span className="c-chip" aria-busy={p.preparing || undefined}>
-          {/* The mount stays while the photo is prepared; each new photo soaks into it. */}
-          <span className="c-chip-mount">{p.photo && <img key={p.photo.preview} src={p.photo.preview} alt="Your photo" />}</span>
+          {/* The mount stays while the photo is prepared; each new photo soaks into it, and opens full size. */}
+          {p.photo ? (
+            <button type="button" className="c-chip-mount" aria-label="Your photo, open full size" aria-haspopup="dialog"
+              onClick={() => p.photo && openDetail({ kind: "photo", src: p.photo.preview })}>
+              <img key={p.photo.preview} src={p.photo.preview} alt="Your photo" />
+            </button>
+          ) : <span className="c-chip-mount" />}
           {replay === null && <button
             type="button"
             className="c-chip-remove"

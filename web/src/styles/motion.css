@@ -31,6 +31,12 @@
 /* a pressed button's stamp in the thread: the seal's press, resting at the stamp's own tilt (--tilt, about -2°) */
 @keyframes stamp-press { 0% { opacity: 0; transform: rotate(var(--tilt, -2deg)) translateY(-8px) scale(1.4); } 70% { opacity: .95; transform: rotate(var(--tilt, -2deg)) scale(.95); } 100% { opacity: .9; transform: rotate(var(--tilt, -2deg)) scale(1); } }
 
+/* the product detail view (detail.css): its sheet drifts in over the page and settles at its own angle (no `to`), then
+   lifts away; the veil under it clears */
+@keyframes drift-in { from { opacity: 0; transform: translateY(26px) rotate(1.2deg) scale(.985); } }
+@keyframes drift-out { to { opacity: 0; transform: translateY(-18px) rotate(-1.4deg) scale(1.01); } }
+@keyframes clear { to { opacity: 0; } }
+
 /* the return after Continue chatting: the sheet lifts away, a fresh page inks in */
 @keyframes lift-away { 0% { transform: none; opacity: 1; filter: none; }
   100% { transform: translate(-18px, -64px) rotate(-3.5deg) scale(1.04); opacity: 0; filter: blur(1.5px) drop-shadow(0 50px 40px rgba(var(--sh), .1)); } }
@@ -73,6 +79,56 @@
 @keyframes give { 0%, 100% { transform: rotate(var(--rot, 0deg)) scale(1); } 35% { transform: rotate(var(--rot, 0deg)) scale(.92); } }
 /* the bench's rows lifting off the page as the answer lands */
 @keyframes lift-off { to { opacity: 0; transform: translateY(-12px); } }
+
+/* A tap: where a finger (or the pointer) presses a pressable piece, a ring of verdigris ink opens at that point and
+   spreads as it fades, like a fingertip on paper: about fingertip size (40 px), growing to 2.3x over about half a
+   second (`tap-pulse`, ease out). The piece itself never moves: pressed (`:active`) it only takes a slightly darker
+   tone (its own `--press-tone`, else `--press-ink`), so a tap never touches the piece's own animation. The pieces:
+   Partners and Checkout, Place order, Continue chatting, a failed turn's action, the detail view's Try again, "+N more"
+   under an answer or a partner group, and every product that opens the detail view (an answer's tag, a step's tag or
+   cart line, the shopper's prints). The ring is the piece's `::after`, drawn while it carries the class `.is-tapped`,
+   at `--tap-x` / `--tap-y` (px from its top left; the centre when unset). motion/press.ts adds both on pointerdown (at
+   the pointer) and on Enter or Space (at the centre), for the ring's length; a script (the ad) sets them itself.
+   Unclipped: the ring may spread past a small button's edge, as a fingertip's would. `:root[data-tap="disc"]` draws a
+   soft disc instead of the ring. With reduced motion it is a brief still dot (22 px, filled) that fades, without
+   growing. The tokens are here (global), so the ad's copy of this sheet carries them; `:root` lifts the rules over the
+   record's stilled pieces (tools.css, `.tool.settled *`) and the motion-off rules below. */
+:root {
+  --tap-size: 40px;
+  --tap-grow: 2.3;
+  --tap-ms: 520ms;
+  --tap-ease: cubic-bezier(.25, .7, .35, 1);  /* ease out, gentler than soak, so the ring is seen as it spreads */
+  --tap-ink: 47, 106, 91;          /* verdigris, as r, g, b */
+  --tap-opacity: .72;
+  --tap-fill: none;
+  --tap-line: inset 0 0 0 1.75px rgba(var(--tap-ink), .9);
+  --press-ink: brightness(.92);
+}
+:root[data-tap="disc"] {
+  --tap-opacity: .75;
+  --tap-fill: radial-gradient(circle closest-side, rgba(var(--tap-ink), .5), rgba(var(--tap-ink), .28) 58%, rgba(var(--tap-ink), 0));
+  --tap-line: none;
+}
+@keyframes tap-pulse {
+  0% { opacity: 0; transform: scale(var(--tap-from, .8)); }
+  12% { opacity: var(--tap-opacity); transform: scale(1); }
+  45% { opacity: calc(var(--tap-opacity) * .7); }
+  100% { opacity: 0; transform: scale(var(--tap-grow)); }
+}
+/* A piece the ring can open in is positioned (zero specificity: a piece's own position wins). */
+:where(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .q-print) { position: relative; }
+:root :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount):active:not(:disabled, [aria-disabled="true"]) {
+  filter: var(--press-tone, var(--press-ink)); }
+:root :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount).is-tapped::after {
+  content: ""; position: absolute; inset: auto; left: var(--tap-x, 50%); top: var(--tap-y, 50%); z-index: 3;
+  width: var(--tap-size); height: var(--tap-size); margin: calc(var(--tap-size) / -2) 0 0 calc(var(--tap-size) / -2);
+  border-radius: 50%; background: var(--tap-fill); box-shadow: var(--tap-line); clip-path: none; opacity: 0;
+  transform-origin: 50% 50%; pointer-events: none; transition: none;
+  animation: tap-pulse var(--tap-ms) var(--tap-ease) forwards !important; }
+@media (prefers-reduced-motion: reduce) {
+  :root :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount).is-tapped::after { --tap-from: 1; --tap-grow: 1; --tap-ms: 420ms; --tap-size: 22px; --tap-fill: rgba(var(--tap-ink), .45); --tap-line: none; }
+}
+:root.rm :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount).is-tapped::after { --tap-from: 1; --tap-grow: 1; --tap-ms: 420ms; --tap-size: 22px; --tap-fill: rgba(var(--tap-ink), .45); --tap-line: none; }
 
 /* Motion off: the system's reduced motion or the page's `rm` class run everything in 1 ms (so end states and
    animationend still happen); `still` (screenshots) stops it outright. The 1 ms rule names the properties it transitions,

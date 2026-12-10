@@ -20,19 +20,29 @@
 
 .who { display: block; font: 500 11.5px/1 var(--sans); letter-spacing: .06em; color: var(--ink3); }
 
-/* The shopper's question: a slip of washi at the column's right, the photo (if any) in a white mount, tipped. The slip
-   and its label settle onto the page together as it is sent (the rotation is on the body, so `settle` moves the
-   wrapper). Scrolling to a new turn leaves the same 14 px above it as above the first; a later turn's slip or stamp
+/* The shopper's question: a slip of washi at the column's right, the photo (if any) as a print in a white mount, tipped.
+   The slip and its label settle onto the page together as it is sent (the rotation is on the body, so `settle` moves
+   the wrapper). Scrolling to a new turn leaves the same 14 px above it as above the first; a later turn's slip or stamp
    waits .3 s, so it lands after the smooth scroll has brought it to the top. */
 .q { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: fit-content; max-width: 85%; margin-left: auto;
   scroll-margin-top: 14px; }
 .q-slip { animation: settle .9s var(--soak) backwards; }
 .turn + .turn .q-slip, .turn + .turn .stamp, .turn + .turn .q-pressed > .who { animation-delay: .3s; }
-.q-body { display: flex; align-items: center; gap: 14px; padding: 11px 20px 11px 11px; transform: rotate(-.35deg); }
+.q-body { display: flex; align-items: center; gap: 18px; padding: 11px 20px 11px 11px; transform: rotate(-.35deg); }
 .q-body:not(:has(.q-photo)) { padding-left: 20px; }   /* no photo: the text sits evenly in the slip */
 .q-body:not(:has(.q-text)) { padding-right: 11px; }   /* a photo alone: an even mount of washi around it */
-.q-photo { width: 62px; height: 62px; object-fit: cover; flex: none; border: 3px solid var(--mount); transform: rotate(-2.5deg);
-  box-shadow: 0 1px 2px rgba(var(--sh), .2); }
+.q-body:has(.q-photo) { padding: 14px 24px 14px 14px; }
+/* The print: the photo whole, its long side at most 184 px (a portrait stands 184 tall, a landscape lies 184 wide), on a
+   white mount, tipped. It opens the photo full size: under the pointer it lifts a little toward the eye. */
+.q-print { --press-tone: drop-shadow(0 2px 1.5px rgba(var(--sh), .18)) drop-shadow(0 14px 11px rgba(var(--sh), .14)) brightness(.95);
+  flex: none; display: block; padding: 5px; background: var(--mount); transform: rotate(-1.6deg);
+  filter: drop-shadow(0 1px 1px rgba(var(--sh), .2)) drop-shadow(0 6px 7px rgba(var(--sh), .1)); cursor: zoom-in;
+  transition: transform .6s var(--soak), filter .6s var(--soak); }
+.q-print:hover { transform: rotate(-2deg) translateY(-3px);
+  filter: drop-shadow(0 2px 1.5px rgba(var(--sh), .18)) drop-shadow(0 14px 11px rgba(var(--sh), .14)); }
+.q-print:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.q-photo { display: block; width: auto; height: auto; max-width: 184px; max-height: 184px; min-width: 64px; min-height: 64px;
+  object-fit: cover; }
 .q-text { font: 500 17.5px/1.4 var(--serif); overflow-wrap: anywhere; }
 
 /* A pressed button (Partners, Checkout): the button's name stamped in verdigris under "You", printed patchy through the

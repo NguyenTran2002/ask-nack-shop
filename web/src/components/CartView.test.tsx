@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { TimedEvent } from "../api/player";
 import type { Cart } from "../api/types";
 import { cartChangeTurn, checkoutTurn } from "../demo/scripted";
+import { DetailContext, type DetailTarget } from "../state/detail";
 import { setReducedMotion } from "../test/setup";
 import { CartView } from "./CartView";
 
@@ -165,5 +166,16 @@ describe("CartView", () => {
     rerender(view({ lines: [], subtotal: 0 }));
     expect(container.querySelectorAll("li.line")).toHaveLength(0);
     expect(screen.getByText("Your cart is empty. Ask NACK to add something.")).toBeTruthy();
+  });
+
+  test("a line's title is the button that opens its product's detail view", async () => {
+    const open = vi.fn<(t: DetailTarget) => void>();
+    render(<DetailContext value={open}>{view(checkoutCart)}</DetailContext>);
+    const zest = screen.getByRole("button", { name: ZEST });
+    expect(zest.getAttribute("aria-haspopup")).toBe("dialog");
+    await userEvent.setup().click(zest);
+    expect(open).toHaveBeenCalledWith({ kind: "card", card: checkoutCart.lines[0].card });
+    await userEvent.setup().click(screen.getByRole("button", { name: RAMP }));
+    expect(open).toHaveBeenLastCalledWith({ kind: "card", card: checkoutCart.lines[1].card });
   });
 });

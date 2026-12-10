@@ -1,5 +1,6 @@
-"""The FastAPI app (ARCHITECTURE.md Sections 8 and 9): `POST /api/chat`, `POST /api/partners` and
-`GET /api/health`. Run with `uvicorn --factory nackshop.api.app:create_app` (`make api`).
+"""The FastAPI app (ARCHITECTURE.md Sections 8 and 9): `POST /api/chat`, `POST /api/partners`,
+`GET /api/products/{catalog}/{product_id}` and `GET /api/health`. Run with
+`uvicorn --factory nackshop.api.app:create_app` (`make api`).
 
 `GET /api/health` says which retriever answers (`fixture` or `atlas`) and which catalogs it can
 search. `create_app()` raises `RetrieverStartupError` when real store search is configured but the
@@ -16,10 +17,19 @@ refused with `bad_state`, never replaced by a fresh one.
 
 Each turn logs one trace document, redacted, when its stream ends, and then re-reads the budget,
 both inside the response: Cloud Run gives an instance CPU only while a request is open.
+
+`GET /api/products/{catalog}/{product_id}` is the product detail view's data (F54): one store
+product as a `ProductDetail` (`nackshop.api.detail`), read through the retriever's `get_products`
+and the color table, with no model call. A refusal is the same one `error` event as the chat
+routes' refusals: 404 (`not_found`) for a catalog that isn't `project-2020` or `extended-2023`, an
+ID that isn't an ASIN, or a product that isn't in that catalog; 429 past its own per-client limit,
+sized for browsing (the `detail_rate_per_*` settings), apart from the chat limit; 503 when the
+catalog can't be read, with nothing of the database error in the body.
 """
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager
@@ -38,6 +48,7 @@ from pymongo import MongoClient
 from nackshop.agent.loop import run_partner_button, run_turn
 from nackshop.agent.services import MONGO_OPTIONS, Services, build_services
 from nackshop.agent.state import ConversationState, StateError
+from nackshop.api.detail import build_detail
 from nackshop.api.guards import BudgetFlag, RateLimiter, client_ip
 from nackshop.api.models import ChatRequest
 from nackshop.api.photo import PhotoError, ShopperPhoto, decode_photo
@@ -46,6 +57,7 @@ from nackshop.api.sse import BUDGET_TEXT, ERROR_TEXT, error_body, to_sse
 from nackshop.api.store import MemoryTraceStore, MongoTraceStore, TraceStore
 from nackshop.config import DB_LIVE, Settings, get_settings
 from nackshop.contracts.chat import ChatMessage
+from nackshop.contracts.colors import ColorRecord
 from nackshop.contracts.events import (
     CartEvent,
     CitationEvent,
@@ -56,6 +68,7 @@ from nackshop.contracts.events import (
     PartnerReportEvent,
     StateEvent,
 )
+from nackshop.contracts.products import PRODUCT_ID_PATTERN, Catalog
 from nackshop.ledger.store import MongoLedger
 
 log = logging.getLogger(__name__)
@@ -67,6 +80,13 @@ PARTNERS_UNAVAILABLE_TEXT = "Partner search is unavailable right now. Please try
 
 # The trace document's own ID is the trace ID: an identifier, never redacted.
 _TRACE_ID_KEYS = ID_KEYS | {"_id"}
+
+DETAIL_CATALOGS: tuple[Catalog, ...] = ("project-2020", "extended-2023")
+# A product detail changes only with a catalog rebuild: the browser may keep it for an hour.
+DETAIL_CACHE = "private, max-age=3600"
+NOT_FOUND_TEXT = ERROR_TEXT["not_found"]
+DETAIL_UNAVAILABLE_TEXT = "Product details are unavailable right now. Please try again shortly."
+_ASIN = re.compile(PRODUCT_ID_PATTERN)
 
 
 class ApiError(Exception):
@@ -89,6 +109,7 @@ class NackState:
     traces: TraceStore
     limiter: RateLimiter
     budget: BudgetFlag
+    detail_limiter: RateLimiter
 
     def refresh_budget(self) -> None:
         """Re-reads this day's, week's and month's spend from the ledger. Never raises: on a
@@ -198,6 +219,7 @@ def create_app(
         budget=BudgetFlag(
             settings.daily_budget_usd, settings.weekly_budget_usd, settings.monthly_budget_usd
         ),
+        detail_limiter=RateLimiter(detail_limits(settings)),
     )
 
     async def refresh_budget_forever() -> None:
@@ -255,6 +277,37 @@ def create_app(
             "catalogs": list(services.live_catalogs),
         }
 
+    @app.get("/api/products/{catalog}/{product_id}")
+    def product_detail(catalog: str, product_id: str, request: Request) -> Response:
+        """One store product for the detail view (module docstring): checked, limited, read."""
+        if catalog not in DETAIL_CATALOGS or not _ASIN.fullmatch(product_id):
+            raise ApiError(404, "not_found")
+        if not nack.detail_limiter.allow(client_ip(request), time.monotonic()):
+            raise ApiError(429, "rate_limited")
+        try:
+            records = services.retriever.get_products([product_id])
+        except Exception as error:
+            log.warning(
+                "product detail %s/%s: the catalog could not be read (%s)",
+                catalog,
+                product_id,
+                type(error).__name__,
+            )
+            raise ApiError(503, "unavailable", DETAIL_UNAVAILABLE_TEXT) from error
+        record = next((r for r in records if r.id == product_id and r.catalog == catalog), None)
+        if record is None:
+            raise ApiError(404, "not_found")
+        try:
+            detail = build_detail(record, _color_row(services.colors, product_id))
+        except Exception as error:
+            log.exception("product detail %s/%s could not be built", catalog, product_id)
+            raise ApiError(500, "internal") from error
+        return Response(
+            detail.model_dump_json(),
+            media_type="application/json",
+            headers={"Cache-Control": DETAIL_CACHE},
+        )
+
     @app.post("/api/chat", response_class=EventSourceResponse)
     def chat(admitted: Annotated[Admitted, Depends(admit("chat"))]) -> Iterable[ServerSentEvent]:
         steps: list[dict] = []
@@ -294,6 +347,27 @@ def create_app(
 def _history_chars(messages: list[ChatMessage]) -> int:
     """The history's length for `max_history_chars`: every message's text and citations."""
     return sum(len(m.content) + sum(len(c) for c in m.citations) for m in messages)
+
+
+def detail_limits(settings: Settings) -> list[tuple[int, float]]:
+    """The product detail route's per-client limits as (count, window_s) pairs, from settings."""
+    return [
+        (settings.detail_rate_per_minute, 60),
+        (settings.detail_rate_per_hour, 3600),
+        (settings.detail_rate_per_day, 86_400),
+    ]
+
+
+def _color_row(colors: Any, product_id: str) -> ColorRecord | None:
+    """The product's row in the color table, or None (no table, no row, or a table that fails:
+    the detail is shown without colors rather than not at all)."""
+    if colors is None:
+        return None
+    try:
+        return colors.get(product_id)
+    except Exception:
+        log.warning("the color row of %s could not be read", product_id)
+        return None
 
 
 def _error_response(status: int, code: ErrorCode, message: str) -> Response:

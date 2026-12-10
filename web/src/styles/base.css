@@ -16,6 +16,9 @@ ol, ul { list-style: none; }
 /* The stage fills the window; the desk (paper.css) lies under everything on it. It clips rather than hides its overflow,
    so it is never a scroll container: nothing (focus moving into the drifting sheet, scrollIntoView) can scroll it. */
 .stage { position: fixed; inset: 0; overflow: clip; isolation: isolate; font-family: var(--sans); color: var(--ink); }
+/* Everything on the stage but the product detail view (App.tsx): a box only so it can be made inert at once, laid out as
+   if its children were the stage's own. */
+.stage-page { display: contents; }
 
 /* The header: the wordmark and tagline, top left. Hidden on the Start page (its own big wordmark takes over),
    faded out with the conversation during the take-over, and gone on the confirmation. */

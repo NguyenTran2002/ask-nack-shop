@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Step, Turn } from "../state/conversation";
+import { DetailContext, type DetailTarget } from "../state/detail";
 import { animationsOn, keyframes, rules } from "../test/cascade";
 import { setReducedMotion } from "../test/setup";
 import { Thread, type ThreadProps } from "./Thread";
@@ -107,11 +108,14 @@ describe("TurnView", () => {
     const list = document.getElementById(toggle.getAttribute("aria-controls")!)!;
     const [first, second] = within(list).getAllByRole("listitem");
     expect(within(first).getByText('Searching the store for "skateboard helmet"')).toBeTruthy();
-    // Under its words, the piece the bench drew for it, at rest and for the eye only (its query slip, its caption).
+    // Under its words, the piece the bench drew for it, at rest: its query slip and caption for the eye only (this step's
+    // result brought no cards, so its tags are blank and nothing in the row is a control).
     const row = first.querySelector<HTMLElement>(".tool.settled")!;
-    expect([row.dataset.kind, row.getAttribute("aria-hidden")]).toEqual(["search", "true"]);
+    expect(row.dataset.kind).toBe("search");
+    expect(row.querySelector(".t-slip")!.getAttribute("aria-hidden")).toBe("true");
     expect(row.querySelector(".t-slip")!.textContent).toBe("skateboard helmet");
     expect(row.querySelector(".t-note")!.textContent).toBe("6 products found");
+    expect(within(row).queryAllByRole("button")).toHaveLength(0);
     // A finished step reads without its working ellipsis.
     expect(within(second).getByText("Comparing prices")).toBeTruthy();
     expect(second.querySelector<HTMLElement>(".tool")!.dataset.kind).toBe("prices");
@@ -187,16 +191,21 @@ describe("TurnView", () => {
     expect(new Set(tilts).size).toBe(tilts.length);
   });
 
-  test("the slip shows the shopper's text and photo", () => {
-    render(view(turn({ text: "Is this cubby a good price?", photo: { preview: "blob:cubby", data: "DATA" } })));
+  test("the slip shows the shopper's text and photo, as a print that opens it full size", async () => {
+    const open = vi.fn<(t: DetailTarget) => void>();
+    render(<DetailContext value={open}>{view(turn({ text: "Is this cubby a good price?", photo: { preview: "blob:cubby", data: "DATA" } }))}</DetailContext>);
     expect(screen.getByText("You")).toBeTruthy();
     expect(screen.getByText("Is this cubby a good price?")).toBeTruthy();
     expect(screen.getByRole("img", { name: "Your photo" }).getAttribute("src")).toBe("blob:cubby");
+    const print = screen.getByRole("button", { name: "Your photo, open full size" });
+    expect(print.className).toBe("q-print");
+    await userEvent.setup().click(print);
+    expect(open).toHaveBeenCalledWith({ kind: "photo", src: "blob:cubby" });
   });
 
   test("a photo sent without words shows the photo alone on the slip", () => {
     render(view(turn({ text: "", photo: { preview: "blob:cubby", data: "DATA" } })));
-    const slip = screen.getByRole("img", { name: "Your photo" }).parentElement!;
+    const slip = screen.getByRole("img", { name: "Your photo" }).closest(".q-body")!;
     expect(slip.querySelector("p")).toBeNull();
     expect(lineText().textContent).toBe("Looking at your photo…");
   });

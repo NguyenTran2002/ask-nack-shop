@@ -222,12 +222,20 @@ describe("keyboard, focus and announcements", () => {
     expect(document.activeElement).toBe(pill("Checkout"));
     await u.tab();
     expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Close the cart" }));
+    // Each cart line opens its product's detail view: a stop each, in the cart's order, then Place order.
+    for (const line of within(sheet).getAllByRole("listitem")) {
+      await u.tab();
+      expect(document.activeElement).toBe(within(line).getByRole("button"));
+    }
     await u.tab();
     expect(document.activeElement).toBe(place);
-    // Tags are paper, never a stop on the way.
-    const tags = [...document.querySelectorAll<HTMLElement>(".tag")];
+    // A tag is one stop, its title's button (it opens the product), never the paper itself.
+    const tags = [...document.querySelectorAll<HTMLElement>(".cards .tag")];
     expect(tags.length).toBeGreaterThan(0);
-    for (const tag of tags) expect(tag.tabIndex).toBe(-1);
+    for (const tag of tags) {
+      expect(tag.tabIndex).toBe(-1);
+      expect(within(tag).getAllByRole("button")).toHaveLength(1);
+    }
   });
 
   test("the message box's ring: drawn on the composer, in a quieter ink, never moving anything", () => {

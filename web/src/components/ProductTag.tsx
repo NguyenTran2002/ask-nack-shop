@@ -1,12 +1,15 @@
-// A product NACK cited, as a deckled paper tag under the answer: the photo printed onto the washi, the title, the
-// price with its listing year, then up to two quiet notes (the 2023 range, the model-judged color, or a partner's
-// merchant). Tags rest at hand-placed angles and land on the page one after another (tag.css; when, motion/landing.ts).
-// A tag is paper to look at, never a link (F1) and never a control.
-import { useId, type CSSProperties, type ReactNode } from "react";
+// A product NACK cited, as a deckled paper tag under the answer: the photo printed onto the washi, the title and the
+// price, and for a partner product the merchant whose offer it shows. No listing year, catalog or judged color: to the
+// shopper a store price is simply the store's, and where the product comes from is the detail view's to say (F54).
+// Tags rest at hand-placed angles and land on the page one after another (tag.css; when, motion/landing.ts). The whole
+// tag opens the product detail view: its title is the button (named by the title), stretched over the tag. Never a
+// link out (F1).
+import { useId, type CSSProperties } from "react";
 import type { ProductCard } from "../api/types";
-import { COLOR_SWATCH, colorNote, priceText, priceYear, rangeLabel } from "../format";
+import { priceText } from "../format";
 import { LAND_AFTER_MS, LAND_APART_MS } from "../motion/landing";
 import { Paper } from "../paper/Paper";
+import { useOpenDetail } from "../state/detail";
 import { ProductPhoto } from "./ProductPhoto";
 import "../styles/tag.css";
 
@@ -16,45 +19,22 @@ const RESTS = ["rotate(-.6deg)", "rotate(.4deg) translateY(3px)", "rotate(-.2deg
  *  took the seed between), so the first three tear exactly as there. */
 const tagSeed = (index: number) => 165 + index * 74;
 
-function Swatches({ card }: { card: ProductCard }) {
-  const colors = [...new Set([card.color_primary, card.color_secondary])].filter((c) => c != null);
-  return (
-    <span className="swatches" aria-hidden="true">
-      {colors.map((c) => <span key={c} className="swatch" style={{ "--sw": COLOR_SWATCH[c] } as CSSProperties} />)}
-    </span>
-  );
-}
-
-/** Up to two quiet lines under the price: the range label, a partner's merchant, the judged color, in that order. */
-function notes(card: ProductCard): ReactNode[] {
-  const lines: ReactNode[] = [];
-  const range = rangeLabel(card);
-  if (range) lines.push(<p key="range" className="tag-note"><span className="range-label">{range}</span></p>);
-  if (card.source === "partner") {
-    const count = card.offer_count ?? 0;
-    const from = `from ${card.merchant ?? "a partner merchant"}${count > 1 ? `, ${count} offers` : ""}`;
-    const inferred = card.inferred_fields ?? [];
-    lines.push(
-      <p key="partner" className="tag-note partner">
-        <span>{from}</span>
-        {inferred.length > 0 && <em className="inferred" title={`Inferred by Shopify: ${inferred.join(", ")}`}>Inferred</em>}
-      </p>,
-    );
-  }
-  const color = colorNote(card);
-  if (color) lines.push(<p key="color" className="tag-note"><Swatches card={card} />{color}</p>);
-  return lines.slice(0, 2);
+/** A partner product's merchant, and how many offers its group has. */
+function partnerNote(card: ProductCard): string {
+  const count = card.offer_count ?? 0;
+  return `from ${card.merchant ?? "a partner merchant"}${count > 1 ? `, ${count} offers` : ""}`;
 }
 
 export interface ProductTagProps {
   card: ProductCard; index: number;
   /** ms before it lands; by default its place after an answer that has just appeared. */
   delay?: number;
-  /** Shown by "+N more": it soaks in instead of landing, and can take focus (the button that revealed it is gone). */
+  /** Shown by "+N more": it soaks in instead of landing. */
   revealed?: boolean;
 }
 
 export function ProductTag({ card, index, delay = LAND_AFTER_MS + index * LAND_APART_MS, revealed = false }: ProductTagProps) {
+  const open = useOpenDetail();
   const price = priceText(card);
   const titleId = useId();
   return (
@@ -63,18 +43,19 @@ export function ProductTag({ card, index, delay = LAND_AFTER_MS + index * LAND_A
       seed={tagSeed(index)}
       className={revealed ? "tag revealed" : "tag"}
       aria-labelledby={titleId}
-      tabIndex={revealed ? -1 : undefined}
       style={{ "--rest": RESTS[index % RESTS.length], "--land-delay": `${delay}ms` } as CSSProperties}
     >
       <div className="tag-photo"><ProductPhoto url={card.image_url} alt="" /></div>
       {/* Clamped to two lines; the whole title stays one hover away. */}
-      <h3 className="tag-title" id={titleId} title={card.title}>{card.title}</h3>
+      <h3 className="tag-title" id={titleId} title={card.title}>
+        <button type="button" className="tag-open" aria-haspopup="dialog" onClick={() => open({ kind: "card", card })}>
+          <span>{card.title}</span>
+        </button>
+      </h3>
       <p className="tag-price">
-        {price !== null
-          ? <><span className="price">{price}</span><span className="year">{priceYear(card)}</span></>
-          : <span className="year">No listed price</span>}
+        {price !== null ? <span className="price">{price}</span> : <span className="no-price">No listed price</span>}
       </p>
-      {notes(card)}
+      {card.source === "partner" && <p className="tag-note partner">{partnerNote(card)}</p>}
     </Paper>
   );
 }

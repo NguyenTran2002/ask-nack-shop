@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { buildScene, sceneFromSearch, type SceneName } from "./scenes";
+import { buildScene, detailFromSearch, sceneFromSearch, type SceneName } from "./scenes";
 
-const NAMES: SceneName[] = ["start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended", "unverified", "tools", "tools-figures", "tools-colors", "tools-cart", "tools-partners"];
+const NAMES: SceneName[] = ["start", "working", "answer", "partners", "cart", "receipt", "error", "many", "extended", "unverified", "tools", "tools-figures", "tools-colors", "tools-cart", "tools-partners", "photo", "photo-working", "partners-real"];
 
 describe("dev scenes", () => {
   test("each scene builds its screen", () => {
@@ -83,5 +83,31 @@ describe("dev scenes", () => {
     expect(sceneFromSearch("?scene=nope")).toBeNull();
     expect(sceneFromSearch("?api=scripted")).toBeNull();
     expect(sceneFromSearch("")).toBeNull();
+  });
+
+  test("the photo scenes carry the shopper's photo; the sample partner scene its seven-offer record", () => {
+    const photo = buildScene("photo").conv.turns[0];
+    expect([photo.photo?.preview, photo.status]).toEqual(["examples/helmet.jpg", "done"]);
+    expect(buildScene("photo-working").conv.turns[0].status).toBe("working");
+    const real = buildScene("partners-real").conv;
+    expect(real.sheet).toEqual({ open: true, tab: "partners" });
+    expect(real.report?.report.records.map((r) => r.offers.length)).toEqual([2, 3, 7, 1, 1, 1]);
+  });
+
+  test("&detail= opens the detail view on the scene: a store product, a partner record (and offer), or the photo", () => {
+    const answer = buildScene("answer");
+    const store = detailFromSearch("?scene=answer&detail=project-2020/B01MYTOKV8", answer);
+    expect(store).toMatchObject({ kind: "card", card: { product_id: "B01MYTOKV8", title: expect.stringContaining("Zest Rubber") } });
+    // A product the scene doesn't have opens from its ID alone (its detail brings the rest).
+    expect(detailFromSearch("?detail=extended-2023/B0C66LKVB9", answer)).toEqual({
+      kind: "card", card: { product_id: "B0C66LKVB9", source: "extended-2023", title: "", listed_year: 2023 },
+    });
+    const real = buildScene("partners-real");
+    const partner = detailFromSearch("?detail=partner/SampleSixPack&offer=4", real);
+    expect(partner).toMatchObject({ kind: "partner", offer: 4, record: { partner_id: "gid://shopify/p/SampleSixPack" } });
+    expect(detailFromSearch("?detail=photo", buildScene("photo"))).toEqual({ kind: "photo", src: "examples/helmet.jpg" });
+    expect(detailFromSearch("?detail=photo", answer)).toBeNull();
+    expect(detailFromSearch("?detail=partner-2020/B01MYTOKV8", answer)).toBeNull();
+    expect(detailFromSearch("?scene=answer", answer)).toBeNull();
   });
 });

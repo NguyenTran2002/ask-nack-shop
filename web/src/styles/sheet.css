@@ -55,11 +55,20 @@
 /* Keyboard focus on a tab or a merchant link: a soft verdigris ring with a little room around the words. */
 .sheet-tab:focus-visible, .offer a.m:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-2), 0 0 0 1px var(--accent); }
 
-/* Partner offers (PartnerOffers.tsx): one group per product, ruled off from the one before. */
+/* Partner offers (PartnerOffers.tsx): one group per product, ruled off from the one before. The head (photo, title,
+   summary) opens the product detail view: the title's button reaches over the whole head; under the pointer the title
+   takes a hairline of verdigris, and keyboard focus rings the head. */
 .offer-group { padding: 18px 0; border-top: 1px solid var(--line); }
-.og-head { display: grid; grid-template-columns: 56px 1fr; gap: 14px; align-items: center; }
-.og-head h3 { font: 500 15px/1.35 var(--serif); overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.og-head { position: relative; display: grid; grid-template-columns: 56px 1fr; gap: 14px; align-items: center; margin: -6px; padding: 6px;
+  border-radius: 4px; }
+.og-open { all: unset; display: block; cursor: pointer; text-decoration-line: underline; text-decoration-color: transparent;
+  text-decoration-thickness: 1px; text-underline-offset: 3px; transition: text-decoration-color .3s; }
+/* The span clamps the title (a button's own box counts no lines): three at most. */
+.og-open > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.og-open::after { content: ""; position: absolute; inset: 0; border-radius: 4px; }
+.og-head:hover .og-open { text-decoration-color: var(--accent); }
+.og-head:has(.og-open:focus-visible) { box-shadow: 0 0 0 3px var(--accent-2), 0 0 0 1px var(--accent); }
+.og-head h3 { font: 500 15px/1.35 var(--serif); overflow-wrap: anywhere; }
 .og-head p { margin-top: 3px; font: 400 12px/1 var(--sans); color: var(--ink3); }
 /* The photo on its white mount; it soaks in once it has arrived. A missing one is a square of washi (photo.css). */
 .og-head .og-photo { width: 56px; height: 56px; }
@@ -73,9 +82,12 @@
 .range i { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--accent); }
 .range-ends { display: flex; justify-content: space-between; font: 400 11px/1 var(--sans); color: var(--ink3); }
 
-/* An offer: the merchant (a link out, with a small arrow) and the price today on one line, its condition beneath. */
+/* An offer: the merchant (a link out, with a small arrow) and the price on one line, its condition beneath. A click on
+   the row but its link opens the product detail view: the row warms with the accent's tint under the pointer. */
 .offers { margin-top: 10px; }
-.offer { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline; padding: 9px 0; font-size: 13px; }
+.offer { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline; margin: 0 -8px; padding: 9px 8px; border-radius: 4px;
+  font-size: 13px; cursor: pointer; transition: background-color .3s; }
+.offer:hover { background-color: var(--accent-2); }
 .offer .m { justify-self: start; font-weight: 500; overflow-wrap: anywhere; }
 .offer a.m { margin: -2px -4px; padding: 2px 4px; border-radius: 4px; color: inherit; text-decoration-line: underline;
   text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 3px; transition: text-decoration-color .3s; }
@@ -86,4 +98,9 @@
 .offer .o-price { font: 600 15px/1 var(--serif); }
 .offer .o-meta { grid-column: 1 / -1; font-size: 11.5px; color: var(--ink3); }
 .o-cond + .inferred { margin-left: 6px; }
+/* "+N more": the rest of a group's offers, a quiet line of ink under the three cheapest (the answer's "+N more"). */
+.more-offers { display: inline-flex; align-items: baseline; gap: 1px; margin: 6px 0 0; padding: 5px 0; font: 500 12.5px/1 var(--sans);
+  letter-spacing: .02em; color: var(--ink2); }
+.more-offers:hover { color: var(--ink); }
+.more-offers .more-plus { color: var(--accent); }
 .offers-none { padding: 18px 0; border-top: 1px solid var(--line); font: 400 13.5px/1.6 var(--sans); color: var(--ink3); }

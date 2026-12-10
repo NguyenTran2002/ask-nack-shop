@@ -1,0 +1,143 @@
+/* The product detail view and the shopper's photo at full size (Modal.tsx, ProductDetail.tsx): one large deckled washi
+   sheet laid over the page on a veil of paper. The veil is the page's own kozo at three quarters, so the conversation
+   shows faintly through it, still; the sheet drifts in from a little below, tipped, and settles at -0.2° (0.75 s soak),
+   then lifts away as the veil clears (0.34 s lift). Inside: the photo on a white mount beside the title, the price and
+   a short list of facts (the source among them), then the listing's own words in sections. Calm motion: everything
+   appears and goes at once (motion.css). */
+
+/* The page behind it holds still: the thread doesn't scroll under the veil. */
+.stage[data-detail] .scroller { overflow: hidden; }
+
+.detail-layer { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 32px; }
+.detail-veil { position: absolute; inset: 0; background: color-mix(in srgb, var(--paper) 76%, transparent);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); animation: appear .45s var(--soak) backwards; }
+.detail-layer[data-leaving] .detail-veil { animation: clear .34s var(--lift) forwards; }
+
+.detail { position: relative; display: flex; flex-direction: column; width: min(880px, 100%); max-height: calc(100dvh - 64px);
+  transform: rotate(-.2deg); animation: drift-in .75s var(--soak) backwards; }
+.detail-layer[data-leaving] .detail { animation: drift-out .34s var(--lift) forwards; }
+.detail:focus { outline: none; }
+
+.detail-close { position: absolute; top: 20px; right: 20px; z-index: 2; width: 36px; height: 36px; display: grid; place-items: center;
+  border-radius: 50%; color: var(--ink2); transition: background .3s; }
+.detail-close:hover { background: var(--accent-2); }
+.detail-close svg { display: block; }
+
+/* The body scrolls inside the sheet, with no scrollbar; what passes its top or bottom fades into the padding. */
+.dv-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 44px 48px 44px;
+  -webkit-mask: linear-gradient(transparent, #000 20px, #000 calc(100% - 24px), transparent);
+  mask: linear-gradient(transparent, #000 20px, #000 calc(100% - 24px), transparent); }
+.dv-body::-webkit-scrollbar { display: none; }
+
+/* The top: the photo beside what identifies the product. */
+.dv-top { display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 40px; align-items: start; }
+.dv-print { display: block; width: 296px; height: 296px; padding: 24px; background: var(--mount);
+  box-shadow: 0 1px 2px rgba(var(--sh), .16), 0 12px 26px rgba(var(--sh), .09); transform: rotate(-.8deg); }
+.dv-print img { width: 100%; height: 100%; object-fit: contain; }
+.dv-print img:not([data-loaded]) { opacity: 0; }
+.dv-print img[data-loaded] { animation: soak .8s var(--soak) backwards; }
+.dv-print .photo-missing { width: 100%; height: 100%; }
+.dv-print .photo-missing svg { width: 40px; height: 40px; }
+
+.dv-head { min-width: 0; padding-top: 4px; }
+.dv-head > .dv-eyebrow, .dv-head > h2 { padding-right: 34px; } /* clear of Close; the facts run to the sections' edge */
+.dv-eyebrow { margin-bottom: 12px; font: 500 11.5px/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); }
+.dv-head h2 { font: 600 24px/1.42 var(--serif); text-wrap: pretty; overflow-wrap: anywhere; }
+.dv-head h2[data-long] { font-size: 21px; line-height: 1.45; } /* a listing title of a paragraph's length */
+.dv-head h2:focus { outline: none; } /* focus lands here: a place to start reading, not a control */
+.dv-rating { display: flex; align-items: center; gap: 8px; margin-top: 14px; font: 500 13px/1 var(--sans); color: var(--ink2);
+  animation: soak .6s var(--soak) backwards; }
+.dv-drop { flex: none; width: 7px; height: 7px; border-radius: 48% 52% 50% 50%; background: var(--accent); }
+.dv-rating-count { font-weight: 400; color: var(--ink3); }
+.dv-rating-count::before { content: "·"; margin-right: 8px; color: var(--ink3); }
+.dv-price { margin-top: 18px; font: 600 30px/1 var(--serif); font-variant-numeric: lining-nums; }
+.dv-from { font: 400 13px/1 var(--sans); color: var(--ink3); vertical-align: .35em; }
+.dv-no-price { font: 400 14px/1 var(--sans); color: var(--ink2); }
+
+/* The facts: a quiet label and its words, between hairlines. A fact's note (the colors' provenance, the source's year)
+   sits under its words in quiet ink. */
+.dv-facts { margin-top: 26px; border-top: 1px solid var(--line); }
+.dv-fact { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 16px; padding: 11px 0 12px; border-bottom: 1px solid var(--line);
+  font: 400 13.5px/1.5 var(--sans); animation: soak .6s var(--soak) backwards; }
+.dv-fact dt { color: var(--ink3); }
+.dv-fact dd { color: var(--ink); overflow-wrap: anywhere; }
+.dv-fact-note { display: block; margin-top: 2px; font-size: 12px; color: var(--ink3); }
+.dv-fact .swatches { display: inline-flex; margin-right: 8px; vertical-align: -.05em; }
+
+/* The listing's own words, in sections under the top: its bullets and its details side by side (each takes the width
+   when the other is missing), the description across under them, at a reading measure. */
+.dv-sections { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 34px 44px; align-items: start; margin-top: 40px;
+  animation: soak .7s var(--soak) backwards; }
+.dv-description-section, .dv-offers-section,
+.dv-sections:not(:has(.dv-specs-section)) .dv-about-section, .dv-sections:not(:has(.dv-about-section)) .dv-specs-section { grid-column: 1 / -1; }
+.dv-section h3 { margin-bottom: 12px; font: 600 17px/1.3 var(--serif); }
+.dv-about li { position: relative; padding-left: 20px; font: 400 14px/1.65 var(--sans); color: var(--ink); text-wrap: pretty; overflow-wrap: anywhere; }
+.dv-about li + li { margin-top: 8px; }
+.dv-about li::before { content: ""; position: absolute; left: 2px; top: calc(.825em - 3px); width: 6px; height: 6px;
+  border-radius: 48% 52% 50% 50%; background: var(--accent); }
+.dv-specs { border-top: 1px solid var(--line); }
+.dv-specs > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; padding: 9px 0 10px; border-bottom: 1px solid var(--line);
+  font: 400 13.5px/1.5 var(--sans); }
+.dv-specs dt { color: var(--ink3); overflow-wrap: anywhere; }
+.dv-specs dd { color: var(--ink); overflow-wrap: anywhere; }
+.dv-description p { max-width: 720px; font: 400 14px/1.7 var(--sans); color: var(--ink); text-wrap: pretty; overflow-wrap: anywhere; }
+.dv-description p + p { margin-top: 10px; }
+/* Folded, a long description shows its first five lines, the last fading out. */
+.dv-description[data-folded] { max-height: calc(14px * 1.7 * 5); overflow: hidden;
+  -webkit-mask: linear-gradient(#000 55%, transparent); mask: linear-gradient(#000 55%, transparent); }
+.dv-fold { margin-top: 12px; padding: 4px 0; font: 500 13px/1 var(--sans); color: var(--accent); text-decoration: underline;
+  text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  transition: text-decoration-color .3s; }
+.dv-fold:hover { text-decoration-color: currentColor; }
+.dv-fold:focus-visible { border-radius: 3px; outline-color: var(--accent); }
+
+/* Until the listing comes: faint lines of ink where its words will be, breathing. */
+.dv-pending { display: grid; gap: 14px; margin-top: 44px; }
+.dv-pending i { display: block; height: 7px; border-radius: 4px; background: rgba(var(--sh), .09);
+  animation: breathe 1.6s var(--soak) calc(var(--k) * .2s) infinite alternate both; }
+.dv-trouble { display: flex; align-items: center; gap: 18px; margin-top: 36px; font: 400 15px/1.5 var(--serif); color: var(--ink); }
+.dv-retry { flex: none; height: 38px; padding: 0 20px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--ink3); font: 500 13px/1 var(--sans);
+  transition: background .3s; }
+.dv-retry:hover { background: var(--accent-2); }
+
+/* A partner product's offers: every one, cheapest first, ruled off; the merchant links to its own store. The offer the
+   shopper clicked in the partner sheet is washed in the accent's tint. */
+.dv-offers { border-top: 1px solid var(--line); }
+/* The row reaches 12 px past the words on each side (room for the tint); its hairline stays under the words. */
+.dv-offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: baseline; margin: 0 -12px; padding: 12px;
+  background: linear-gradient(var(--line), var(--line)) 12px 100% / calc(100% - 24px) 1px no-repeat; }
+.dv-offer[data-picked] { border-radius: 4px; background-color: var(--accent-2); }
+.dv-merchant { justify-self: start; font: 500 14px/1.35 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
+a.dv-merchant { margin: -2px -4px; padding: 2px 4px; border-radius: 4px; text-decoration-line: underline; text-decoration-color: transparent;
+  text-decoration-thickness: 1px; text-underline-offset: 3px; transition: text-decoration-color .3s; }
+a.dv-merchant:hover { text-decoration-color: var(--accent); }
+a.dv-merchant:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-2), 0 0 0 1px var(--accent); }
+a.dv-merchant:hover .m-out { translate: 1.5px -1.5px; }
+.dv-offer-price { font: 600 17px/1 var(--serif); white-space: nowrap; }
+.dv-offer-facts { grid-column: 1 / -1; font: 400 12.5px/1.5 var(--sans); color: var(--ink3); }
+
+/* The shopper's photo, full size: the print on its white mount, as large as the window allows, its caption under it. */
+.detail.photo-view { width: auto; max-width: 100%; }
+.dv-photo { display: grid; justify-items: center; gap: 16px; padding: 66px 68px 30px; } /* Close sits clear of the print */
+.dv-photo-mount { padding: 10px; background: var(--mount); box-shadow: 0 1px 2px rgba(var(--sh), .16), 0 14px 30px rgba(var(--sh), .1);
+  transform: rotate(-.6deg); }
+.dv-photo-mount img { max-width: min(880px, calc(100vw - 230px)); max-height: calc(100dvh - 240px); object-fit: contain; }
+.dv-photo figcaption { font: 500 11.5px/1 var(--sans); letter-spacing: .06em; color: var(--ink3); }
+.dv-photo figcaption:focus { outline: none; }
+
+/* A narrower window: the sections stack. */
+@media (max-width: 980px) {
+  .dv-sections { grid-template-columns: minmax(0, 1fr); }
+}
+/* A phone: the sheet fills the window and the top stacks, the photo above the words. */
+@media (max-width: 760px) {
+  .detail-layer { padding: 0; }
+  .detail { width: 100%; height: 100%; max-height: none; transform: none; }
+  .dv-body { padding: calc(56px + env(safe-area-inset-top, 0px)) 22px calc(28px + env(safe-area-inset-bottom, 0px)); }
+  .dv-top { grid-template-columns: 1fr; gap: 24px; }
+  .dv-print { width: 100%; height: 240px; transform: none; }
+  .dv-head { padding-right: 0; }
+  .dv-sections { grid-template-columns: minmax(0, 1fr); }
+  .dv-photo { padding: 64px 16px 24px; }
+  .dv-photo-mount img { max-width: calc(100vw - 52px); }
+}

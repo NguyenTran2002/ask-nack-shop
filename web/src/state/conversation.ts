@@ -12,6 +12,9 @@ export interface Step {
   /** What the working visuals draw from (Task 17), only ever what an event carried: the IDs a result named (set only
    *  when it named some), */
   productIds?: string[];
+  /** the cards of the store products it returned with listing data, in `productIds` order (set only when it brought
+   *  some: a recording made before results carried cards brings none), */
+  cards?: ProductCard[];
   /** the merchants of the partner report this partner search brought, once each, */
   merchants?: string[];
   /** and for a cart call, its product's line in the cart it changed (null: no line for it), the line as it was before
@@ -130,13 +133,19 @@ function applyEvent(conv: Conversation, turn: Turn, event: ApiEvent): Conversati
           ? { ...t, steps: [...t.steps.slice(0, -1), { ...last, ...call }] }
           : { ...t, steps: addStep(t.steps, { label: event.name, ...call, done: false }) };
       });
-    case "tool_result":
+    case "tool_result": {
+      const cards = event.cards ?? [];
       return change(conv, turn.id, (t) => ({
         ...t,
         steps: t.steps.map((s) => (s.callId === event.call_id
-          ? { ...s, summary: event.summary, done: true, ...(event.product_ids.length > 0 ? { productIds: event.product_ids } : {}) }
+          ? {
+            ...s, summary: event.summary, done: true,
+            ...(event.product_ids.length > 0 ? { productIds: event.product_ids } : {}),
+            ...(cards.length > 0 ? { cards } : {}),
+          }
           : s)),
       }));
+    }
     case "text":
       return change(conv, turn.id, (t) => ({ ...t, answer: t.answer + event.delta }));
     case "citation":
@@ -170,6 +179,16 @@ function applyEvent(conv: Conversation, turn: Turn, event: ApiEvent): Conversati
     default:
       return conv; // an event type this client does not know
   }
+}
+
+/** Every store product card a turn has seen so far, by product ID: its steps' results in order, then its citations (a
+ *  product's card is the same wherever it came from). What the bench and the opened steps draw a product from: a step
+ *  may name a product an earlier step found (the listings read, the product a price comparison is about). */
+export function turnCards(turn: Pick<Turn, "steps" | "cards">): ReadonlyMap<string, ProductCard> {
+  const known = new Map<string, ProductCard>();
+  for (const step of turn.steps) for (const card of step.cards ?? []) if (!known.has(card.product_id)) known.set(card.product_id, card);
+  for (const card of turn.cards) if (card.source !== "partner" && !known.has(card.product_id)) known.set(card.product_id, card);
+  return known;
 }
 
 export function reduce(conv: Conversation, action: Action): Conversation {

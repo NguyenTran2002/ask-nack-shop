@@ -91,6 +91,10 @@ Easings: **soak** `cubic-bezier(.16,1,.3,1)` (expo out: ink and paper settling);
 | tag lift (hover) | translateY -6 px, rotate -1°; the shadow deepens to `0 18px 26px` at .17 | 0.7 s soak (transition) |
 | sheet drift | the cart or partners sheet enters from `translateX(100% + 60px) rotate(5deg)`, pivoting at its top right; the thread slides left by half the sheet width plus 10 px | 1.05 s soak; thread 0.8 s soak |
 | steps open | the list's grid rows go from 0fr to 1fr; the chevron turns 90° | 0.6 s soak; 0.45 s soak |
+| a step's product lands | a bench tag lands with its title inking in (`ink-in`, from the first frame) and an empty white window; the product's photo soaks into the window as it arrives, at once when cached (December 9) | the tag's `settle-rest`, `ink-in` (title), 0.7 s soak (photo) |
+| detail view in | `drift-in`: the sheet from translateY 26 px, rotate 1.2°, scale .985, opacity 0, to rest at -0.2°; the veil (the page's paper at 76 %, a 2 px blur) appears | 0.75 s soak; veil 0.45 s soak |
+| detail view out | `drift-out`: to translateY -18 px, rotate -1.4°, scale 1.01, opacity 0; the veil clears | 0.34 s lift |
+| tap | `tap-pulse`: where a pressable piece is pressed (the pointer; the centre for Enter or Space), a 40 px ring of verdigris ink (1.5 px line, peak opacity .62) opens and spreads to 2.3x as it fades, unclipped; the piece never moves, only darkens a little while held (`:active`, its `--press-tone`). Drawn by the piece's `::after` while it carries `.is-tapped`, at `--tap-x` / `--tap-y` (px); `:root[data-tap="disc"]` draws a soft disc instead. Reduced motion: a still dot that fades. Tokens on `:root` in motion.css (December 9, replacing a sink-and-spring press that replayed pieces' own entry animations) | 500 ms `cubic-bezier(.16,1,.3,1)`; reduced motion 420 ms |
 
 ### Take-over after Place order (the conversation lifts off the page)
 
@@ -159,6 +163,15 @@ One column, 680 px wide. The composer at the bottom has the photo icon, the inpu
 "4 steps" is folded and opens on click. The answer is the largest text, with three deckled tags under it.
 Sheets are 440 px and come in from the right while the thread slides left. Below 1180 px the sheet overlays
 the thread instead. Nothing in the UI shows cost, Amazon, or orange and navy.
+
+The product detail view (December 9) is one large deckled sheet, 880 px wide (the window less 64 px at most),
+centred over the veil: a 296 px photo on a white mount tipped -0.8°, beside the brand (small capitals, ink3),
+the title (Mincho 600, 24 px; 21 px past 90 characters), the rating, the price (Mincho 600, 30 px) and the facts
+between hairlines (labels ink3, 13.5 px sans; a fact's note under it in 12 px ink3). Under them, the bullets
+(verdigris drops) beside the details, then the description at a 720 px measure; section heads Mincho 600 17 px;
+folds are verdigris underlined text. Under 980 px the sections stack; on a phone the sheet fills the window. The
+shopper's prints: in the question slip up to 184 px on the long side, tipped -1.6°; in the composer a 76 px print
+rising above the strip, tipped -3°. Shadows on prints are filter drop-shadows, so a press's tone keeps them.
 
 ## How it was verified
 
