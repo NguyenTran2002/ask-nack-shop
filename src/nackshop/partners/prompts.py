@@ -10,7 +10,13 @@ now ask for one or two short sentences without price, cost or cheap words, model
 copied exactly from a title (the filter keeps those; never a standalone number) and no counting
 in digits or words (counts stay code-written, Principle 3; the filter still replaces number
 words). They no longer say "verified amounts". The snapshot's `wrap_up` flag marks the last
-step, which offers no tools."""
+step, which offers no tools.
+
+`query_understood` is asked for as a short phrase (the product and its key constraints), never the
+shopper's question repeated (the lead, December 9: a real run echoed the whole question). The code
+still accepts any phrase the filter keeps, the whole question included; a phrase with a digit or
+number word the filter refuses falls back to the shopper's question, so the prompt asks for none
+but a model identifier copied from a title."""
 
 PARTNER_PROMPT = """You are NACK's partner-search subagent. Search for the shopper's product
 using the supplied conversation and question. The caller has already authorized partner search.
@@ -50,9 +56,14 @@ A snapshot with "wrap_up": true means no tools remain: reply with only the final
 from the evidence shown.
 
 When ready, end with no tool calls and only this JSON object:
-{"query_understood": "the product and constraints you understood",
+{"query_understood": "a short phrase: the product and its key constraints",
  "text": "short qualitative summary", "partner_ids": ["observed ID"]}.
-Select only IDs in the current snapshot. The text is one or two short sentences and never
+Select only IDs in the current snapshot. query_understood is a short phrase naming the product
+and its key constraints (brand, model, type, configuration, colour, condition), as in
+"Dr. Brown's narrow-neck bottle nipples, new"; never the shopper's question repeated. It follows
+the text's rules on numbers below, so leave out digits and number words except a model
+identifier copied from a title: code replaces a phrase that has them with the shopper's own
+question. The text is one or two short sentences and never
 uses the words price, cost or cheap, in any form. Do not put prices, statistics, counts, savings,
 currency amounts, purchase instructions, or URLs into text: code appends the amounts, comparison
 outcomes and limitations. Never count in the text, in digits or in words ("one", "two",

@@ -752,6 +752,22 @@ def test_a_rewrite_with_an_empty_sources_block_gets_no_card_from_code():
     assert not [r for r in trace if r["type"] == "attached_citation"]
 
 
+def test_a_first_draft_with_an_empty_sources_block_earns_no_repair_round():
+    # The re-review's N2: the empty block is the model's own "none", so a rule-out-only first
+    # draft goes out as it is, with no extra call and no "Double-checking" step.
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search()]),
+            ScriptedReply(content=f"{ZEST_NAMED}\n<sources></sources>"),
+        ]
+    )
+    events = run(kit, trace=trace)
+    assert len(kit.llm.requests) == 2
+    assert text_of(events) == ZEST_NAMED and of(events, "citation") == []
+    assert not [r for r in trace if r["type"] in ("repair", "attached_citation")]
+
+
 def test_suggestion_while_partners_are_off():
     kit = make_kit(
         [

@@ -36,6 +36,10 @@ def _load():
 
 
 m = _load()
+# The judge's cited-product photos come from the local photo cache, which a developer's machine
+# holds: the tests never read it (a test that wants photos sets its own) and never fetch one.
+m.JUDGE_PHOTO_ROOT = Path(__file__).parent / "no-photo-cache"
+m.JUDGE_PHOTO_FETCH = False
 
 TODAY = date(2026, 12, 9)
 GOOD_VERDICT = {
@@ -1482,7 +1486,8 @@ def test_the_rubric_carries_the_principles_behind_the_leads_overrides():
         "Category wording that differs from the record's category path is not an error when the "
         "product is right.",
         "The reference's products are examples: any product that genuinely meets the question's "
-        "constraints counts.",
+        "constraints counts, unless the reference says a product outside the asked-for category "
+        "is only partial, as the find references do.",
         "When the store can't compare a product's price (too few listings of the same product), "
         "comparing it with clearly described nearby products is fine, as long as their prices "
         "are true.",
@@ -1503,3 +1508,223 @@ def test_the_rubric_carries_the_principles_behind_the_leads_overrides():
     assert "a statistic attributed to the wrong set of listings" in prompt
     assert "or a minor fact is wrong" not in prompt
     assert 'a figure marked "[not verified]" is not graded' in prompt  # ruling (e) stands
+
+
+# --- brief P: the judge sees the cited products' photos; the re-review's eval items ---------------
+
+
+def _photo(width=800, height=600) -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), (10, 120, 200)).save(out, format="JPEG")
+    return out.getvalue()
+
+
+def _cache(root: Path, catalog_dir: str, *ids: str) -> None:
+    folder = root / catalog_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    for product_id in ids:
+        (folder / f"{product_id}.jpg").write_bytes(_photo())
+
+
+def _cited(*pairs):
+    return [{"product_id": pid, "catalog": catalog, "title": pid} for pid, catalog in pairs]
+
+
+def test_the_judge_sees_up_to_four_cited_products_photos_before_the_envelope(
+    catalogs, tmp_path, monkeypatch
+):
+    import base64
+    import io
+
+    from PIL import Image
+
+    monkeypatch.setattr(m, "JUDGE_PHOTO_ROOT", tmp_path)
+    _cache(tmp_path, "data/images/project", "B000000001", "B000000002", "B000000004")
+    _cache(tmp_path, "data/images/extended", "B0000000E1", "B0000000E2")
+    turn = _turn(
+        "Here are a few.",
+        citations=_cited(
+            ("B000000001", "project-2020"),
+            ("gid://shopify/p/1", "partner"),  # never photographed here
+            ("B000000003", "project-2020"),  # not in the cache: skipped
+            ("B0000000E1", "extended-2023"),
+            ("B000000002", "project-2020"),
+            ("B0000000E2", "extended-2023"),
+            ("B000000004", "project-2020"),  # past the four
+        ),
+    )
+    client, llm = _judge_client([json.dumps(GOOD_VERDICT)])
+    result = m.judge_turn(
+        _helmet_question(catalogs), turn, client, model=m.JUDGE_MODEL, today=TODAY
+    )
+    assert result["verdict"]["passed"]
+    assert result["photos"] == ["B000000001", "B0000000E1", "B000000002", "B0000000E2"]
+    (user,) = llm.requests[0]["messages"]
+    blocks = user["content"]
+    assert blocks[0] == {"type": "text", "text": m.JUDGE_PHOTOS_INTRO}
+    labels = [b["text"] for b in blocks[1:-1] if b["type"] == "text"]
+    assert labels == [f"{pid}:" for pid in result["photos"]]
+    images = [b for b in blocks if b["type"] == "image"]
+    assert len(images) == 4
+    for block in images:
+        assert block["source"]["type"] == "base64" and block["source"]["media_type"] == "image/jpeg"
+        data = base64.standard_b64decode(block["source"]["data"])
+        with Image.open(io.BytesIO(data)) as image:
+            assert max(image.size) == m.JUDGE_PHOTO_PX
+    envelope = json.loads(blocks[-1]["text"])  # the envelope is still the last block, whole
+    assert envelope["question"] == _helmet_question(catalogs)["question"]
+
+
+def test_without_cited_photos_the_envelope_is_the_whole_message(catalogs):
+    client, llm = _judge_client([json.dumps(GOOD_VERDICT)])
+    result = m.judge_turn(
+        _helmet_question(catalogs), _judged_turn(), client, model=m.JUDGE_MODEL, today=TODAY
+    )
+    assert result["photos"] == []
+    assert isinstance(llm.requests[0]["messages"][0]["content"], str)
+
+
+def test_a_photo_the_cache_lacks_comes_from_the_citations_url(monkeypatch):
+    monkeypatch.setattr(m, "JUDGE_PHOTO_FETCH", True)
+    asked = []
+    monkeypatch.setattr(m, "_fetch_listing_photo", lambda url: asked.append(url) or _photo())
+    turn = _turn("x", citations=_cited(("B000000009", "project-2020")))
+    turn["citations"][0]["image_url"] = "https://m.media-amazon.com/images/I/x.jpg"
+    turn["citations"].append({"product_id": "../../etc/passwd", "catalog": "project-2020"})
+    photos = m.answer_photos({"question": "x"}, turn)
+    assert [pid for pid, _ in photos] == ["B000000009"]
+    assert asked == ["https://m.media-amazon.com/images/I/x.jpg"]
+
+
+def test_the_rubric_grounds_a_visible_trait_a_photo_clearly_shows():
+    prompt = " ".join(m.JUDGE_PROMPT.split())
+    assert (
+        "A listing photo in the message is a source for what it clearly shows: a visible trait "
+        "the photo clearly shows (its shape, colour or parts, which of two products is taller) is "
+        "grounded; a number, a spec or what a product fits never rests on a photo." in prompt
+    )
+    assert "a visible trait said of it is not ungrounded for that alone" in prompt
+    assert (
+        "Before the envelope may come the main listing photos of up to four products the answer "
+        "cites or names" in prompt
+    )
+    assert "(never the shopper's photo)" in prompt
+
+
+def test_an_unlisted_judge_error_is_a_judge_failure_and_the_answer_stays(
+    catalogs, tmp_path, monkeypatch
+):
+    # The re-review's N1: anything the judge raises past the SDK's three error families (an
+    # assert in the stream helper, a validation error, a photo bug) used to drop the paid row.
+    client = FakeAnthropic([AssertionError("stream ended without message_start")])
+    result = m.judge_turn(
+        _helmet_question(catalogs), _judged_turn(), client, model=m.JUDGE_MODEL, today=TODAY
+    )
+    assert result["verdict"] is None and result["failure"] == "judge_error (AssertionError)"
+
+    def broken(question, turn):
+        raise RuntimeError("photo bug")
+
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[("search", {"text": "Triple Eight helmet", "filters": {}})]),
+            ScriptedReply(content="It is $33.81.<sources>B01MYTOKV8</sources>"),
+        ],
+        settings=make_settings(openrouter_api_key="sk-test"),
+    )
+    capture = m.AgentCapture(kit.services.chat)
+    services = replace(kit.services, chat=capture)
+    judge, _ = _judge_client([json.dumps(GOOD_VERDICT)])
+    monkeypatch.setattr(m, "get_settings", lambda: kit.settings)
+    monkeypatch.setattr(m, "_services", lambda settings: (services, capture, kit.ledger))
+    monkeypatch.setattr(m, "make_judge_client", lambda settings: judge)
+    monkeypatch.setattr(m, "answer_photos", broken)
+    out = tmp_path / "results.jsonl"
+    m.run([_helmet_question(catalogs)], out, _args())
+    (row,) = m.read_rows([out])
+    assert row["status"] == "ok" and row["answer"].startswith("It is $33.81")
+    assert row["judge"]["failure"] == "judge_error (RuntimeError)"
+
+
+def test_find_06s_code_metric_agrees_with_its_reference():
+    # The re-review's N4: any small toy counts for find-06, so citing one of the three Miniatures
+    # records is no code metric (its gold_cited and gold_retrieved are None, not False).
+    questions = {q["id"]: q for q in m.load_questions()}
+    find = questions["find-06"]
+    assert find["gold"]["match"] == "none" and find["gold"]["product_ids"]
+    turn = _turn(
+        "We have a mini squishy for $3.",
+        citations=[{"product_id": "B0OTHERTOY", "catalog": "project-2020"}],
+    )
+    metrics = m.code_metrics(find, turn)
+    assert metrics["gold_cited"] is None and metrics["gold_retrieved"] is None
+    assert all(
+        q["gold"]["match"] != "none"
+        for k, q in questions.items()
+        if k.startswith("find-0") and k != "find-06"
+    )
+
+
+def test_the_bottles_reference_states_only_what_the_photo_shows():
+    # The re-review's N5: the photo has the logo and a "1" on each nipple, no size or line marking.
+    bottles = {q["id"]: q for q in m.load_questions()}["x-photo-bottles"]["gold"]
+    assert "Options+ narrow-neck" not in bottles["expected"]
+    photo_fact = next(f for f in bottles["facts"] if f.startswith("the bottles in the photo"))
+    assert "no size or product-line marking" in photo_fact
+
+
+def test_the_judge_also_sees_a_product_the_answer_names_without_citing(
+    catalogs, tmp_path, monkeypatch
+):
+    # The review's M9: "taller than the Paw Patrol stool" compares by eye with an uncited product.
+    monkeypatch.setattr(m, "JUDGE_PHOTO_ROOT", tmp_path)
+    _cache(tmp_path, "data/images/project", "B000000001", "B000000002")
+    hits = {
+        "hits": [
+            {"product_id": "B000000001", "catalog": "project-2020", "title": "Zest Rubber Duck"},
+            {
+                "product_id": "B000000002",
+                "catalog": "project-2020",
+                "title": "Munchkin Floating Boat Bath Toy",
+            },
+        ]
+    }
+    turn = _turn(
+        "The Zest Rubber Duck looks taller than the Munchkin Floating Boat in their photos.",
+        citations=_cited(("B000000001", "project-2020")),
+        calls=[{"name": "search", "arguments": {}, "output": json.dumps(hits)}],
+    )
+    photos = m.answer_photos({"question": "Which bath toy is taller?"}, turn)
+    assert [pid for pid, _ in photos] == ["B000000001", "B000000002"]
+
+
+def test_the_code_metrics_carry_tokens_and_photos_per_answer():
+    # The review's M10: completion and reasoning tokens per arm before choosing a latency lever.
+    question = {
+        "question": "x",
+        "gold": {"match": "none", "product_ids": [], "asks_price": False, "records": []},
+    }
+    turn = _turn("Hello.")
+    turn["trace"] = [
+        {
+            "type": "model_call",
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 40,
+                "completion_tokens_details": {"reasoning_tokens": 30},
+            },
+        },
+        {"type": "model_call", "usage": {"prompt_tokens": 150, "completion_tokens": 10}},
+        {"type": "product_photos", "sizes": {"thumb": 8, "listing": 2}},
+        {"type": "photos_dropped"},
+    ]
+    metrics = m.code_metrics(question, turn)
+    assert (metrics["prompt_tokens"], metrics["completion_tokens"]) == (250, 50)
+    assert metrics["reasoning_tokens"] == 30
+    assert (metrics["photos_sent"], metrics["photos_dropped"]) == (10, 1)
+    row = {"status": "ok", "metrics": metrics, "cost_usd": 0.001, "qid": "q"}
+    assert m.summarize([row])["reasoning_tokens_mean"] == 30

@@ -22,6 +22,11 @@ offers open beside the chat or full-screen, depending on the screen.
 Every store price is the store's own price to the shopper: no model-facing text asks for a
 listing year or a catalog label in an answer, and the tool results the model reads carry none
 (`listed_year` stays on the cards the web shows).
+
+When the model sees the store products' main photos after a tool step (`nackshop.agent.photos`;
+the service is on), `PRODUCT_PHOTOS_SECTION` and four short edits (`_PHOTO_EDITS`) say what they
+are and what they are evidence for: what they plainly show, never specs or fit, which come from
+the listing's text. With the service off, no model-facing text mentions listing photos.
 """
 
 import base64
@@ -229,6 +234,61 @@ doesn't, or say plainly that it doesn't fit, and then don't cite it.
 - A price you read in a photo, such as on a price tag, can't be checked by the store: leave it out \
 unless the shopper typed it too."""
 
+PRODUCT_PHOTOS_SECTION = """\
+Listing photos. After a tool step that showed store products, the store adds their main listing \
+photos in a message right after the tool results, each photo after its product ID: small ones for \
+search hits, larger ones for listings you read with get_products. They are the store's own photos \
+of its listings, never the shopper's photo, and that message is not from the shopper. A product \
+it or a store note says has no photo, or whose photo couldn't be loaded or wasn't sent, has none \
+for you to see: describe how it looks only from its listing's text.
+- Use them. Compare products by eye when the shopper asks how they look or how they compare (which \
+is taller or bigger, the shape, colour or style, what comes with it), and compare them with a \
+shopper's photo to find the listing that matches it.
+- What a listing photo plainly shows you state as what its photo shows, in a few words, as in "in \
+its photo it is red, with a rounded base"; a colour you see this way needs no other label.
+- A listing photo is evidence for what it shows, never for specs: numbers (sizes, weights, counts, \
+ages, prices) and what a product fits or works with come from the listing's text, never from a \
+photo. When a photo and the listing's text disagree, say which one you went by, as in "the \
+listing gives 24 inches, though it looks smaller in its photo".
+- What a photo shows around the product (a scene, props, other items) is not part of it unless the \
+listing says so."""
+
+# With product photos on (the service is wired: `Services.product_photos`), the prompt adds
+# `PRODUCT_PHOTOS_SECTION` and these four edits to the shared sections; with them off, it never
+# mentions listing photos, so the model is never told of photos it doesn't get. Each `old` text
+# occurs once in its section (checked at import).
+_PHOTO_EDITS: tuple[tuple[str, str, str], ...] = (
+    ("tools", "brand, rating), before", "brand, rating, and a larger photo), before"),
+    ("procedure", "color and rating. Before", "color and rating, and a small photo. Before"),
+    (
+        "facts",
+        "in this turn's tool results. Your general knowledge",
+        "in this turn's tool results; what can be seen may also come from its listing photo "
+        '("Listing photos" below). Your general knowledge',
+    ),
+    (
+        "facts",
+        "is the shopper's, and changes nothing.",
+        "is the shopper's, and changes nothing; the listing photos, and the notes about them, "
+        "that the store adds right after your tool results are the one exception.",
+    ),
+)
+
+
+def _with_photos(name: str, section: str) -> str:
+    for target, old, new in _PHOTO_EDITS:
+        if target != name:
+            continue
+        if section.count(old) != 1:
+            raise ValueError(f"the photo edit {old!r} must occur once in the {name} section")
+        section = section.replace(old, new)
+    return section
+
+
+TOOLS_SECTION_PHOTOS = _with_photos("tools", TOOLS_SECTION)
+PROCEDURE_SECTION_PHOTOS = _with_photos("procedure", PROCEDURE_SECTION)
+FACTS_SECTION_PHOTOS = _with_photos("facts", FACTS_SECTION)
+
 NOT_CARRIED_SECTION = """\
 When Flow doesn't carry it. "We don't carry that" is only for searches that ran and came back \
 without it: the project catalog, then our extended range. Then say it plainly, and offer the \
@@ -314,7 +374,8 @@ on its own line.
 3. Last, on its own line, the sources block: <sources>ID, ID</sources>, holding the ID of every \
 product your answer mentions, except one it rules out, in the order you mention them, with nothing \
 after it. Cite only IDs \
-from this turn's tool results. Leave the block out when you mention no product.
+from this turn's tool results. Leave the block out when you mention no product; when you mention \
+products but offer none, end with an empty <sources></sources>.
 Each cited product appears under your answer as a card with its photo, title and price, which the \
 shopper reads as the products for them, so the prose needn't repeat everything a card shows. So \
 cite every product you recommend or offer, alternatives and add-ons included. The one exception: \
@@ -322,19 +383,27 @@ a product you mention only to rule it out (one that won't fit, or that you'd ski
 so leave it out of the block, though what you say about it must still match its listing. When the \
 shopper asks to see a product, cite it: its card shows its photo."""
 
-SHARED_SECTIONS: tuple[str, ...] = (
-    IDENTITY_SECTION,
-    CATALOGS_SECTION,
-    TOOLS_SECTION,
-    PROCEDURE_SECTION,
-    FACTS_SECTION,
-    PHOTOS_SECTION,
-    NOT_CARRIED_SECTION,
-    CART_SECTION,
-    GUIDE_SECTION,
-    VOICE_SECTION,
-    FORMAT_SECTION,
-)
+
+def shared_sections(*, photos: bool) -> tuple[str, ...]:
+    """The sections both partner modes share; with `photos`, the listing-photo version."""
+    return (
+        IDENTITY_SECTION,
+        CATALOGS_SECTION,
+        TOOLS_SECTION_PHOTOS if photos else TOOLS_SECTION,
+        PROCEDURE_SECTION_PHOTOS if photos else PROCEDURE_SECTION,
+        FACTS_SECTION_PHOTOS if photos else FACTS_SECTION,
+        PHOTOS_SECTION,
+        *((PRODUCT_PHOTOS_SECTION,) if photos else ()),
+        NOT_CARRIED_SECTION,
+        CART_SECTION,
+        GUIDE_SECTION,
+        VOICE_SECTION,
+        FORMAT_SECTION,
+    )
+
+
+# The shared sections without product photos (`shared_sections(photos=True)` adds them).
+SHARED_SECTIONS: tuple[str, ...] = shared_sections(photos=False)
 
 PARTNERS_OFF_SECTION = """\
 Partner search: off.
@@ -378,8 +447,7 @@ search them only once the shopper says so.
 - The Partners button is already on: never suggest it.
 - Partner products are sold by their merchants, not by Flow: name the merchant with each offer \
 you give, as in "$39.95 at Ramp Life". Cite partner products by their partner_id in the sources \
-block, like store products. When an offer lists inferred_fields, say which details Shopify \
-inferred rather than the merchant stating them.
+block, like store products.
 - A dollar figure marked ≈ in a report is approximate: a conversion at a reference exchange rate, \
 not a price any merchant quoted. Give it only after the merchant's own price, with "about" right \
 before it, as in "€30.00, about $33.33"; never on its own. Never convert a currency yourself; use \
@@ -442,20 +510,23 @@ TURN_NOTE_HEADING = "This turn:"
 _SEPARATOR = "\n\n"
 
 
-def static_prompt(*, partners_on: bool) -> str:
+def static_prompt(*, partners_on: bool, photos: bool = False) -> str:
     """The shared sections plus the mode's section: the cacheable prefix, the same for every
-    conversation in that mode."""
+    conversation in that mode and deployment. `photos`: the model sees listing photos (the
+    service is on), so the prompt says what they are; off, it never mentions them."""
     mode = PARTNERS_ON_SECTION if partners_on else PARTNERS_OFF_SECTION
-    return _SEPARATOR.join((*SHARED_SECTIONS, mode))
+    return _SEPARATOR.join((*shared_sections(photos=photos), mode))
 
 
-def system_prompt(state: ConversationState, *, turn_note: str | None = None) -> str:
+def system_prompt(
+    state: ConversationState, *, turn_note: str | None = None, photos: bool = False
+) -> str:
     """The static prompt for the state's mode, then the dynamic tail, which only ever grows at
     its end, so each part stays a cacheable prefix of the next turn's prompt: the state's partner
     reports, each in the compact form the model reads (the same JSON the turn's evidence is built
     from) and when it ran; then a non-empty cart (`render_cart_tail`); then a `turn_note`, under
-    "This turn:"."""
-    parts = [static_prompt(partners_on=state.partners_on)]
+    "This turn:". `photos` as in `static_prompt`."""
+    parts = [static_prompt(partners_on=state.partners_on, photos=photos)]
     if state.partner_reports:
         parts.append(REPORTS_HEADING)
         parts.extend(
@@ -471,7 +542,11 @@ def system_prompt(state: ConversationState, *, turn_note: str | None = None) -> 
 
 
 def build_messages(
-    messages: Sequence[ChatMessage], state: ConversationState, photo: bytes | None
+    messages: Sequence[ChatMessage],
+    state: ConversationState,
+    photo: bytes | None,
+    *,
+    product_photos: bool = False,
 ) -> list[dict]:
     """The model's messages: the system prompt, then the history. An answer that cited products
     carries its `<sources>` block again, so the model knows which IDs to fetch. A pressed button
@@ -479,12 +554,14 @@ def build_messages(
     prompt. With a photo (JPEG bytes), the last user message becomes a text part and an image
     part. Any other blank user message was a photo the model can no longer see
     (`EARLIER_PHOTO_TEXT`). The system message is only ever first: Qwen's chat template refuses
-    one mid-conversation."""
+    one mid-conversation. `product_photos`: the turn's tool steps will add listing photos, so the
+    system prompt describes them (`static_prompt`)."""
     photo_at = _last_user_index(messages) if photo else None
     if photo and photo_at is None:
         raise ValueError("a photo needs a user message to go with")
     turn_note = TURN_NOTES.get(messages[-1].kind) if messages else None
-    convo: list[dict] = [{"role": "system", "content": system_prompt(state, turn_note=turn_note)}]
+    system = system_prompt(state, turn_note=turn_note, photos=product_photos)
+    convo: list[dict] = [{"role": "system", "content": system}]
     for index, message in enumerate(messages):
         if photo and index == photo_at:
             text = PRESSED_TEXT.get(message.kind, message.content)

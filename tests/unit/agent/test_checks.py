@@ -1202,7 +1202,8 @@ def test_an_empty_sources_block_is_the_model_citing_nothing_on_purpose():
 
 def test_code_cites_nothing_after_an_empty_sources_block():
     # The heuristic sees no rule-out in "its listing says 9 months and up", so only the model's
-    # empty block keeps the Level 4 card off an answer that offers nothing.
+    # empty block keeps the Level 4 card off an answer that offers nothing. That block is the
+    # model's "none", on a first draft too: no repair round for it (the re-review's N2).
     cards = bottle_cards()
     citable = {product_id: card.source for product_id, card in cards.items()}
     pool = NumberPool()
@@ -1211,14 +1212,16 @@ def test_code_cites_nothing_after_an_empty_sources_block():
         "The Dr. Brown's Level 4 Wide-Neck nipple is $14.49, and its listing says 9 months and up."
     )
     assert named_products(text, cards).clear == ["B0C4X2MTV4"]
-    for raw, attached in (
-        (text, ["B0C4X2MTV4"]),  # no block: a format failure, as in the 12:56 case
-        (f"{text}\n<sources></sources>", []),
-        (f"{text}\n<sources>none</sources>", []),
+    for raw, uncited, attached in (
+        # no block: a format failure, as in the 12:56 case: a repair, then code's citation
+        (text, ["B0C4X2MTV4"], ["B0C4X2MTV4"]),
+        (f"{text}\n<sources></sources>", [], []),
+        (f"{text}\n<sources>none</sources>", [], []),
     ):
         draft = parse_answer(raw)
         result = check_answer(draft, pool, citable, observed=cards, shopper_text=BOTTLE_QUESTION)
-        assert result.uncited == ["B0C4X2MTV4"] and result.bad_citations == []
+        assert result.uncited == uncited and result.bad_citations == []
+        assert result.ok == (not uncited)
         final = finalize(draft, result, citable, partners_on=False, cards=cards)
         assert final.attached == attached
         assert [c.product_id for c in final.citations] == attached

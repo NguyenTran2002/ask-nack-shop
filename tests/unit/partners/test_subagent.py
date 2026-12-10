@@ -137,7 +137,7 @@ def test_exploration_prompt_is_zero_shot_with_the_final_json_shape():
     text = " ".join(PARTNER_PROMPT.split())
     for example in ("example-a", "Report-format examples", "small blue helmet", "compact mixer"):
         assert example not in text
-    assert '{"query_understood": "the product and constraints you understood",' in text
+    assert '{"query_understood": "a short phrase: the product and its key constraints",' in text
     assert '"text": "short qualitative summary", "partner_ids": ["observed ID"]}' in text
     assert text.endswith("say so without claiming the catalog has no such item.")
 
@@ -339,6 +339,43 @@ def test_query_understood_keeps_a_model_number_from_an_observed_title():
     assert report.query_understood == "The Sony WH-1000XM5 headphones in black"
     unseen, _, _, _ = run([call(query="helmet"), draft], products=[product()])
     assert unseen.query_understood == "Find a black small helmet"  # no observed title holds it
+
+
+def understood(phrase: str) -> ScriptedReply:
+    return ScriptedReply(
+        content=json.dumps({"query_understood": phrase, "text": TEXT, "partner_ids": ["p"]})
+    )
+
+
+def test_the_prompt_asks_for_a_short_phrase_never_the_question_repeated():
+    # The lead (December 9): a real run's query_understood echoed the shopper's whole question.
+    from nackshop.partners.prompts import PARTNER_PROMPT
+
+    text = " ".join(PARTNER_PROMPT.split())
+    assert (
+        "query_understood is a short phrase naming the product and its key constraints (brand, "
+        "model, type, configuration, colour, condition), as in \"Dr. Brown's narrow-neck bottle "
+        "nipples, new\"; never the shopper's question repeated." in text
+    )
+    # The phrase follows the text's number rules, which the filter enforces on it too.
+    assert "leave out digits and number words except a model identifier copied from a title" in text
+
+
+def test_a_short_phrase_is_kept_and_a_reply_echoing_the_question_is_still_accepted():
+    short, _, _, _ = run([call(), understood("Black small helmet, new")])
+    assert short.query_understood == "Black small helmet, new"
+    assert "I understood your request as: Black small helmet, new" in short.text
+    # Shortness is the prompt's to ask, not the code's to enforce: an echo is a valid report.
+    echo, _, _, _ = run([call(), understood("Find a black small helmet")])
+    assert echo.query_understood == "Find a black small helmet"
+    assert "could not be validated" not in echo.text
+
+
+def test_a_phrase_with_a_count_or_a_bare_number_falls_back_to_the_question():
+    # Why the prompt asks for no digits: the filter refuses "6-pack" and a standalone "2" in the
+    # phrase as in the text, and the report then names the shopper's whole question.
+    report, _, _, _ = run([call(), understood("Synthetic helmet level 2, 6-pack, new")])
+    assert report.query_understood == "Find a black small helmet"
 
 
 GOOD_FINAL = json.dumps(

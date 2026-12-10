@@ -35,7 +35,12 @@ missing block, and is withheld too. Any `<unverified>` tag the model wrote is dr
 - **An answer that names products cites them:** an answer that cites none of this turn's citable
   IDs but names products this turn's results showed (a title, or one of their prices;
   `named_products`), other than the cart's, is flagged, so the shopper isn't left with products
-  and no cards.
+  and no cards. An answer ending with an empty `<sources></sources>` (none on purpose) is not.
+- **Words are not checked against photos:** the model also sees the store products' listing photos
+  (`nackshop.agent.photos`), and may state what one plainly shows (taller, red, round). Such a
+  trait is words, which no check reads, so it passes as it is; a figure is never evidence from a
+  photo: the photos add nothing to the pool, so a size or price read off a photo must still match
+  a listing's text or a tool result.
 
 A failed check, any of the rules above, earns the one repair round (`repair_note`); the two prose
 rules and the citing rule only ask for a rewrite, and change nothing in the text if it still
@@ -850,7 +855,9 @@ def check_answer(
     them (`named_products`, with `shopper_text`) fails, with those products in `uncited`, except
     the ones in `in_cart` (`TurnEvidence.in_cart`): a reply about the cart names its lines, which
     the shopper sees in the cart. The cart's titles still count when names are matched, so a
-    name a cart line shares is no product's own. None checks nothing."""
+    name a cart line shares is no product's own. None checks nothing. An answer that ends with an
+    empty sources block (`DraftAnswer.sources_block` and no ID: the model citing nothing on
+    purpose) is never sent back for naming products."""
     claims = number_claims(draft.text)
     if draft.suggest_reason:
         claims += number_claims(draft.suggest_reason, where="reason")
@@ -867,7 +874,11 @@ def check_answer(
         unverified.append(claim)
     uncited: list[str] = []
     named: list[str] = []
-    if observed and not any(i in citable for i in [*draft.cited, *draft.loose_cited]):
+    # An empty sources block is the model's own "none" (it offers none of what it names): no
+    # repair round for it, on a first draft too.
+    none_on_purpose = draft.sources_block and not draft.cited
+    citing = any(i in citable for i in [*draft.cited, *draft.loose_cited])
+    if observed and not citing and not none_on_purpose:
         found = named_products(draft.text, observed, shopper_text=shopper_text)
         uncited = [pid for pid in found.mentioned if pid not in in_cart]
         named = [pid for pid in found.clear if pid not in in_cart]

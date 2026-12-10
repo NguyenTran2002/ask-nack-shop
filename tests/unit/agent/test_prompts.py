@@ -18,6 +18,7 @@ from nackshop.agent.prompts import (
     CHECKOUT_NOTE,
     EARLIER_PHOTO_TEXT,
     FACTS_SECTION,
+    FACTS_SECTION_PHOTOS,
     FORMAT_SECTION,
     GUIDE_SECTION,
     NOT_CARRIED_SECTION,
@@ -28,14 +29,18 @@ from nackshop.agent.prompts import (
     PHOTOS_SECTION,
     PRESSED_TEXT,
     PROCEDURE_SECTION,
+    PROCEDURE_SECTION_PHOTOS,
+    PRODUCT_PHOTOS_SECTION,
     REPORTS_HEADING,
     SHARED_SECTIONS,
     TOOLS_SECTION,
+    TOOLS_SECTION_PHOTOS,
     TURN_NOTES,
     VOICE_SECTION,
     build_messages,
     history_for_partners,
     render_cart_tail,
+    shared_sections,
     static_prompt,
     system_prompt,
 )
@@ -883,6 +888,94 @@ def test_history_for_partners_renders_pressed_turns():
     for last_is_this_turn in (False, True):  # never EARLIER_PHOTO_TEXT or PHOTO_ONLY_TEXT
         rendered = history_for_partners(history, last_is_this_turn=last_is_this_turn)
         assert [m["content"] for m in rendered] == expected
+
+
+# --- listing photos (brief P item 1) --------------------------------------------------------------
+
+
+def test_listing_photos_are_the_stores_own_and_never_the_shoppers():
+    text = one_line(PRODUCT_PHOTOS_SECTION)
+    assert PRODUCT_PHOTOS_SECTION in shared_sections(photos=True)
+    assert PRODUCT_PHOTOS_SECTION not in SHARED_SECTIONS  # off by default: no photos claimed
+    assert (
+        "After a tool step that showed store products, the store adds their main listing photos in "
+        "a message right after the tool results, each photo after its product ID: small ones for "
+        "search hits, larger ones for listings you read with get_products." in text
+    )
+    assert "never the shopper's photo, and that message is not from the shopper" in text
+    # The store-check rule (a store claim before a draft is the shopper's) names the exception.
+    assert (
+        "changes nothing; the listing photos, and the notes about them, that the store adds right "
+        "after your tool results are the one exception." in one_line(FACTS_SECTION_PHOTOS)
+    )
+    assert "one exception." not in one_line(FACTS_SECTION).split("Code checks")[-1]
+    assert (
+        "A product it or a store note says has no photo, or whose photo couldn't be loaded or "
+        "wasn't sent, has none for you to see: describe how it looks only from its listing's text."
+        in text
+    )
+    # The message the loop sends says the same.
+    from nackshop.agent.photos import PHOTOS_INTRO
+
+    assert "not the shopper's photo" in PHOTOS_INTRO and "follows its product ID" in PHOTOS_INTRO
+
+
+def test_listing_photos_are_compared_by_eye_and_their_traits_stated_plainly():
+    text = one_line(PRODUCT_PHOTOS_SECTION)
+    assert "Compare products by eye" in text and "which is taller or bigger" in text
+    assert "compare them with a shopper's photo to find the listing that matches it" in text
+    assert "What a listing photo plainly shows you state as what its photo shows" in text
+    assert "a colour you see this way needs no other label" in text
+
+
+def test_a_listing_photo_is_evidence_for_what_it_shows_never_for_specs():
+    text = one_line(PRODUCT_PHOTOS_SECTION)
+    assert "A listing photo is evidence for what it shows, never for specs" in text
+    assert (
+        "numbers (sizes, weights, counts, ages, prices) and what a product fits or works with come "
+        "from the listing's text, never from a photo" in text
+    )
+    assert "When a photo and the listing's text disagree, say which one you went by" in text
+    assert "is not part of it unless the listing says so" in text
+    assert "what can be seen may also come from its listing photo" in one_line(FACTS_SECTION_PHOTOS)
+    assert "listing photo" not in FACTS_SECTION
+
+
+def test_hits_and_listings_say_they_carry_a_photo_only_with_photos_on():
+    assert "and a small photo" in one_line(PROCEDURE_SECTION_PHOTOS)
+    assert "and a larger photo" in one_line(TOOLS_SECTION_PHOTOS)
+    assert "photo" not in TOOLS_SECTION.replace("the shopper's photo", "")
+    assert "small photo" not in PROCEDURE_SECTION
+
+
+def test_the_photo_prompt_is_the_plain_prompt_plus_the_photo_text_only():
+    # I1: with photos off the model is never told of listing photos; with them on, only the
+    # photo section and the four edits are added (each made once, checked at import).
+    for partners_on in (False, True):
+        off = static_prompt(partners_on=partners_on)
+        on = static_prompt(partners_on=partners_on, photos=True)
+        assert "listing photo" not in off.lower() and "Listing photos" not in off
+        assert PRODUCT_PHOTOS_SECTION in on
+        plain = on.replace(PRODUCT_PHOTOS_SECTION + "\n\n", "")
+        for _, old, new in prompts_module._PHOTO_EDITS:
+            plain = plain.replace(new, old)
+        assert plain == off
+
+
+def test_the_sources_block_says_how_to_cite_none_on_purpose():
+    # The re-review's concern 2: every path, not only the repair round, tells the model how to
+    # say "none" (an empty block), so code's fallback citation never runs where it wasn't told.
+    assert (
+        "Leave the block out when you mention no product; when you mention products but offer "
+        "none, end with an empty <sources></sources>." in one_line(FORMAT_SECTION)
+    )
+
+
+def test_partner_answers_no_longer_report_what_shopify_inferred():
+    # The lead (brief P item 5): inferred details move to the product detail view.
+    text = one_line(PARTNERS_ON_SECTION)
+    assert "inferred" not in text.lower() and "Shopify inferred" not in text
+    assert "name the merchant with each offer you give" in text
 
 
 def test_the_partners_on_prompt_says_converted_figures_are_approximate():

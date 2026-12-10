@@ -267,7 +267,9 @@ class ToolOutcome:
     (`TurnEvidence.in_cart`).
     `numbers` says what the result's numbers count as in the turn's evidence: "exact" (the
     rule), "approximate" (a calculation over a converted partner amount, F37) or "none" (a
-    calculation over an input found nowhere in the evidence)."""
+    calculation over an input found nowhere in the evidence). `shown_cards` holds cards the UI
+    shows for products the result names but the answer may not cite (the listings `price_stats`
+    kept); they never enter the evidence (`result_cards`)."""
 
     content: str
     is_error: bool
@@ -281,6 +283,7 @@ class ToolOutcome:
     cart: Cart | None = None
     numbers: Literal["exact", "approximate", "none"] = "exact"
     from_cart: bool = False
+    shown_cards: dict[str, ProductCard] = field(default_factory=dict)
 
 
 @dataclass
@@ -295,6 +298,33 @@ class TurnContext:
     history: list[dict]
     state: ConversationState
     offered: frozenset[str] | None = None
+
+
+# The tools whose results carry store products' listing data, so their `tool_result` event
+# carries those products' cards (`result_cards`).
+CARD_TOOLS = frozenset({"search", "get_products", "price_stats"})
+# The most cards one `tool_result` carries: a search's largest `k`, so no result is cut today. A
+# card is about 0.3 to 0.6 KB of JSON, so a full search's event stays near 25 KB.
+MAX_RESULT_CARDS = 50
+
+
+def result_cards(name: str, outcome: "ToolOutcome") -> list[ProductCard]:
+    """The cards a tool result's event carries: one per store product in `outcome.product_ids`
+    that the result returned with listing data (`CARD_TOOLS`), in that order, each the very card
+    the evidence holds for it (so a citation's card is the same), at most `MAX_RESULT_CARDS`.
+    None for an error, another tool, or a partner product."""
+    if outcome.is_error or name not in CARD_TOOLS:
+        return []
+    pool = {**outcome.shown_cards, **outcome.cards}
+    cards: list[ProductCard] = []
+    seen: set[str] = set()
+    for product_id in outcome.product_ids:
+        card = pool.get(product_id)
+        if card is None or card.source == "partner" or product_id in seen:
+            continue
+        seen.add(product_id)
+        cards.append(card)
+    return cards[:MAX_RESULT_CARDS]
 
 
 # --- reading the model's calls -----------------------------------------------------------------
@@ -515,7 +545,49 @@ def _price_stats(ctx: TurnContext, request: PriceStatsRequest) -> ToolOutcome:
         if stats.refused
         else f"{stats.count} comparable listings"
     )
-    return _ok(body, summary, product_ids=stats.kept_ids)  # IDs here are not citable
+    # IDs here are not citable; their cards come after the job (`_add_kept_cards`).
+    return _ok(body, summary, product_ids=stats.kept_ids)
+
+
+# How long reading the cards of the listings `price_stats` kept may take: its own bound, after the
+# tool's job, so the read never costs the paid statistics (which stand either way).
+KEPT_CARDS_TIMEOUT_S = 2.0
+
+
+def _kept_cards(ctx: TurnContext, ids: list[str]) -> dict[str, ProductCard]:
+    """The cards of the listings `price_stats` kept, read with `get_products` and built as
+    `_get_products` builds them."""
+    colors = ctx.services.colors
+    records = ctx.services.retriever.get_products(list(dict.fromkeys(ids)))
+    return {
+        record.id: card_from_record(record, None if colors is None else colors.get(record.id))
+        for record in records
+    }
+
+
+def _add_kept_cards(
+    jobs: dict[int, "_Job"], outcomes: dict[int, ToolOutcome], ctx: TurnContext
+) -> None:
+    """The UI cards of each successful `price_stats` result's kept listings
+    (`ToolOutcome.shown_cards`), each read bounded by `KEPT_CARDS_TIMEOUT_S` on its own, after the
+    tool's job and outside its timeout. A read that fails or runs long gives no cards and leaves
+    the result as it is."""
+    for index, job in jobs.items():
+        outcome = outcomes.get(index)
+        if job.name != "price_stats" or outcome is None or outcome.is_error:
+            continue
+        if not outcome.product_ids:
+            continue
+        try:
+            cards = run_bounded(
+                partial(_kept_cards, ctx, outcome.product_ids),
+                KEPT_CARDS_TIMEOUT_S,
+                name="kept-cards",
+            )
+        except Exception:  # timed out or failed: the statistics stand, with no cards
+            log.warning("price_stats: the kept listings' cards could not be read")
+            continue
+        outcomes[index] = replace(outcome, shown_cards=cards)
 
 
 APPROXIMATE_RESULT_NOTE = (
@@ -938,6 +1010,7 @@ def run_tool_calls(
         outcomes.update(_run_jobs(jobs))
     except Exception:
         log.exception("tool calls could not be run")
+    _add_kept_cards(jobs, outcomes, ctx)
     try:
         _settle_calculations(jobs, outcomes, evidence)
     except Exception:  # a calculation that can't be settled proves nothing

@@ -44,6 +44,13 @@ class ToolCallEvent(BaseModel):
 
 
 class ToolResultEvent(BaseModel):
+    """A tool call's result for the UI: a summary line and the product IDs it returned, plus a
+    `cards` entry for each store product it returned with listing data (search hits,
+    `get_products` listings, the listings `price_stats` kept), in `product_ids` order. An ID can
+    have no card (a cart tool's line, a partner product: the partner report carries those). Each
+    card is built by the same code as a `citation` event's card, so a product's card is the same
+    wherever it appears. At most 50 cards (a search's largest `k`)."""
+
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["tool_result"] = "tool_result"
@@ -51,6 +58,21 @@ class ToolResultEvent(BaseModel):
     name: str
     summary: str
     product_ids: list[str]
+    cards: list[ProductCard] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _cards_follow_the_ids(self) -> Self:
+        ids = [card.product_id for card in self.cards]
+        if any(card.source == "partner" for card in self.cards):
+            raise ValueError("a tool result carries store products' cards only")
+        if len(set(ids)) != len(ids) or not set(ids) <= set(self.product_ids):
+            raise ValueError("each card is one of product_ids, once")
+        order: dict[str, int] = {}  # each ID's first place, as `result_cards` orders them
+        for index, product_id in enumerate(self.product_ids):
+            order.setdefault(product_id, index)
+        if [order[i] for i in ids] != sorted(order[i] for i in ids):
+            raise ValueError("the cards are not in product_ids order")
+        return self
 
 
 # A figure the answer checks could not verify, even after the repair round, stays in the answer,

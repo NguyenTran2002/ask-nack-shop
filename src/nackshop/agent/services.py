@@ -1,6 +1,6 @@
 """What a chat turn runs on: the retriever, the chat client, the ledger, the state signer, the color
-table that fills product cards, and the other seats' entry points while they are optional (`None`
-while a seat's code is a stub).
+table that fills product cards, the product photos the model sees (`PRODUCT_PHOTOS`), and the other
+seats' entry points while they are optional (`None` while a seat's code is a stub).
 
 The retriever (F44, `_build_retriever`): `RETRIEVER=fixture` forces the fixture catalogs. Otherwise
 the Retrieval seat's `AtlasRetriever` is used once its code is real and `VOYAGE_API_KEY` and
@@ -33,6 +33,7 @@ from nackshop.agent.atlas import (
     probe_catalog,
 )
 from nackshop.agent.cards import ColorTable
+from nackshop.agent.photos import ProductPhotos
 from nackshop.agent.state import StateSigner
 from nackshop.config import DB_EXTENDED, DB_LIVE, DB_PROJECT, Settings
 from nackshop.contracts.ledger import Ledger
@@ -87,6 +88,8 @@ class Services:
     retriever_kind: str = "custom"
     colors: ColorTable | None = None  # the colors of `get_products` cards; None: no colors
     live_catalogs: tuple[Catalog, ...] = CATALOGS  # the catalogs `retriever` can search
+    # The product photos the model sees after a tool step (`nackshop.agent.photos`); None: none
+    product_photos: ProductPhotos | None = None
 
     @property
     def partners_wired(self) -> bool:
@@ -185,6 +188,7 @@ def build_services(settings: Settings, *, ledger: Ledger | None = None) -> Servi
         retriever_kind=retriever_kind,
         colors=_build_colors(settings),
         live_catalogs=live_catalogs,
+        product_photos=ProductPhotos.from_settings(settings) if settings.product_photos else None,
     )
 
 

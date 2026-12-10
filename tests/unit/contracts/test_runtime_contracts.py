@@ -344,6 +344,13 @@ EVENTS = [
     StepEvent(label="Searching the catalog"),
     ToolCallEvent(call_id="c1", name="search", arguments={"text": "train", "k": 8}),
     ToolResultEvent(call_id="c1", name="search", summary="8 hits", product_ids=["B07ABCDEF1"]),
+    ToolResultEvent(
+        call_id="c2",
+        name="search",
+        summary="2 products found",
+        product_ids=["B07ABCDEF0", "B07ABCDEF1"],
+        cards=[CATALOG_CARD],
+    ),
     TextEvent(delta="We carry "),
     CitationEvent(product_id="B07ABCDEF1", catalog="project-2020", card=CATALOG_CARD),
     CitationEvent(product_id="gid://shopify/p/1", catalog="partner", card=PARTNER_CARD),
@@ -392,6 +399,42 @@ def test_citation_card_must_match_the_citation():
     with pytest.raises(ValidationError):  # and checked when read back
         good = CitationEvent(product_id="B07ABCDEF1", catalog="project-2020", card=CATALOG_CARD)
         parse_event(good.model_dump() | {"product_id": "B07ABCDEF2"})
+
+
+def test_a_tool_result_carries_store_cards_of_its_own_ids_in_order():
+    # The UI's contract (brief P item 2): cards default to none, so older recordings still read.
+    plain = parse_event(
+        {"type": "tool_result", "call_id": "c", "name": "search", "summary": "", "product_ids": []}
+    )
+    assert plain.cards == []
+    other = CATALOG_CARD.model_copy(update={"product_id": "B07ABCDEF2"})
+    ids = ["B07ABCDEF1", "B07ABCDEF2", "B07ABCDEF3"]
+    ok = ToolResultEvent(
+        call_id="c", name="search", summary="", product_ids=ids, cards=[CATALOG_CARD, other]
+    )
+    assert [card.product_id for card in ok.cards] == ids[:2]
+    for cards, product_ids in [
+        ([other, CATALOG_CARD], ids),  # out of order
+        ([CATALOG_CARD], ["B07ABCDEF2"]),  # not one of the IDs
+        ([CATALOG_CARD, CATALOG_CARD], ids),  # twice
+        ([PARTNER_CARD], ["gid://shopify/p/1"]),  # a partner card: the report carries those
+    ]:
+        with pytest.raises(ValidationError):
+            ToolResultEvent(call_id="c", name="x", summary="", product_ids=product_ids, cards=cards)
+
+
+def test_a_repeated_id_orders_its_card_by_its_first_place():
+    # The review's M13: `result_cards` orders cards by an ID's first occurrence; a repeated ID
+    # must not fail a turn over a UI field.
+    other = CATALOG_CARD.model_copy(update={"product_id": "B07ABCDEF2"})
+    event = ToolResultEvent(
+        call_id="c",
+        name="search",
+        summary="",
+        product_ids=["B07ABCDEF1", "B07ABCDEF2", "B07ABCDEF1"],
+        cards=[CATALOG_CARD, other],
+    )
+    assert [card.product_id for card in event.cards] == ["B07ABCDEF1", "B07ABCDEF2"]
 
 
 def test_parse_event_rejects_an_unknown_type():

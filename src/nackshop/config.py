@@ -84,6 +84,26 @@ class Settings(BaseSettings):
     answer_repairs: int = Field(default=1, ge=0)
     record_text_chars: int = 2000
 
+    # Product photos the model sees (`nackshop.agent.photos`): after a tool step that showed store
+    # products, their main photos go to the model in one message. Listing reads (`get_products`)
+    # at `photo_listing_px` on the long side, search hits as thumbnails at `photo_thumb_px` (the
+    # first `photo_thumbs_per_search` hits of each search); per step at most `photo_listing_cap`
+    # listing photos and `photo_thumb_cap` thumbnails, per turn at most `photo_turn_cap` in all.
+    # Fetched server-side from the record's own photo URL, https on `photo_hosts` only, all of a
+    # step's fetches within `photo_fetch_timeout_s`, each body at most `photo_max_bytes`, cached
+    # in process (`photo_cache_entries` photos). `product_photos` false sends none.
+    product_photos: bool = True
+    photo_listing_px: int = Field(default=512, ge=64, le=1024)
+    photo_thumb_px: int = Field(default=224, ge=64, le=512)
+    photo_thumbs_per_search: int = Field(default=8, ge=0, le=50)
+    photo_listing_cap: int = Field(default=6, ge=0, le=10)
+    photo_thumb_cap: int = Field(default=12, ge=0, le=50)
+    photo_turn_cap: int = Field(default=30, ge=0, le=60)
+    photo_fetch_timeout_s: float = Field(default=3.0, gt=0, le=10)
+    photo_max_bytes: int = Field(default=2_000_000, gt=0)
+    photo_cache_entries: int = Field(default=2048, ge=0)
+    photo_hosts: list[str] = ["images-na.ssl-images-amazon.com", "m.media-amazon.com"]
+
     # Model-derived color tables, read at startup to fill product cards
     color_tables: list[Path] = [
         Path("manifests/colors-project-2020.jsonl"),
