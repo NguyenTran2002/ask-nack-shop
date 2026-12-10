@@ -15,7 +15,7 @@ export function Start({ examples, onExample }: StartProps) {
   return (
     <section className="start" aria-label="Start a conversation">
       <h1 className="start-word">Flow</h1>
-      <p className="start-tag">A store where you don’t lift a finger</p>
+      <p className="start-tag">Let it flow</p>
       <p className="start-hint">Ask NACK about anything we sell. A photo works too.</p>
       <ul className="examples">
         {examples.map((ex, i) => (

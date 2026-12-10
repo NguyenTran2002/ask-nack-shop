@@ -6,9 +6,8 @@ Builds on ARCHITECTURE.md Sections 1, 7 and 8 and decisions F1, F12, F22, F29 an
 
 ## 1. Intent
 
-Flow is the fictional store whose assistant is NACK (F30), with the tagline "A store where you
-don't lift a finger". The UI is what the class sees in the live demo and the presentation, so it
-has to sell that line: the shopper only talks to NACK, clicks **Partners** once if they want other
+Flow is the fictional store whose assistant is NACK (F30), with the tagline "Let it flow". The UI is what the class sees in the live demo and the
+presentation, so it has to sell that line: the shopper only talks to NACK, clicks **Partners** once if they want other
 merchants, clicks **Checkout**, and everything else is done for them.
 
 Two audiences at once: the **shopper** (the brief's point of view) and the **class** watching a

@@ -7,7 +7,7 @@ export function Header({ visible }: HeaderProps) {
   return (
     <header className="top" inert={!visible}>
       <p className="wordmark">Flow</p>
-      <p className="tagline">A store where you don’t lift a finger</p>
+      <p className="tagline">Let it flow</p>
     </header>
   );
 }
