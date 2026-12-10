@@ -56,6 +56,21 @@ describe("the tap", () => {
     }
   });
 
+  test("the sheets' product openers ring too: a cart line, a partner group's head and an offer row (not the offer's merchant link)", () => {
+    document.body.insertAdjacentHTML("beforeend", `
+      <ul><li class="line"><p><button class="line-open"><span>Zest helmet</span></button></p></li></ul>
+      <article class="offer-group"><div class="og-head"><h3><button class="og-open"><span>Ramp helmet</span></button></h3></div>
+        <ul><li class="offer"><a class="m" href="https://shop.example/">Skate Supply Co</a><span class="o-price">$42.00</span></li></ul></article>`);
+    for (const [target, piece] of [[".line-open", "li.line"], [".og-open", ".og-head"], [".o-price", "li.offer"]]) {
+      pointerDown(el(target), 5, 5);
+      expect(el(piece).classList.contains("is-tapped")).toBe(true);
+    }
+    vi.advanceTimersByTime(TAP_MS);
+    expect(el("li.offer").classList.contains("is-tapped")).toBe(false);
+    pointerDown(el(".offer a.m"), 5, 5); // the link goes to the merchant: the row doesn't ring
+    expect(el("li.offer").classList.contains("is-tapped")).toBe(false);
+  });
+
   test("the tap never animates the piece itself: only its ::after rings, so a piece's own entry animation never replays", () => {
     // Every rule that names the pressables: none sets animation, translate, scale or transform on the piece; the one
     // animation is the ring's, on ::after.

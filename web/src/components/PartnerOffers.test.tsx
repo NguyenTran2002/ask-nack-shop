@@ -5,6 +5,7 @@ import type { PartnerOffer, PartnerProduct, SignedPartnerReport } from "../api/t
 import { partnersTurn } from "../demo/scripted";
 import { SAMPLE_PARTNER_REPORT } from "../dev/partnerReport";
 import { DetailContext, type DetailTarget } from "../state/detail";
+import { installPress } from "../motion/press";
 import { PartnerOffers } from "./PartnerOffers";
 
 afterEach(cleanup);
@@ -65,6 +66,25 @@ describe("PartnerOffers", () => {
     expect(within(lap).getByText("$24.50")).toBeTruthy();
     expect(within(lap).getByText("Used")).toBeTruthy();
     expect(within(lap).getByText("Inferred: condition")).toBeTruthy();
+  });
+
+  test("a press on a group's title or an offer's row rings it (the tap); the merchant link's press doesn't ring the row", () => {
+    const stop = installPress(document);
+    const down = (el: Element) => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 4, clientY: 4 }));
+    try {
+      render(<PartnerOffers report={scriptedReport()} />);
+      const head = document.querySelector(".og-head")!;
+      down(head.querySelector(".og-open")!);
+      expect(head.classList.contains("is-tapped")).toBe(true);
+      const row = offerRow("Skate Supply Co");
+      down(within(row).getByText("$42.00"));
+      expect(row.classList.contains("is-tapped")).toBe(true);
+      const other = offerRow("Second Lap Sports");
+      down(within(other).getByRole("link"));
+      expect(other.classList.contains("is-tapped")).toBe(false);
+    } finally {
+      stop();
+    }
   });
 
   test("the offers carry no source label or hedging: where they came from is the product detail view's to say", () => {

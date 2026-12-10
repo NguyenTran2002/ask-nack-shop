@@ -20,7 +20,8 @@ Amazon (F1, F41) or promises shipping (F54):
   with their spaces squeezed out ("ShippingWeight:8.6ounces"): known labels are spelled out and
   numbers and units spaced again, and a value that is still a run of squeezed words is left out
   (2020 rows only: a 2023 value such as "Level 2 (3m+)" or "64GB" stays as written). The 2020 text
-  also gets its split decimals mended ("20. 1 in" is "20.1 in").
+  also gets its split decimals mended ("20. 1 in" is "20.1 in"), but only where a unit, a range or a
+  dimension follows the number: "a set of 2. 5 year warranty" is two sentences and stays as written.
 """
 
 import json
@@ -41,8 +42,19 @@ _KEPT_NAMES = re.compile(
     r"kids|(?:rain\s*)?forest|river|jungle|basin|parrots?)",
     re.IGNORECASE,
 )
-# A decimal the 2020 text split with a space ("20. 1"), mended for reading.
-_SPLIT_DECIMAL = re.compile(r"(?<=\d)\. (?=\d)")
+# A decimal the 2020 text split with a space ("20. 1"), mended for reading. A digit, a full stop,
+# a space and a digit also happen across a real sentence break ("a set of 2. 5 year warranty"), so
+# the fragment is rejoined only where what follows reads as the rest of a measurement: a unit
+# ("2. 5 inches"), a range ("20. 1–20. 5") or a dimension ("10. 5 x 8"). "in" counts as a unit only
+# where nothing follows it but punctuation, since "5 in the box" is a sentence.
+_UNITS = (
+    r"in(?=\s*(?:[(),;:.\]]|$))|inch(?:es)?|cm|mm|m|km|ft|feet|foot|yd|yards?|oz|ounces?|lbs?|pounds?|"
+    r"g|kg|grams?|ml|l|liters?|litres?|quarts?|gallons?|gal|v|volts?|w|watts?|mah|ah|hz|khz|mhz|ghz|"
+    r"gb|mb|tb|mp|mph|rpm"
+)
+_SPLIT_DECIMAL = re.compile(
+    rf"(?<=\d)\. (?=\d+(?:\s*[–\-×x]\s*\d|\s*(?:{_UNITS})\b))", re.IGNORECASE
+)
 _SPACE_BEFORE_SEMICOLON = re.compile(r"\s+;")
 # Amazon's voice reordering ("Alexa, reorder ..."): its ordering, though it names only the brand.
 _VOICE_ORDERING = re.compile(r"voice\s+shopping|alexa,?\s+reorder", re.IGNORECASE)

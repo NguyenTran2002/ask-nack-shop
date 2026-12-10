@@ -8,6 +8,7 @@ import type { TimedEvent } from "../api/player";
 import type { ProductCard } from "../api/types";
 import { extendedTurn, manyCardsTurn, partnersTurn } from "../demo/scripted";
 import { buildScene } from "../dev/scenes";
+import { LAND_AFTER_MS, LAND_APART_MS } from "../motion/landing";
 import { DetailContext, type DetailTarget } from "../state/detail";
 import { ProductTag } from "./ProductTag";
 import { Thread } from "./Thread";
@@ -131,13 +132,16 @@ describe("ProductTag", () => {
 
 describe("landing", () => {
   test("each tag carries its landing delay, in citation order", () => {
-    render(<Thread turns={buildScene("answer").conv.turns} partnersOn={false} onRetry={vi.fn()} onEdit={vi.fn()} onRestart={vi.fn()} onSearchPartners={vi.fn()} />);
-    const delays = [...document.querySelectorAll<HTMLElement>("article.tag")].map((t) => parseFloat(t.style.getPropertyValue("--land-delay")));
-    expect(delays).toHaveLength(3);
-    // Mounted with the answer, they land after it, each a beat after the one before.
-    expect(delays[0]).toBeGreaterThanOrEqual(340);
-    expect(Math.abs(delays[1] - delays[0] - 80)).toBeLessThanOrEqual(1);
-    expect(Math.abs(delays[2] - delays[1] - 80)).toBeLessThanOrEqual(1);
+    // The clock is frozen (a fake performance.now), so a slow render can't move a delay: with the answer's first words
+    // at t, the tags land 350 ms after it, 80 ms apart, exactly.
+    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+    try {
+      render(<Thread turns={buildScene("answer").conv.turns} partnersOn={false} onRetry={vi.fn()} onEdit={vi.fn()} onRestart={vi.fn()} onSearchPartners={vi.fn()} />);
+      const delays = [...document.querySelectorAll<HTMLElement>("article.tag")].map((t) => parseFloat(t.style.getPropertyValue("--land-delay")));
+      expect(delays).toEqual([LAND_AFTER_MS, LAND_AFTER_MS + LAND_APART_MS, LAND_AFTER_MS + 2 * LAND_APART_MS]);
+    } finally {
+      now.mockRestore();
+    }
   });
 });
 

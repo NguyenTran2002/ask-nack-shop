@@ -6,6 +6,7 @@ import type { Cart } from "../api/types";
 import { cartChangeTurn, checkoutTurn } from "../demo/scripted";
 import { DetailContext, type DetailTarget } from "../state/detail";
 import { setReducedMotion } from "../test/setup";
+import { installPress } from "../motion/press";
 import { CartView } from "./CartView";
 
 afterEach(() => {
@@ -50,6 +51,18 @@ describe("CartView", () => {
     const photos = [...container.querySelectorAll<HTMLImageElement>("img.line-photo")];
     expect(photos.map((img) => img.getAttribute("src"))).toEqual(checkoutCart.lines.map((l) => l.card.image_url));
     expect(photos.every((img) => img.alt === "")).toBe(true);
+  });
+
+  test("a press on a cart line's title rings the line (the tap), like a tag", () => {
+    const stop = installPress(document);
+    try {
+      render(view(checkoutCart));
+      const [zest] = screen.getAllByRole("listitem");
+      screen.getByText(ZEST).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 4, clientY: 4 }));
+      expect(zest.classList.contains("is-tapped")).toBe(true);
+    } finally {
+      stop();
+    }
   });
 
   test("a quantity change shows '2 × $33.81' and the new total", () => {

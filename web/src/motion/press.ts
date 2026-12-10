@@ -7,7 +7,7 @@
  *  inside one (a tag's title button) rings the piece. */
 export const PRESSABLE = [
   ".pill", ".place", ".continue", ".note-action", ".dv-retry", ".more-tags", ".more-offers", ".tag", "button.mini",
-  "button.line-slip", ".q-print", "button.c-chip-mount",
+  "button.line-slip", ".q-print", "button.c-chip-mount", "li.line", ".og-head", "li.offer",
 ].join(", ");
 
 /** How long `.is-tapped` stays: the ring (500 ms) and a little room. */
@@ -17,7 +17,10 @@ const WAITING = ":disabled, [aria-disabled='true']";
 
 function pieceOf(target: EventTarget | null): HTMLElement | null {
   const piece = target instanceof Element ? target.closest<HTMLElement>(PRESSABLE) : null;
-  return piece && !piece.matches(WAITING) ? piece : null;
+  if (!piece || piece.matches(WAITING)) return null;
+  // An offer's row opens the product, but its merchant link goes to the merchant: that press is not the row's.
+  if (piece.matches("li.offer") && (target as Element).closest("a")) return null;
+  return piece;
 }
 
 /** Ring `piece` at (x, y) px from its top left, or at its centre; a second tap restarts the ring. */

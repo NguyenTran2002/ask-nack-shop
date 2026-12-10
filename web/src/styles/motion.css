@@ -85,8 +85,8 @@
    second (`tap-pulse`, ease out). The piece itself never moves: pressed (`:active`) it only takes a slightly darker
    tone (its own `--press-tone`, else `--press-ink`), so a tap never touches the piece's own animation. The pieces:
    Partners and Checkout, Place order, Continue chatting, a failed turn's action, the detail view's Try again, "+N more"
-   under an answer or a partner group, and every product that opens the detail view (an answer's tag, a step's tag or
-   cart line, the shopper's prints). The ring is the piece's `::after`, drawn while it carries the class `.is-tapped`,
+   under an answer or a partner group, and every product that opens the detail view (an answer's tag, a step's tag, a
+   cart line, a partner group's head and its offer rows, the shopper's prints). The ring is the piece's `::after`, drawn while it carries the class `.is-tapped`,
    at `--tap-x` / `--tap-y` (px from its top left; the centre when unset). motion/press.ts adds both on pointerdown (at
    the pointer) and on Enter or Space (at the centre), for the ring's length; a script (the ad) sets them itself.
    Unclipped: the ring may spread past a small button's edge, as a fingertip's would. `:root[data-tap="disc"]` draws a
@@ -116,19 +116,19 @@
   100% { opacity: 0; transform: scale(var(--tap-grow)); }
 }
 /* A piece the ring can open in is positioned (zero specificity: a piece's own position wins). */
-:where(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .q-print) { position: relative; }
-:root :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount):active:not(:disabled, [aria-disabled="true"]) {
+:where(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .q-print, li.line, .og-head, li.offer) { position: relative; }
+:root :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount, li.line, .og-head, li.offer):active:not(:disabled, [aria-disabled="true"]) {
   filter: var(--press-tone, var(--press-ink)); }
-:root :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount).is-tapped::after {
+:root :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount, li.line, .og-head, li.offer).is-tapped::after {
   content: ""; position: absolute; inset: auto; left: var(--tap-x, 50%); top: var(--tap-y, 50%); z-index: 3;
   width: var(--tap-size); height: var(--tap-size); margin: calc(var(--tap-size) / -2) 0 0 calc(var(--tap-size) / -2);
   border-radius: 50%; background: var(--tap-fill); box-shadow: var(--tap-line); clip-path: none; opacity: 0;
   transform-origin: 50% 50%; pointer-events: none; transition: none;
   animation: tap-pulse var(--tap-ms) var(--tap-ease) forwards !important; }
 @media (prefers-reduced-motion: reduce) {
-  :root :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount).is-tapped::after { --tap-from: 1; --tap-grow: 1; --tap-ms: 420ms; --tap-size: 22px; --tap-fill: rgba(var(--tap-ink), .45); --tap-line: none; }
+  :root :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount, li.line, .og-head, li.offer).is-tapped::after { --tap-from: 1; --tap-grow: 1; --tap-ms: 420ms; --tap-size: 22px; --tap-fill: rgba(var(--tap-ink), .45); --tap-line: none; }
 }
-:root.rm :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount).is-tapped::after { --tap-from: 1; --tap-grow: 1; --tap-ms: 420ms; --tap-size: 22px; --tap-fill: rgba(var(--tap-ink), .45); --tap-line: none; }
+:root.rm :is(.pill, .place, .continue, .note-action, .dv-retry, .more-tags, .more-offers, .tag, button.mini, button.line-slip, .q-print, button.c-chip-mount, li.line, .og-head, li.offer).is-tapped::after { --tap-from: 1; --tap-grow: 1; --tap-ms: 420ms; --tap-size: 22px; --tap-fill: rgba(var(--tap-ink), .45); --tap-line: none; }
 
 /* Motion off: the system's reduced motion or the page's `rm` class run everything in 1 ms (so end states and
    animationend still happen); `still` (screenshots) stops it outright. The 1 ms rule names the properties it transitions,

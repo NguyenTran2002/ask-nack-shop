@@ -309,6 +309,29 @@ def test_the_2020_text_has_its_split_decimals_mended_and_a_lone_semicolon_space_
     assert keep.about == ["Fits 20. 1 in"]
 
 
+def test_a_sentence_break_between_two_numbers_is_not_mended_into_a_decimal():
+    # Only a number followed by a unit, a range or a dimension is a decimal the file split.
+    detail = build_detail(
+        record(
+            about=(
+                "Includes a set of 2. 5 year warranty on every helmet. "
+                "Holds 2. 5 in the box. Pack of 2. 5-star rated pads. "
+                "Fits 2. 5 inches wide, 10. 5 x 8 in size and (3. 5-4. 5 in)."
+            ),
+            specs="Product Dimensions: 10. 5 x 8 x 7 inches ; 2. 5 pounds",
+        ),
+        None,
+    )
+    assert detail.about == [
+        "Includes a set of 2. 5 year warranty on every helmet. Holds 2. 5 in the box. "
+        "Pack of 2. 5-star rated pads. "
+        "Fits 2.5 inches wide, 10.5 x 8 in size and (3.5-4.5 in)."
+    ]
+    assert [(r.label, r.value) for r in detail.specs] == [
+        ("Product dimensions", "10.5 x 8 x 7 inches; 2.5 pounds"),
+    ]
+
+
 def test_squeezed_2020_details_are_spelled_out_and_the_apparatus_is_left_out():
     specs = (
         "ProductDimensions:8.5x11x2inches | ItemWeight:8.6ounces | "
