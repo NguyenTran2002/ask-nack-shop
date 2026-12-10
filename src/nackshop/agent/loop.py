@@ -572,9 +572,11 @@ def _left(
 
 
 # A request carrying product photos that the route refuses with one of these is asked again
-# without them: the route can't take images, or not this many (measured December 9: Venice takes
-# at most 3 images per prompt and 10 per request, Io Net 8; PrimeIntellect took 16), or one photo
-# upset it. The turn never fails over a product photo.
+# without them. The provider list keeps only endpoints that took a full photo turn (31 images,
+# December 9), so this is a safety net, kept on purpose: a provider's image limits can change
+# without notice (Venice took at most 3 per prompt and Io Net 8 when measured), one photo or a
+# request's size can still be refused (413, 415, 422), and an unused net costs nothing. The turn
+# never fails over a product photo.
 _PHOTO_REFUSALS = frozenset({400, 404, 413, 415, 422})
 
 

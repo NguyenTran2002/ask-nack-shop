@@ -57,11 +57,14 @@ class Settings(BaseSettings):
     voyage_query_timeout_s: float = Field(default=5.0, gt=0)
     voyage_query_retries: int = Field(default=1, ge=0, le=1)
 
-    # The chat model and how OpenRouter routes it. The provider order is the measured ZDR,
-    # non-fp4 set (reports/agent/openrouter-providers.md); it is also sent as `only`.
+    # The chat model and how OpenRouter routes it. The provider order is also sent as `only`:
+    # zero-retention, non-fp4 endpoints that take a photo turn's many images (December 9: both
+    # PrimeIntellect tiers took 31 in one request under `zdr`; Venice takes at most 3, so it is out,
+    # and AkashML no longer serves this model under zero retention). PrimeIntellect's default fp8
+    # tier backs up flex. reports/agent/openrouter-providers.md has the December 8 measurements.
     agent_model: str = "qwen/qwen4-35b-a3b"
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    openrouter_provider_order: list[str] = ["primeintellect/flex", "venice", "akashml"]
+    openrouter_provider_order: list[str] = ["primeintellect/flex", "primeintellect/fp8"]
     openrouter_allow_fallbacks: bool = True
     openrouter_quantizations: list[str] = ["fp8", "bf16"]
     # Keeps forced-JSON calls off endpoints that lack `response_format`

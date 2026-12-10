@@ -38,7 +38,8 @@ def test_agent_and_api_defaults():
 
 def test_routing_and_limit_defaults():
     s = Settings()
-    assert s.openrouter_provider_order == ["primeintellect/flex", "venice", "akashml"]
+    # Image-capable zero-retention endpoints only (the lead's ruling, December 9): no Venice.
+    assert s.openrouter_provider_order == ["primeintellect/flex", "primeintellect/fp8"]
     assert s.openrouter_quantizations == ["fp8", "bf16"]
     assert s.openrouter_require_parameters and s.openrouter_allow_fallbacks
     assert (s.agent_max_tokens, s.model_timeout_s) == (8192, 60.0)
