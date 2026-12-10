@@ -50,7 +50,7 @@ def test_routing_and_limit_defaults():
     assert (s.agent_max_tokens, s.model_timeout_s) == (8192, 60.0)
     assert (s.agent_temperature, s.agent_reasoning_effort) == (None, None)
     assert (s.agent_price_in_per_mtok, s.agent_price_out_per_mtok) == (0.06, 0.36)
-    assert (s.tool_timeout_s, s.turn_timeout_s) == (15.0, 180.0)
+    assert (s.tool_timeout_s, s.turn_timeout_s) == (15.0, 240.0)
     assert (s.answer_repairs, s.record_text_chars, s.max_partner_runs) == (1, 2000, 5)
     assert s.partner_profile_url is None
     assert (s.max_history_chars, s.max_photo_bytes) == (60_000, 5_000_000)

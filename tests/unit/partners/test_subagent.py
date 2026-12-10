@@ -137,8 +137,11 @@ def test_exploration_prompt_is_zero_shot_with_the_final_json_shape():
     text = " ".join(PARTNER_PROMPT.split())
     for example in ("example-a", "Report-format examples", "small blue helmet", "compact mixer"):
         assert example not in text
-    assert '{"query_understood": "a short phrase: the product and its key constraints",' in text
-    assert '"text": "short qualitative summary", "partner_ids": ["observed ID"]}' in text
+    # F83: the selection comes first, so a reply busy with the text rules can't forget it.
+    assert (
+        '{"partner_ids": ["observed ID"], "query_understood": "a short phrase: the product and '
+        'its key constraints", "text": "short qualitative summary"}' in text
+    )
     assert text.endswith("say so without claiming the catalog has no such item.")
 
 
@@ -230,22 +233,78 @@ def test_photo_only_search_uses_only_supplied_bytes(monkeypatch):
     assert seen == [b"synthetic-image"] and report.records
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        "not JSON",
-        "[]",
-        "null",
-        "{}",
-        '{"query_understood":"a","query_understood":"b","text":"x","partner_ids":[]}',
-        '{"query_understood":"a","text":"x","partner_ids":"p"}',
-        '{"query_understood":"a","text":"x","partner_ids":[],"price":1}',
-    ],
-)
-def test_invalid_final_falls_back_without_repair_or_loss_of_observed_records(body):
-    report, llm, _, _ = run([call(), ScriptedReply(content=body)])
+UNUSABLE = [
+    "not JSON",
+    "[]",
+    "null",
+    "{}",
+    '{"query_understood":"a","query_understood":"b","text":"x","partner_ids":[]}',
+    '{"query_understood":"a","text":"x","partner_ids":"p"}',
+    '{"query_understood":"a","text":"x"}',  # no partner_ids: the replay's failure (F83)
+]
+
+
+def _last_snapshot(request):
+    return json.loads(request["messages"][-1]["content"])
+
+
+@pytest.mark.parametrize("body", UNUSABLE)
+def test_an_unusable_final_gets_one_repair_turn_that_can_restore_the_selection(body):
+    # F85: the reply and the reason go back once, without tools; a usable answer then counts as
+    # the model's own report, and the note about the failed reply is dropped.
+    report, llm, _, _ = run(
+        [call(), ScriptedReply(content=body), final("q", text=TEXT)],
+        products=[product(), product("q")],
+    )
+    assert len(llm.requests) == 3
+    repair = llm.requests[2]
+    assert repair["tool_choice"] == "none" and repair["tools"]
+    assert "could not be used as the final report" in _last_snapshot(repair)["repair"]
+    assert repair["messages"][-2] == {"role": "assistant", "content": body}
+    assert [p.partner_id for p in report.records] == ["q"] and TEXT in report.text
+    assert "could not be validated" not in report.text
+
+
+@pytest.mark.parametrize("body", UNUSABLE)
+def test_a_failed_repair_keeps_only_the_products_read_in_detail(body):
+    # F83: never every listing seen; the detail reads are what the model looked into.
+    report, llm, _, _ = run(
+        [
+            call(),
+            call("get_product", partner_id="q"),
+            ScriptedReply(content=body),
+            ScriptedReply(content=body),
+        ],
+        products=[product(), product("q")],
+    )
+    assert len(llm.requests) == 4
+    assert [p.partner_id for p in report.records] == ["q"]
+    assert subagent.FALLBACK_DETAIL_NOTE in report.text and "could not be validated" in report.text
+
+
+def test_a_failed_repair_with_nothing_read_in_detail_shows_no_listings():
+    report, llm, _, _ = run(
+        [call(), ScriptedReply(content="not JSON"), ScriptedReply(content="still not JSON")],
+        products=[product(), product("q")],
+    )
+    assert len(llm.requests) == 3 and not report.records
+    assert subagent.FALLBACK_NONE_NOTE in report.text
+    assert "No usable partner listings" in report.text
+
+
+def test_an_extra_key_is_ignored_and_the_selection_holds():
+    body = '{"query_understood":"a","text":"x","partner_ids":["p"],"price":1}'
+    report, llm, _, _ = run(
+        [call(), ScriptedReply(content=body)], products=[product(), product("q")]
+    )
     assert len(llm.requests) == 2 and [p.partner_id for p in report.records] == ["p"]
-    assert "could not be validated" in report.text
+    assert "could not be validated" not in report.text and "1" not in report.query_understood
+
+
+def test_an_empty_selection_shows_no_listings_and_says_so():
+    report, _, _, _ = run([call(), final()], products=[product(), product("q")])
+    assert not report.records and "selected none of the listings" in report.text
+    assert subagent.FALLBACK_NONE_NOTE not in report.text
 
 
 @pytest.mark.parametrize(
@@ -308,36 +367,37 @@ def test_other_digits_and_price_words_still_replace_the_text(text):
     assert text not in report.text and "Review the returned merchant listings" in report.text
 
 
-def test_a_title_no_snapshot_showed_is_no_model_number_source(monkeypatch):
-    # Review M7: the product is found and dropped within one step (not found on its detail read),
-    # so the model never saw its title, and the title can't vouch for the model's digits.
-    catalog = FakePartnerCatalog([titled("xm5", XM5_TITLE)])
-    monkeypatch.setattr(catalog, "get", lambda key: None)
+def test_a_title_the_model_was_never_shown_is_no_model_number_source():
+    # Review M7, F82: the XM5 is the eleventh hit of its search, past the shown top ten, so the
+    # model never saw its title, and the title can't vouch for the model's digits (nor can its ID
+    # be selected).
+    helmets = [titled(f"h{i}", f"Synthetic helmet {chr(97 + i)}") for i in range(10)]
+    xm5 = titled("xm5", "Synthetic helmet " + XM5_TITLE)
     text = "The WH-1000XM5 listings differ only in colour."
-    step = ScriptedReply(
-        tool_calls=[
-            ("search_catalog", {"query": "WH-1000XM5"}),
-            ("get_product", {"partner_id": "xm5"}),
-        ]
+    report, _, _, _ = run(
+        [call(query="Synthetic helmet"), final("h0", "xm5", text=text)], products=[*helmets, xm5]
     )
-    report, _, _, _ = run([step, final(text=text)], catalog=catalog)
-    assert not report.records and text not in report.text
+    assert [p.partner_id for p in report.records] == ["h0"] and text not in report.text
     assert "Review the returned merchant listings" in report.text
 
 
 def test_query_understood_keeps_a_model_number_from_an_observed_title():
-    draft = ScriptedReply(
-        content=json.dumps(
-            {
-                "query_understood": "The Sony WH-1000XM5 headphones in black",
-                "text": TEXT,
-                "partner_ids": ["xm5"],
-            }
+    def draft(key):
+        return ScriptedReply(
+            content=json.dumps(
+                {
+                    "query_understood": "The Sony WH-1000XM5 headphones in black",
+                    "text": TEXT,
+                    "partner_ids": [key],
+                }
+            )
         )
+
+    report, _, _, _ = run(
+        [call(query="WH-1000XM5"), draft("xm5")], products=[titled("xm5", XM5_TITLE)]
     )
-    report, _, _, _ = run([call(query="WH-1000XM5"), draft], products=[titled("xm5", XM5_TITLE)])
     assert report.query_understood == "The Sony WH-1000XM5 headphones in black"
-    unseen, _, _, _ = run([call(query="helmet"), draft], products=[product()])
+    unseen, _, _, _ = run([call(query="helmet"), draft("p")], products=[product()])
     assert unseen.query_understood == "Find a black small helmet"  # no observed title holds it
 
 
@@ -408,22 +468,41 @@ def test_prose_before_exactly_one_json_object_is_discarded(prose):
         "Report: " + GOOD_FINAL + "\n" + GOOD_FINAL,  # two objects
         GOOD_FINAL + GOOD_FINAL,
         'Draft: {"text": "an earlier draft"} final: ' + GOOD_FINAL,  # an object in the prose
-        GOOD_FINAL + " That is my report.",  # prose after the object
-        "```json\n" + GOOD_FINAL + "\n```",  # a code fence is not prose before the object
         'Report: {"query_understood": "a", "text": "x", "partner_ids": [}',  # invalid object
-        'Report: {"query_understood": "a", "text": "x", "partner_ids": [], "price": 1}',
         'Report: {"query_understood": "a", "query_understood": "b", "text": "x", '
         '"partner_ids": []}',  # a duplicate key
         "Report: []",
         'Report: {"draft": ' + GOOD_FINAL,  # an unclosed wrapper around a valid report
+        GOOD_FINAL + "}",  # an unmatched brace after it
     ],
 )
-def test_two_objects_or_an_invalid_one_after_prose_still_fail(body):
+def test_two_objects_or_an_invalid_one_still_fail(body):
+    with pytest.raises(ValueError):
+        subagent.parse_final_reply(body)
+    report, llm, _, _ = run(
+        [call(), ScriptedReply(content=body), ScriptedReply(content=body)],
+        products=[product(), product("q")],
+    )
+    assert len(llm.requests) == 3 and "could not be validated" in report.text
+    assert not report.records  # never every observed record (F83)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        GOOD_FINAL + " That is my report.",  # prose after the object
+        "```json\n" + GOOD_FINAL + "\n```",  # a code fence
+        "Here is my report:\n```json\n" + GOOD_FINAL + "\n```\nDone.",
+    ],
+)
+def test_text_after_or_around_exactly_one_object_is_discarded(body):
+    # F83: a fence or a closing remark around the one object no longer loses the selection.
     report, llm, _, _ = run(
         [call(), ScriptedReply(content=body)], products=[product(), product("q")]
     )
-    assert len(llm.requests) == 2 and "could not be validated" in report.text
-    assert [p.partner_id for p in report.records] == ["p", "q"]  # every observed record
+    assert len(llm.requests) == 2 and [p.partner_id for p in report.records] == ["p"]
+    assert TEXT in report.text and "could not be validated" not in report.text
+    assert subagent.parse_final_reply(body)["text"] == TEXT
 
 
 def test_model_query_summary_cannot_introduce_a_new_price():
@@ -623,8 +702,8 @@ def test_spending_the_last_catalog_call_still_ends_with_the_models_report():
 
 def test_reaching_the_step_limit_still_ends_with_the_models_report_within_max_steps():
     llm = ScriptedLLM([call(query=f"helmet {word}") for word in "abcde"] + [final("p", text=TEXT)])
-    report, _, catalog, _ = run(llm, max_catalog_calls=20)
-    assert len(llm.requests) == PartnerLimits().max_steps == 6  # five tool steps and the wrap-up
+    report, _, catalog, _ = run(llm, max_steps=6, max_catalog_calls=20)
+    assert len(llm.requests) == 6  # five tool steps and the wrap-up
     assert catalog.calls == 5 and llm.requests[5]["tool_choice"] == "none"
     assert [_wrap_up_snapshot(r)["remaining_model_steps"] for r in llm.requests] == [
         4,
@@ -637,44 +716,68 @@ def test_reaching_the_step_limit_still_ends_with_the_models_report_within_max_st
     assert TEXT in report.text and "model-step limit" in report.text
 
 
-def test_tool_calls_in_the_wrap_up_reply_are_not_run():
+def test_the_default_limits_leave_room_for_a_measured_run():
+    # F84, F86: real runs read many listings; the defaults are measured runs' use with headroom,
+    # and the agent waits for the whole bound plus one catalog call, inside the turn's deadline.
+    from nackshop.agent.tools import partner_timeout_s
+    from nackshop.config import Settings
+
+    limits = PartnerLimits()
+    assert (limits.max_steps, limits.max_catalog_calls, limits.timeout_s) == (16, 30, 150)
+    settings = Settings(_env_file=None)
+    assert partner_timeout_s(settings) == 150 + settings.tool_timeout_s
+    assert settings.turn_timeout_s >= partner_timeout_s(settings) + 60
+
+
+def test_tool_calls_in_the_wrap_up_reply_are_not_run_and_a_repair_follows():
     report, llm, catalog, _ = run(
-        [call(), call(), call(query="helmet black")], max_steps=3, max_catalog_calls=20
+        [call(), call(), call(query="helmet black"), final("p", text=TEXT)],
+        max_steps=3,
+        max_catalog_calls=20,
     )
-    assert len(llm.requests) == 3 and catalog.calls == report.catalog_calls == 2
-    assert "did not write its report after the search limit" in report.text
-    assert "Review the returned merchant listings" in report.text
+    assert len(llm.requests) == 4 and catalog.calls == report.catalog_calls == 2
+    assert [r.get("tool_choice") for r in llm.requests] == [None, None, "none", "none"]
+    assert "asked for tools after the search limit" in _last_snapshot(llm.requests[3])["repair"]
+    assert [p.partner_id for p in report.records] == ["p"] and TEXT in report.text
+    assert "did not write its report" not in report.text
 
 
-def test_an_invalid_wrap_up_reply_falls_back_like_any_final_reply():
-    report, llm, _, _ = run([call(), ScriptedReply(content="not JSON")], max_steps=2)
-    assert len(llm.requests) == 2 and llm.requests[1]["tool_choice"] == "none"
-    assert "could not be validated" in report.text and [p.partner_id for p in report.records] == [
-        "p"
-    ]
+def test_an_invalid_wrap_up_reply_gets_the_repair_turn_then_falls_back():
+    report, llm, _, _ = run(
+        [call(), ScriptedReply(content="not JSON"), ScriptedReply(content="not JSON")],
+        max_steps=2,
+    )
+    assert len(llm.requests) == 3 and llm.requests[1]["tool_choice"] == "none"
+    assert "could not be validated" in report.text and not report.records
+    assert subagent.FALLBACK_NONE_NOTE in report.text
 
 
-def test_a_one_step_run_has_no_wrap_up():
-    report, llm, catalog, _ = run([call()], max_steps=1)
-    assert len(llm.requests) == 1 and "tool_choice" not in llm.requests[0]
+def test_a_one_step_run_has_no_wrap_up_but_a_repair_turn():
+    report, llm, catalog, _ = run([call(), final("p")], max_steps=1)
+    assert len(llm.requests) == 2 and "tool_choice" not in llm.requests[0]
+    assert llm.requests[1]["tool_choice"] == "none"
     assert catalog.calls == 1 and "model-step limit" in report.text
+    assert [p.partner_id for p in report.records] == ["p"]
 
 
-def test_no_wrap_up_once_the_run_time_is_spent(monkeypatch):
-    # The 60 s run bound (F42) holds: when the time is gone, the wrap-up's model call is never
-    # made, and the report says the time limit was reached.
+@pytest.mark.parametrize("detail", [False, True])
+def test_no_wrap_up_or_repair_once_the_run_time_is_spent(monkeypatch, detail):
+    # The run bound (F42) holds: when the time is gone, no further model call is made, and the
+    # report keeps only what the model read in detail (F83).
     names, bounded = [], subagent._bounded
 
     def expiring(fn, deadline, name):
         names.append(name)
-        if name == "partner-model" and "partner-catalog" in names:
+        if name == "partner-model" and names.count("partner-catalog") == 1 + detail:
             raise subagent._RunExpired
         return bounded(fn, deadline, name)
 
     monkeypatch.setattr(subagent, "_bounded", expiring)
-    report, llm, catalog, _ = run([call()], max_catalog_calls=1)
-    assert len(llm.requests) == 1 and catalog.calls == 1
-    assert "time limit" in report.text and [p.partner_id for p in report.records] == ["p"]
+    replies = [call(), call("get_product", partner_id="p")] if detail else [call()]
+    report, llm, catalog, _ = run(replies, max_catalog_calls=1 + detail)
+    assert len(llm.requests) == 1 + detail and catalog.calls == 1 + detail
+    assert "time limit" in report.text
+    assert [p.partner_id for p in report.records] == (["p"] if detail else [])
 
 
 def test_usd_fx_and_separate_condition_stats_preserve_originals(monkeypatch):
@@ -873,7 +976,9 @@ def test_model_offer_rows_and_judge_candidates_are_bounded():
     )
     for req in llm.requests:
         snapshot = json.loads(req["messages"][-1]["content"])
-        assert sum(len(p["offers"]) for p in snapshot["catalog_snapshot"]) <= 3
+        assert sum(len(p["offers"]) for p in snapshot["read_in_detail"]) <= 3
+        shown = len(snapshot["read_in_detail"])
+        assert shown + sum(len(s["results"]) for s in snapshot["latest_search"]) <= 3
     assert len(judge.requests[0][1]) == 3 and "additional 9 USD offers" in report.text
     assert report.records == products
 
@@ -1108,3 +1213,269 @@ def test_the_default_judge_call_is_bounded_by_what_is_left_of_the_run():
     assert "response_format" in judge_request
     assert 0 < judge_request["timeout"] <= 20
     assert judge_request["extra_body"]["reasoning"] == {"effort": "none"}
+
+
+# --- F82: compact search results, a snapshot without the accumulated pile ----------------------
+
+
+def _helmets(prefix: str, count: int) -> list[PartnerProduct]:
+    items = []
+    for i in range(count):
+        item = product(f"{prefix}{i}", count=2)
+        item.title = f"Synthetic {prefix} helmet {i:02d}"
+        item.attributes = {"offer:0:title": "LONG-ATTRIBUTE " * 20}
+        items.append(item)
+    return items
+
+
+def test_a_search_shows_its_top_ten_compactly_and_says_how_many_came_back():
+    items = _helmets("a", 12)
+    report, llm, _, _ = run([call(query="a helmet"), final("a0")], products=items)
+    [tool] = [m for m in llm.requests[1]["messages"] if m["role"] == "tool"]
+    result = json.loads(tool["content"])
+    assert result["showing"] == "showing 10 of 12 returned"
+    assert [r["partner_id"] for r in result["results"]] == [f"a{i}" for i in range(10)]
+    snapshot = _last_snapshot(llm.requests[1])
+    [latest] = snapshot["latest_search"]
+    assert latest["showing"] == "showing 10 of 12 returned" and latest["query"] == "a helmet"
+    row = latest["results"][0]
+    assert set(row) == {"partner_id", "title", "price", "currency", "merchants", "condition"}
+    assert (row["price"], row["currency"], row["merchants"], row["condition"]) == (
+        10,
+        "USD",
+        2,
+        "new",
+    )
+    assert "LONG-ATTRIBUTE" not in json.dumps(snapshot) and snapshot["read_in_detail"] == []
+    assert snapshot["final_reply"] == subagent.FINAL_REPLY_REMINDER
+    assert list(snapshot)[-1] == "final_reply"  # the reply's shape comes last
+    assert [p.partner_id for p in report.records] == ["a0"]
+
+
+def test_earlier_hits_leave_the_snapshot_but_stay_selectable():
+    items = _helmets("a", 3) + _helmets("b", 3)
+    report, llm, _, _ = run(
+        [
+            call(query="a helmet"),
+            ScriptedReply(
+                tool_calls=[
+                    ("get_product", {"partner_id": "a1"}),
+                    ("search_catalog", {"query": "b"}),
+                ]
+            ),
+            call("get_product", partner_id="b0"),
+            final("a2", "a1", "b0"),
+        ],
+        products=items,
+    )
+    second, third, last = (_last_snapshot(r) for r in llm.requests[1:])
+    assert [r["partner_id"] for r in second["latest_search"][0]["results"]] == ["a0", "a1", "a2"]
+    # The step with the second search makes it the latest: the first search's rows are gone,
+    # and the product read in detail stays, in full.
+    assert [s["query"] for s in third["latest_search"]] == ["b"]
+    assert [p["partner_id"] for p in third["read_in_detail"]] == ["a1"]
+    assert "LONG-ATTRIBUTE" in json.dumps(third["read_in_detail"])
+    # A step with no search keeps the latest search; detail reads accumulate in reading order.
+    assert [s["query"] for s in last["latest_search"]] == ["b"]
+    assert [p["partner_id"] for p in last["read_in_detail"]] == ["a1", "b0"]
+    assert [p.partner_id for p in report.records] == ["a2", "a1", "b0"]
+
+
+def test_a_later_search_never_replaces_a_detail_read(monkeypatch):
+    catalog = FakePartnerCatalog([product()])
+    original, searches = catalog.search, []
+
+    def cheaper_later(query, **kwargs):
+        hits = original(query, **kwargs)
+        searches.append(query)
+        if len(searches) > 1:  # the second search returns the group with another price
+            hits[0].offers[0].price = 1
+        return hits
+
+    monkeypatch.setattr(catalog, "search", cheaper_later)
+    report, llm, _, judge = run(
+        [
+            call(),
+            call("get_product", partner_id="p"),
+            comparison("p"),
+            call(query="helmet black"),
+            final("p"),
+        ],
+        catalog=catalog,
+    )
+    assert len(searches) == 2 and len(judge.requests) == 1
+    assert "median 20.00" in report.text and "Earlier comparison numbers" not in report.text
+    assert [o.price for o in report.records[0].offers] == [10, 20, 30]
+    row = _last_snapshot(llm.requests[-1])["latest_search"][0]["results"][0]
+    assert row["price"] == 10 and row["detail_read"] is True
+
+
+def test_the_run_remembers_more_than_fifty_groups_without_dropping_new_hits():
+    # Before F82 the remembered pile stopped at 50 groups, so a third search's hits were omitted.
+    items = _helmets("a", 20) + _helmets("b", 20) + _helmets("c", 20)
+    report, llm, catalog, _ = run(
+        [
+            call(query="a helmet"),
+            call(query="b helmet"),
+            call(query="c helmet"),
+            call("get_product", partner_id="c9"),
+            final("a0", "c9"),
+        ],
+        products=items,
+    )
+    assert catalog.calls == 4 and "omitted because of the result limit" not in report.text
+    assert [p.partner_id for p in report.records] == ["a0", "c9"]
+    assert [p["partner_id"] for p in _last_snapshot(llm.requests[4])["read_in_detail"]] == ["c9"]
+
+
+def test_the_report_is_bounded_by_bytes_over_the_selection(monkeypatch):
+    monkeypatch.setattr(subagent, "_MAX_RECORD_BYTES", 2_000)
+    items = _helmets("a", 5)
+    report, _, _, _ = run(
+        [call(query="a helmet"), final(*[f"a{i}" for i in range(5)])], products=items
+    )
+    assert 0 < len(report.records) < 5
+    assert sum(len(p.model_dump_json().encode()) for p in report.records) <= 2_000
+    assert "left out to keep the report bounded" in report.text
+
+
+def test_a_selection_of_only_unseen_ids_is_repaired_not_trusted():
+    # F83: IDs the model was never shown (mangled or invented) select nothing; that reply gets
+    # the repair turn instead of becoming an empty report.
+    report, llm, _, _ = run(
+        [call(), final("invented"), final("q")], products=[product(), product("q")]
+    )
+    assert len(llm.requests) == 3
+    assert "none of its partner_ids was shown" in _last_snapshot(llm.requests[2])["repair"]
+    assert [p.partner_id for p in report.records] == ["q"]
+
+
+# --- review H: offer rows, repair text, unseen reads, notes ------------------------------------
+
+
+def test_offer_rows_go_to_the_newest_read_first_with_a_floor_for_the_others():
+    # Review I1: four 20-offer groups read in turn; the one just read shows all its offers, the
+    # older ones keep at least five, and the snapshot stays within 50 offer rows.
+    items = [product(f"x{i}", count=20) for i in range(4)]
+    for i, item in enumerate(items):
+        item.title = f"Synthetic helmet x{i}"
+    reads = [call("get_product", partner_id=f"x{i}") for i in range(4)]
+    _, llm, _, _ = run([call(query="Synthetic helmet"), *reads, final("x3")], products=items)
+    read = _last_snapshot(llm.requests[-1])["read_in_detail"]
+    assert [p["partner_id"] for p in read] == ["x0", "x1", "x2", "x3"]  # reading order
+    shown = [len(p["offers"]) for p in read]
+    assert shown[-1] == 20 and min(shown) >= 5 and sum(shown) <= 50
+    assert shown == [5, 5, 20, 20]
+    assert all(p["offers_not_shown"] == 20 - n for p, n in zip(read, shown, strict=True))
+    # After each read, the product just read is complete.
+    for i in range(4):
+        snapshot = _last_snapshot(llm.requests[i + 2])
+        assert len(snapshot["read_in_detail"][-1]["offers"]) == 20
+
+
+def test_the_repair_text_keeps_its_reason_and_shows_no_budget():
+    # Review Minors 1 and 5: a one-step run reaches the repair with no reply to repair.
+    _, llm, _, _ = run([call(), final("p")], max_steps=1)
+    snapshot = _last_snapshot(llm.requests[1])
+    assert "(no final report was written)" in snapshot["repair"] and "()" not in snapshot["repair"]
+    assert snapshot["wrap_up"] is True
+    assert (snapshot["remaining_model_steps"], snapshot["remaining_catalog_calls"]) == (0, 0)
+
+
+def test_get_product_refuses_an_id_the_model_was_never_shown():
+    # Review Minor 2: the eleventh hit is remembered but was never shown, so it can't be read.
+    helmets = [titled(f"h{i}", f"Synthetic helmet {chr(97 + i)}") for i in range(11)]
+    report, _, catalog, _ = run(
+        [call(query="Synthetic helmet"), call("get_product", partner_id="h10"), final("h0")],
+        products=helmets,
+    )
+    assert catalog.calls == 1 and "could not be completed" in report.text
+    assert [p.partner_id for p in report.records] == ["h0"]
+
+
+def test_a_selection_whose_product_is_gone_does_not_say_it_selected_none(monkeypatch):
+    # Review Minor 4(a): the model chose a product that vanished on its detail read.
+    catalog = FakePartnerCatalog([product()])
+    monkeypatch.setattr(catalog, "get", lambda key: None)
+    report, _, _, _ = run(
+        [call(), call("get_product", partner_id="p"), final("p")], catalog=catalog
+    )
+    assert not report.records and "no-longer-available" in report.text
+    assert "selected none" not in report.text
+
+
+def test_no_listings_never_comes_with_review_the_listings():
+    # Review Minor 4(b): the fallback sentence asks to review listings; with none, it is left out.
+    report, _, _, _ = run(
+        [call(), ScriptedReply(content="not JSON"), ScriptedReply(content="not JSON")]
+    )
+    assert not report.records and subagent.FALLBACK_NONE_NOTE in report.text
+    assert "Review the returned merchant listings" not in report.text
+
+
+def test_the_detail_fallback_note_fits_a_run_that_never_wrote_a_final_reply(monkeypatch):
+    # Review Minor 4(c): after the time limit, no final reply was ever read.
+    names, bounded = [], subagent._bounded
+
+    def expiring(fn, deadline, name):
+        names.append(name)
+        if name == "partner-model" and names.count("partner-catalog") == 2:
+            raise subagent._RunExpired
+        return bounded(fn, deadline, name)
+
+    monkeypatch.setattr(subagent, "_bounded", expiring)
+    report, _, _, _ = run([call(), call("get_product", partner_id="p")], max_catalog_calls=2)
+    assert subagent.FALLBACK_DETAIL_NOTE in report.text and "couldn't be read" not in report.text
+
+
+def test_an_empty_selection_with_a_comparison_says_which_listings_remain():
+    # Review Minor 4(d).
+    report, _, _, _ = run([call(), call("get_product", partner_id="p"), comparison("p"), final()])
+    assert [p.partner_id for p in report.records] == ["p"]
+    assert "only its price comparison's listings are shown" in report.text
+
+
+def test_an_invalid_search_copy_never_wipes_a_detail_read(monkeypatch):
+    # Review Minor 6: a later search returns an invalid copy of a product already read.
+    catalog = FakePartnerCatalog([product()])
+    original, searches = catalog.search, []
+
+    def broken_later(query, **kwargs):
+        searches.append(query)
+        hits = original(query, **kwargs)
+        if len(searches) > 1:
+            hits = [PartnerProduct.model_construct(**{**hits[0].__dict__, "offers": "invalid"})]
+        return hits
+
+    monkeypatch.setattr(catalog, "search", broken_later)
+    report, _, _, judge = run(
+        [
+            call(),
+            call("get_product", partner_id="p"),
+            comparison("p"),
+            call(query="helmet black"),
+            final("p"),
+        ],
+        catalog=catalog,
+    )
+    assert len(searches) == 2 and len(judge.requests) == 1
+    assert "median 20.00" in report.text and [p.partner_id for p in report.records] == ["p"]
+
+
+def test_a_comparison_whose_listings_were_cut_is_left_out(monkeypatch):
+    # Review Minor 7: the selection fills the byte bound before the comparison's product.
+    items = _helmets("a", 3)
+    one = len(items[0].model_dump_json().encode())
+    monkeypatch.setattr(subagent, "_MAX_RECORD_BYTES", 2 * one + 10)
+    report, _, _, judge = run(
+        [
+            call(query="a helmet"),
+            call("get_product", partner_id="a2"),
+            comparison("a2"),
+            final("a0", "a1"),
+        ],
+        products=items,
+    )
+    assert len(judge.requests) == 1
+    assert [p.partner_id for p in report.records] == ["a0", "a1"]
+    assert "median" not in report.text and "price comparison was left out" in report.text

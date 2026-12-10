@@ -282,8 +282,8 @@ def test_a_partner_id_fits_in_a_citation():
 
 def test_partner_limits_defaults():
     limits = PartnerLimits()
-    assert (limits.max_steps, limits.max_catalog_calls) == (6, 8)
-    assert (limits.max_listings_per_call, limits.timeout_s) == (50, 60)
+    assert (limits.max_steps, limits.max_catalog_calls) == (16, 30)  # F84
+    assert (limits.max_listings_per_call, limits.timeout_s) == (50, 150)
     with pytest.raises(ValidationError):
         PartnerLimits(max_listings_per_call=51)
 

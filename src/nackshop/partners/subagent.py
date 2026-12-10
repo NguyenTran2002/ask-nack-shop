@@ -1,11 +1,26 @@
 """The partner merchants subagent: its loop and its report (Prices & Partners seat;
-ARCHITECTURE.md 7.4)."""
+ARCHITECTURE.md 7.4).
+
+What the model reads (F82): each search's tool result names its top `SHOWN_PER_SEARCH` hits (ID
+and title) and how many came back; each step's snapshot carries only the latest step's searches as
+compact rows (ID, title, price, currency, merchant count, condition) and the products the model
+read with `get_product`, with their attributes and offers (offer rows are shared out with a floor
+per read, the newest reads first). Everything a search returned is still remembered, so an ID from
+an earlier result stays valid for selection, but the accumulated pile is never re-sent.
+
+How a run ends (F83, F85): the model's final JSON selects the listings the report keeps. A final
+reply that can't be used (or no final reply) gets one repair turn asking for only the JSON; if
+that fails too, the report keeps the products the model read in detail, and if it read none, no
+listings, with a note that the search couldn't finish. Unrelated search hits never reach the
+shopper as a fallback."""
 
 import json
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import httpx
@@ -13,13 +28,25 @@ from openai import APIError
 from pydantic import ValidationError
 
 from nackshop.contracts.llm import ChatClient
-from nackshop.contracts.partners import PartnerCatalog, PartnerLimits, PartnerProduct, PartnerReport
+from nackshop.contracts.partners import (
+    MAX_PARTNER_LISTINGS,
+    PartnerCatalog,
+    PartnerLimits,
+    PartnerProduct,
+    PartnerReport,
+)
 from nackshop.contracts.pricing import JudgedListing, Listing
 from nackshop.partners.client import CatalogError
 from nackshop.partners.fx import FrankfurterClient
 from nackshop.partners.pricing import prepare_partner_listings
-from nackshop.partners.prompts import PARTNER_PROMPT, tool_specs
-from nackshop.partners.reporting import Comparison, qualitative_text
+from nackshop.partners.prompts import (
+    FINAL_REPLY_REMINDER,
+    PARTNER_PROMPT,
+    SHOWN_PER_SEARCH,
+    repair_text,
+    tool_specs,
+)
+from nackshop.partners.reporting import FALLBACK_TEXT, Comparison, qualitative_text
 from nackshop.pricing.judge import run_judge
 from nackshop.pricing.stats import compute_price_stats
 
@@ -31,8 +58,30 @@ _FX_CLIENT = FrankfurterClient()  # Lazy, thread-safe reference-rate cache; no i
 # still fit with 3-byte (CJK) text; the text bound counts characters, the state limit bytes, so
 # 4-byte text could pass it (then `partner_limit`). At 128 KB and 24k characters, five worst-case
 # reports with a full cart signed to about 1.04 MB. A typical report is far below either bound.
+# Since F82 the record bound applies to the report's selected records (and to any one record),
+# not to everything the run remembers.
 _MAX_RECORD_BYTES = 96_000
 _MAX_REPORT_CHARS = 16_000
+# F82: each search shows its top `SHOWN_PER_SEARCH` hits; the run remembers every hit (at most
+# `_MAX_REMEMBERED` product groups, a memory bound far above a run's real use).
+_MAX_REMEMBERED = 500
+# F82: each detail read gets at least this many offer rows in a snapshot, newest reads first; the
+# rows left go to the newest reads, so the product just read is complete when the bound allows.
+_OFFER_FLOOR = 5
+_MAX_COMPACT_TITLE = 300
+# F83: the fallback notes. The first replaces the model's selection with what it read in detail;
+# the second says honestly that no listing is shown.
+FALLBACK_DETAIL_NOTE = (
+    "The search ended without a usable final selection, so only the listings it read in detail "
+    "are shown."
+)
+FALLBACK_NONE_NOTE = "The partner search couldn't finish, so no listings are shown."
+INVALID_FINAL_NOTE = "The model's final report could not be validated."
+INCOMPLETE_NOTE = "The model did not return a complete usable response."
+NO_REPORT_NOTE = "The model did not write its report after the search limit."
+# Dropped from the report once a repair turn brought a usable final reply.
+_REPAIRED_NOTES = (INVALID_FINAL_NOTE, INCOMPLETE_NOTE, NO_REPORT_NOTE)
+FINAL_KEYS = ("query_understood", "text", "partner_ids")
 # A number followed by one of these is a quantity or size ("1 TB", "42 piece"), not a house
 # number. Only multi-letter units and counts that don't double as street names or letters: never
 # "W", "K", "M", "Bay", "Port", "Car", "Seat" ("100 W Madison Street", "12 Bay Road").
@@ -120,16 +169,17 @@ def _json_object(content: str, max_chars: int) -> dict:
 
 
 def _final_object(content: str, max_chars: int) -> dict:
-    """The final reply's JSON object: the whole reply, or prose followed by exactly one JSON
-    object, whose prose is discarded. A second object anywhere, text after the object, a
-    duplicate key, an invalid final object, an unclosed "{" before the object (a wrapper around
-    it) or anything but an object refuses the reply. Balanced braces that hold no valid JSON,
-    such as "{not JSON}", count as prose."""
+    """The final reply's JSON object: the whole reply, or exactly one JSON object with text before
+    or after it (prose, a code fence), which is discarded. A second object anywhere, a duplicate
+    key, an invalid object, an unclosed "{" before the object or an unmatched "}" after it (a
+    wrapper around it) or anything but an object refuses the reply. Balanced braces that hold no
+    valid JSON, such as "{not JSON}", count as prose. Only braces are counted, so square brackets
+    around the object ("[{...}]") are discarded like prose; both outcomes are harmless."""
     try:
         return _json_object(content, max_chars)
     except json.JSONDecodeError:
         pass
-    body, decoder, found = content.rstrip(), json.JSONDecoder(object_pairs_hook=_object), []
+    body, decoder, found = content.strip(), json.JSONDecoder(object_pairs_hook=_object), []
     index = body.find("{")
     while index >= 0:
         try:
@@ -139,38 +189,55 @@ def _final_object(content: str, max_chars: int) -> dict:
             continue
         found.append((value, index, end))  # a raw decode from "{" is always an object
         index = body.find("{", end)
-    if len(found) != 1 or found[0][2] != len(body):
-        raise ValueError("the final reply must end with exactly one JSON object")
-    value, start, _ = found[0]
-    if body[:start].count("{") > body[:start].count("}"):
+    if len(found) != 1:
+        raise ValueError("the final reply must hold exactly one JSON object")
+    value, start, end = found[0]
+    before, after = body[:start], body[end:]
+    if before.count("{") > before.count("}") or after.count("}") > after.count("{"):
         raise ValueError("an unclosed object encloses the final JSON object")
     return value
 
 
 def parse_final_reply(content: str) -> dict:
     """The final reply's fields, checked as `final_draft` accepts them, before any filtering:
-    `{"query_understood", "text", "partner_ids"}`, as the whole reply or after prose."""
+    `{"query_understood", "text", "partner_ids"}`, as the whole reply or with text around it.
+    All three are required; any other key is ignored (F83)."""
     data = _final_object(content, 16_000)
-    if set(data) != {"query_understood", "text", "partner_ids"}:
-        raise ValueError("unexpected final report fields")
+    missing = [key for key in FINAL_KEYS if key not in data]
+    if missing:
+        raise ValueError("the final report has no " + " or ".join(missing))
     understood, prose = data["query_understood"], data["text"]
     if not isinstance(understood, str) or not understood.strip() or len(understood) > 1000:
         raise ValueError("invalid query_understood")
     if not isinstance(prose, str):
         raise ValueError("invalid report text")
-    return {**data, "partner_ids": _unique_ids(data["partner_ids"], 50)}
+    return {
+        "query_understood": understood,
+        "text": prose,
+        "partner_ids": _unique_ids(data["partner_ids"], MAX_PARTNER_LISTINGS),
+    }
 
 
 def _unique_ids(values: object, maximum: int) -> list[str]:
-    if (
-        not isinstance(values, list)
-        or len(values) > maximum
-        or any(
-            not isinstance(value, str) or not value.strip() or len(value) > 200 for value in values
-        )
+    if not isinstance(values, list) or any(
+        not isinstance(value, str) or not value.strip() or len(value) > 200 for value in values
     ):
         raise ValueError("invalid partner IDs")
-    return list(dict.fromkeys(values))
+    unique = list(dict.fromkeys(values))
+    if len(unique) > maximum:
+        raise ValueError("too many partner IDs")
+    return unique
+
+
+@dataclass(frozen=True)
+class _Search:
+    """One search the model ran: its query, whether it sent the photo, how many product groups
+    came back, and the IDs of the top `SHOWN_PER_SEARCH` it was shown."""
+
+    query: str
+    use_image: bool
+    returned: int
+    shown: tuple[str, ...]
 
 
 class _Run:
@@ -181,18 +248,24 @@ class _Run:
         self.steps = self.catalog_calls = 0
         # The last step `max_steps` allows is the wrap-up, which offers no tools, so a run that
         # reaches a limit still ends with the model's report; tool steps and judge calls share
-        # the rest (a one-step run has no wrap-up).
+        # the rest (a one-step run has no wrap-up). A repair turn (F85) may follow it.
         self.tool_steps = limits.max_steps - 1 if limits.max_steps > 1 else 1
-        self.records: dict[str, PartnerProduct] = {}
-        self.titles: set[str] = set()  # every title a snapshot showed the model in this run
-        self.detailed: set[str] = set()
+        self.records: dict[str, PartnerProduct] = {}  # everything the run remembers
+        self.shown: set[str] = set()  # the IDs the model was shown, with their titles
+        self.titles: set[str] = set()  # every title shown to the model in this run
+        self.detailed: dict[str, None] = {}  # read with get_product, in reading order
+        self.latest: list[_Search] = []  # the latest tool step's searches
+        self.step_searches: list[_Search] | None = None
         self.comparisons: list[Comparison] = []
         self.notes: list[str] = []
         self.transcript: list[dict] = []
         self.call_ids: set[str] = set()
         self.understood = question.strip()[:1000] or "Products resembling the supplied photo"
-        self.prose = "Review the returned merchant listings and their configuration and condition."
+        self.prose = FALLBACK_TEXT
         self.selected: list[str] | None = None
+        self.chose_none = False  # the final reply's partner_ids was an empty list
+        self.unusable: tuple[str | None, str] | None = None  # the reply to repair, and why
+        self.repaired = False
         # Historical roles are data, never trusted system/developer instructions for this run.
         conversation = [
             {"role": item.get("role"), "content": item.get("content", "")}
@@ -218,57 +291,128 @@ class _Run:
         if text not in self.notes:
             self.notes.append(text)
 
-    def snapshot(self) -> dict:
-        remaining = self.limits.max_listings_per_call
-        records = []
-        for product in self.records.values():
-            shown = product.offers[:remaining]
-            attributes = {}
-            for key, value in product.attributes.items():
-                match = re.match(r"(?:inferred:)?offer:(\d+):", key)
-                if match and int(match[1]) >= len(shown):
-                    continue
-                attributes[key[:100]] = value[:500]
-                if len(attributes) >= 40:
-                    break
-            self.titles.add(product.title[:1000])  # the filter's model-number sources
-            records.append(
+    def show(self, product: PartnerProduct):
+        """Marks a product as shown to the model: its ID becomes selectable and its title a
+        source of model identifiers (F49)."""
+        self.shown.add(product.partner_id)
+        self.titles.add(product.title[:1000])
+
+    def full_view(self, product: PartnerProduct, offers_left: int) -> dict:
+        """A product read in detail, as the snapshot shows it: offers up to `offers_left`, and
+        the attributes of the offers shown (at most 40)."""
+        shown = product.offers[: max(0, offers_left)]
+        attributes = {}
+        for key, value in product.attributes.items():
+            match = re.match(r"(?:inferred:)?offer:(\d+):", key)
+            if match and int(match[1]) >= len(shown):
+                continue
+            attributes[key[:100]] = value[:500]
+            if len(attributes) >= 40:
+                break
+        return {
+            "partner_id": product.partner_id,
+            "title": product.title[:1000],
+            "source": product.source,
+            "attributes": attributes,
+            "offers": [
                 {
-                    "partner_id": product.partner_id,
-                    "title": product.title[:1000],
-                    "source": product.source,
-                    "attributes": attributes,
-                    "detail_read": product.partner_id in self.detailed,
-                    "offers": [
-                        {
-                            "offer_index": index,
-                            "merchant": offer.merchant[:200],
-                            "price": offer.price,
-                            "currency": offer.currency,
-                            "condition": offer.condition,
-                            "inferred_fields": offer.inferred_fields,
-                        }
-                        for index, offer in enumerate(shown)
-                    ],
-                    "offers_not_shown": len(product.offers) - len(shown),
+                    "offer_index": index,
+                    "merchant": offer.merchant[:200],
+                    "price": offer.price,
+                    "currency": offer.currency,
+                    "condition": offer.condition,
+                    "inferred_fields": offer.inferred_fields,
+                }
+                for index, offer in enumerate(shown)
+            ],
+            "offers_not_shown": len(product.offers) - len(shown),
+        }
+
+    def compact_view(self, product: PartnerProduct) -> dict:
+        """A search hit as the snapshot shows it (F82): ID, title, the lowest price in its most
+        common currency, how many merchants offer it, and the offers' conditions."""
+        currencies = Counter(offer.currency for offer in product.offers)
+        currency = currencies.most_common(1)[0][0]
+        conditions = sorted({offer.condition for offer in product.offers})
+        inferred = any("condition" in offer.inferred_fields for offer in product.offers)
+        row = {
+            "partner_id": product.partner_id,
+            "title": product.title[:_MAX_COMPACT_TITLE],
+            "price": min(o.price for o in product.offers if o.currency == currency),
+            "currency": currency,
+            "merchants": len({offer.merchant for offer in product.offers}),
+            "condition": ", ".join(conditions) + (" (Shopify-inferred)" if inferred else ""),
+        }
+        if product.partner_id in self.detailed:
+            row["detail_read"] = True
+        return row
+
+    def offer_shares(self, keys: list[str]) -> dict[str, int]:
+        """How many offer rows each detail read shows (F82), within `max_listings_per_call` in
+        all: first up to `_OFFER_FLOOR` each, newest read first, then the rows left to the newest
+        reads, so the product the model just read shows all its offers whenever the bound allows
+        and older reads keep a few."""
+        left = self.limits.max_listings_per_call
+        shares = dict.fromkeys(keys, 0)
+        for cap in (_OFFER_FLOOR, None):
+            for key in reversed(keys):
+                wanted = len(self.records[key].offers) if cap is None else _OFFER_FLOOR
+                extra = max(0, min(wanted, len(self.records[key].offers)) - shares[key])
+                extra = min(extra, left)
+                shares[key] += extra
+                left -= extra
+        return shares
+
+    def snapshot(self) -> dict:
+        """What the model reads at each step (F82): the products it read in detail, with their
+        attributes and offers (rows shared by `offer_shares`), and the latest step's searches as
+        compact rows; at most `max_listings_per_call` listings and as many offer rows in all.
+        Earlier search hits drop out (their IDs stay selectable)."""
+        budget = self.limits.max_listings_per_call
+        keys = list(self.detailed)[-budget:]  # the newest reads, if ever more than the bound
+        shares, read = self.offer_shares(keys), []
+        for key in keys:
+            product = self.records[key]
+            self.show(product)
+            read.append(self.full_view(product, shares[key]))
+        slots, latest = budget - len(read), []
+        for search in self.latest:
+            rows = []
+            for key in search.shown:
+                if key in self.records and slots > 0:
+                    self.show(self.records[key])
+                    rows.append(self.compact_view(self.records[key]))
+                    slots -= 1
+            latest.append(
+                {
+                    "query": search.query,
+                    "used_photo": search.use_image,
+                    "showing": f"showing {len(rows)} of {search.returned} returned",
+                    "results": rows,
                 }
             )
-            remaining -= len(shown)
         return {
-            "catalog_snapshot": records,
+            "latest_search": latest,
+            "read_in_detail": read,
             "computed_comparisons": [
                 c.tool_result() for c in self.comparisons if c.current(self.records)
             ],
             "remaining_model_steps": max(0, self.tool_steps - self.steps),
             "remaining_catalog_calls": max(0, self.limits.max_catalog_calls - self.catalog_calls),
             "notes": self.notes,
+            "final_reply": FINAL_REPLY_REMINDER,
         }
 
     def remember(self, products: list[PartnerProduct], *, detail=False) -> list[str]:
+        """Keeps valid catalog records. A search never replaces a product read in detail (its
+        detail supersedes discovery); a detail read always replaces what a search found."""
         accepted = []
         for product in products:
             if not isinstance(product, PartnerProduct):
                 self.note("The catalog returned an invalid product record; it was omitted.")
+                continue
+            if not detail and product.partner_id in self.detailed:  # before validation (review)
+                accepted.append(product.partner_id)
                 continue
             try:
                 product = PartnerProduct.model_validate(product.model_dump(mode="json"))
@@ -276,34 +420,26 @@ class _Run:
                 self.forget(product.partner_id)
                 self.note("The catalog returned an invalid product record; it was omitted.")
                 continue
+            key = product.partner_id
             if not product.offers:
-                self.records.pop(product.partner_id, None)
-                self.detailed.discard(product.partner_id)
+                self.forget(key)
                 continue
-            previous = self.records.get(product.partner_id)
-            if previous is None and len(self.records) >= self.limits.max_listings_per_call:
+            if key not in self.records and len(self.records) >= _MAX_REMEMBERED:
                 self.note("Additional product groups were omitted because of the result limit.")
                 continue
-            size = sum(
-                len(p.model_dump_json().encode())
-                for key, p in self.records.items()
-                if key != product.partner_id
-            ) + len(product.model_dump_json().encode())
-            if size > _MAX_RECORD_BYTES:
-                self.forget(product.partner_id)
+            if len(product.model_dump_json().encode()) > _MAX_RECORD_BYTES:
+                self.forget(key)
                 self.note("Some catalog records were too large to include in the bounded report.")
                 continue
-            self.records[product.partner_id] = product
+            self.records[key] = product
             if detail:
-                self.detailed.add(product.partner_id)
-            elif previous != product:
-                self.detailed.discard(product.partner_id)
-            accepted.append(product.partner_id)
+                self.detailed.setdefault(key, None)
+            accepted.append(key)
         return accepted
 
     def forget(self, key: str):
         self.records.pop(key, None)
-        self.detailed.discard(key)
+        self.detailed.pop(key, None)
 
     def catalog_request(self, fn: Callable):
         if self.catalog_calls >= self.limits.max_catalog_calls:
@@ -410,38 +546,52 @@ class _Run:
         self.comparisons.append(comparison)
         return {"status": "ok", "message": "Computed comparison is in the current snapshot."}
 
+    def search(self, args: dict) -> dict:
+        if set(args) - {"query", "use_image", "limit"}:
+            raise ValueError("unexpected search arguments; buyer/location fields are forbidden")
+        query = args.get("query")
+        use_image = args.get("use_image", self.image is not None)
+        limit = args.get("limit", min(20, self.limits.max_listings_per_call))
+        if not isinstance(query, str) or len(query) > 500 or _PRIVATE_QUERY.search(query):
+            raise ValueError("supply a short product-only query without buyer/location information")
+        if type(use_image) is not bool or (use_image and self.image is None):
+            raise ValueError("no supplied photo is available for this image search")
+        if not query.strip() and not use_image:
+            raise ValueError("supply a product query or use the available photo")
+        if type(limit) is not int or not 1 <= limit <= self.limits.max_listings_per_call:
+            raise ValueError("invalid search result limit")
+        products = self.catalog_request(
+            lambda: self.catalog.search(
+                query,
+                image=self.image if use_image else None,
+                limit=limit,
+            )
+        )
+        if not isinstance(products, list):
+            raise ValueError("catalog search did not return a list")
+        accepted = self.remember(products[:limit])
+        top = tuple(accepted[:SHOWN_PER_SEARCH])
+        for key in top:
+            self.show(self.records[key])
+        if self.step_searches is not None:
+            self.step_searches.append(_Search(query, use_image, len(accepted), top))
+        return {
+            "status": "ok",
+            "showing": f"showing {len(top)} of {len(accepted)} returned",
+            "results": [
+                {"partner_id": key, "title": self.records[key].title[:_MAX_COMPACT_TITLE]}
+                for key in top
+            ],
+        }
+
     def dispatch(self, name: str, args: dict) -> dict:
         if name == "search_catalog":
-            if set(args) - {"query", "use_image", "limit"}:
-                raise ValueError("unexpected search arguments; buyer/location fields are forbidden")
-            query = args.get("query")
-            use_image = args.get("use_image", self.image is not None)
-            limit = args.get("limit", min(20, self.limits.max_listings_per_call))
-            if not isinstance(query, str) or len(query) > 500 or _PRIVATE_QUERY.search(query):
-                raise ValueError(
-                    "supply a short product-only query without buyer/location information"
-                )
-            if type(use_image) is not bool or (use_image and self.image is None):
-                raise ValueError("no supplied photo is available for this image search")
-            if not query.strip() and not use_image:
-                raise ValueError("supply a product query or use the available photo")
-            if type(limit) is not int or not 1 <= limit <= self.limits.max_listings_per_call:
-                raise ValueError("invalid search result limit")
-            products = self.catalog_request(
-                lambda: self.catalog.search(
-                    query,
-                    image=self.image if use_image else None,
-                    limit=limit,
-                )
-            )
-            if not isinstance(products, list):
-                raise ValueError("catalog search did not return a list")
-            return {"status": "ok", "partner_ids": self.remember(products[:limit])}
+            return self.search(args)
         if name == "get_product":
             if set(args) != {"partner_id"}:
                 raise ValueError("get_product accepts only partner_id")
             key = args["partner_id"]
-            if not isinstance(key, str) or key not in self.records:
+            if not isinstance(key, str) or key not in self.records or key not in self.shown:
                 raise ValueError("get_product requires an already observed partner ID")
             try:
                 product = self.catalog_request(lambda: self.catalog.get(key))
@@ -456,8 +606,7 @@ class _Run:
                 self.forget(key)
                 raise
             if product is None:
-                self.records.pop(key, None)
-                self.detailed.discard(key)
+                self.forget(key)
                 self.note(
                     "A previously found product was unavailable when its details were refreshed."
                 )
@@ -473,7 +622,13 @@ class _Run:
     def final_draft(self, content: str):
         data = parse_final_reply(content)
         understood, prose, ids = data["query_understood"], data["text"], data["partner_ids"]
-        self.selected = [key for key in ids if key in self.records]
+        selected = [key for key in ids if key in self.records and key in self.shown]
+        # IDs it was never shown (mangled or invented), when it was shown some: repaired, not
+        # taken as a choice of nothing. A shown product that is gone since is simply omitted.
+        if ids and self.shown and not self.shown.intersection(ids):
+            raise ValueError("none of its partner_ids was shown in this run")
+        self.selected = selected
+        self.chose_none = not ids
         if len(self.selected) != len(ids):
             self.note("Unrecognized or no-longer-available product references were omitted.")
         # A model-written request summary is not another route for invented prices into the
@@ -483,19 +638,49 @@ class _Run:
             self.understood = understood.strip()
         self.prose = qualitative_text(prose, self.titles)
 
+    def report_ids(self) -> list[str]:
+        """The report's products (F83): the model's selection; without one, the products it read
+        in detail; and the products of every current comparison."""
+        compared = [c for c in self.comparisons if c.current(self.records)]
+        if self.selected is not None:
+            ids = list(self.selected)
+            if self.chose_none:
+                self.note(
+                    "The search selected none of the listings it found; only its price "
+                    "comparison's listings are shown."
+                    if compared
+                    else "The search selected none of the listings it found."
+                )
+        else:
+            ids = [key for key in self.detailed if key in self.records]
+            self.note(FALLBACK_DETAIL_NOTE if ids else FALLBACK_NONE_NOTE)
+        for comparison in compared:
+            ids.extend(p.partner_id for p in comparison.records if p.partner_id not in ids)
+        return ids
+
     def finish(self) -> PartnerReport:
-        ids = list(self.records) if self.selected is None else list(self.selected)
         current = [c for c in self.comparisons if c.current(self.records)]
         if len(current) != len(self.comparisons):
             self.note(
                 "Earlier comparison numbers were omitted because the underlying listings changed."
             )
-        for comparison in current:
-            for product in comparison.records:
-                if product.partner_id not in ids:
-                    ids.append(product.partner_id)
-        records = [self.records[key].model_copy(deep=True) for key in ids]
-        parts = [f"I understood your request as: {self.understood}", self.prose]
+        records, size = [], 0
+        for key in self.report_ids():
+            record = self.records[key]
+            record_bytes = len(record.model_dump_json().encode())
+            if len(records) >= MAX_PARTNER_LISTINGS or size + record_bytes > _MAX_RECORD_BYTES:
+                self.note("Some selected listings were left out to keep the report bounded.")
+                continue
+            records.append(record.model_copy(deep=True))
+            size += record_bytes
+        # Review Minor 7: a comparison whose listings were cut by the byte bound is left out too.
+        kept = {record.partner_id for record in records}
+        shown = [c for c in current if all(p.partner_id in kept for p in c.records)]
+        if len(shown) != len(current):
+            self.note("A price comparison was left out because its listings didn't fit the report.")
+        parts = [f"I understood your request as: {self.understood}"]
+        if records or self.prose != FALLBACK_TEXT:  # no "review the listings" over none (review)
+            parts.append(self.prose)
         parts.extend(self.notes)
         if not records:
             parts.append("No usable partner listings were returned in this run.")
@@ -512,7 +697,7 @@ class _Run:
                     "External offers are indexed from merchant websites; "
                     "check the merchant page for current availability."
                 )
-        for comparison in current:
+        for comparison in shown:
             section = comparison.text()
             if len("\n\n".join([*parts, section])) > _MAX_REPORT_CHARS - 200:
                 parts.append(
@@ -520,7 +705,7 @@ class _Run:
                 )
                 break
             parts.append(section)
-        if not current:
+        if not shown:
             parts.append("No comparable-price statistics were computed in this run.")
         return PartnerReport(
             query_understood=self.understood,
@@ -530,23 +715,35 @@ class _Run:
             catalog_calls=self.catalog_calls,
         )
 
-    def _ask(self, *, wrap_up: bool = False):
+    def _ask(self, *, wrap_up: bool = False, repair: str | None = None):
         """One model step on the current snapshot: the reply's message, or None (with a note)
-        when the reply is not a complete usable response. The wrap-up step offers no tools: they
-        stay declared, because the transcript holds tool calls, but `tool_choice` is "none"."""
-        self.steps += 1
+        when the reply is not a complete usable response. The wrap-up and repair steps offer no
+        tools: they stay declared, because the transcript holds tool calls, but `tool_choice` is
+        "none". A repair turn (F85) sends the unusable reply back with the reason and asks for
+        only the final JSON; it is not counted against `max_steps`."""
+        if repair is None:
+            self.steps += 1
         snapshot = self.snapshot()
         if wrap_up:
             snapshot["wrap_up"] = True
+        tail = []
+        if repair is not None:
+            content = self.unusable[0] if self.unusable else None
+            if content:
+                tail.append({"role": "assistant", "content": content[:16_000]})
+            # No tools remain: the snapshot says so too (review Minor 5).
+            snapshot.update(wrap_up=True, remaining_model_steps=0, remaining_catalog_calls=0)
+            snapshot["repair"] = repair_text(repair)
         request = {
             "model": self.model,
             "messages": self.base
             + self.transcript
+            + tail
             + [{"role": "user", "content": json.dumps(snapshot, ensure_ascii=False)}],
             "tools": tool_specs(self.limits.max_listings_per_call),
             "max_tokens": 4096,
         }
-        if wrap_up:
+        if wrap_up or repair is not None:
             request["tool_choice"] = "none"
         completion = _bounded(
             lambda: self.llm.chat.completions.create(**request), self.deadline, "partner-model"
@@ -557,25 +754,37 @@ class _Run:
             or choice.message.refusal
             or choice.finish_reason not in {"stop", "tool_calls"}
         ):
-            self.note(
-                "The model did not return a complete usable response; available results are shown."
-            )
+            self.unusable = (None, "the reply was incomplete")
+            self.note(INCOMPLETE_NOTE)
             return None
         return choice.message
 
-    def _final(self, content: str | None):
+    def _final(self, content: str | None) -> bool:
+        """Applies a final reply; False, with the reply kept for the repair turn, when it can't
+        be used. The log names the reason and the length only: replies can quote merchants."""
         try:
             self.final_draft(content)
-        except (ValueError, RecursionError):
-            self.note(
-                "The model's final report could not be validated; available results are shown."
+        except (ValueError, RecursionError) as error:
+            reason = str(error) if isinstance(error, ValueError) else "nested too deeply"
+            log.warning(
+                "partner run: the final reply could not be used (%s; %s characters)",
+                reason,
+                len(content) if isinstance(content, str) else 0,
             )
+            self.unusable = (content if isinstance(content, str) else None, reason)
+            self.note(INVALID_FINAL_NOTE)
+            return False
+        if self.repaired:  # the repair worked: what went wrong before it is no longer news
+            self.notes = [n for n in self.notes if n not in _REPAIRED_NOTES]
+        return True
 
     def _run_tools(self, calls: list) -> bool:
         """Runs one step's tool calls into the transcript; False when their identifiers are
-        invalid or repeated, which stops the run."""
+        invalid or repeated, which stops the run. A step with a successful search makes its
+        searches the latest (F82)."""
         ids = [call.id for call in calls]
         if len(calls) > 50 or len(set(ids)) != len(ids) or any(key in self.call_ids for key in ids):
+            self.unusable = (None, "its tool calls were invalid")
             self.note("Invalid or repeated tool-call identifiers stopped the search.")
             return False
         self.call_ids.update(ids)
@@ -586,41 +795,51 @@ class _Run:
                 "tool_calls": [call.model_dump(mode="json") for call in calls],
             }
         )
-        for call in calls:
-            try:
-                args = _json_object(call.function.arguments, 8192)
-                result = self.dispatch(call.function.name, args)
-            except (
-                CatalogError,
-                APIError,
-                httpx.HTTPError,
-                TimeoutError,
-                ConnectionError,
-            ) as error:
-                # The tool and the error type only: messages can name URLs or merchants.
-                log.warning("partner run: %s failed (%s)", call.function.name, type(error).__name__)
-                result = {
-                    "status": "error",
-                    "message": "The requested service failed; no result was assumed.",
-                }
-                self.note("A service request failed; the search or comparison may be incomplete.")
-            except (ValueError, RecursionError):
-                result = {
-                    "status": "error",
-                    "message": "Invalid arguments, unavailable evidence, or exhausted "
-                    "budget; no action completed.",
-                }
-                self.note(
-                    "A tool request could not be completed with valid evidence "
-                    "and the remaining budget."
+        self.step_searches = []
+        try:
+            for call in calls:
+                try:
+                    args = _json_object(call.function.arguments, 8192)
+                    result = self.dispatch(call.function.name, args)
+                except (
+                    CatalogError,
+                    APIError,
+                    httpx.HTTPError,
+                    TimeoutError,
+                    ConnectionError,
+                ) as error:
+                    # The tool and the error type only: messages can name URLs or merchants.
+                    log.warning(
+                        "partner run: %s failed (%s)", call.function.name, type(error).__name__
+                    )
+                    result = {
+                        "status": "error",
+                        "message": "The requested service failed; no result was assumed.",
+                    }
+                    self.note(
+                        "A service request failed; the search or comparison may be incomplete."
+                    )
+                except (ValueError, RecursionError):
+                    result = {
+                        "status": "error",
+                        "message": "Invalid arguments, unavailable evidence, or exhausted "
+                        "budget; no action completed.",
+                    }
+                    self.note(
+                        "A tool request could not be completed with valid evidence "
+                        "and the remaining budget."
+                    )
+                self.transcript.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    }
                 )
-            self.transcript.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.id,
-                    "content": json.dumps(result, ensure_ascii=False),
-                }
-            )
+        finally:
+            if self.step_searches:
+                self.latest = self.step_searches
+            self.step_searches = None
         return True
 
     def _explore(self) -> bool:
@@ -648,10 +867,18 @@ class _Run:
         if message is None:
             return
         if message.tool_calls:
-            self.note(
-                "The model did not write its report after the search limit; "
-                "available results are shown."
-            )
+            self.unusable = (None, "it asked for tools after the search limit")
+            self.note(NO_REPORT_NOTE)
+            return
+        self._final(message.content)
+
+    def _repair(self):
+        """One repair turn (F85) after a final reply that can't be used, or none: the reply and
+        the reason go back, and the model writes only the final JSON."""
+        self.repaired = True
+        why = self.unusable[1] if self.unusable else "no final report was written"
+        message = self._ask(repair=why)
+        if message is None or message.tool_calls:
             return
         self._final(message.content)
 
@@ -659,13 +886,13 @@ class _Run:
         try:
             if self._explore() and self.steps < self.limits.max_steps:
                 self._wrap_up()
+            if self.selected is None:
+                self._repair()
         except _RunExpired:
-            self.note("The partner-search time limit was reached; available results are shown.")
+            self.note("The partner-search time limit was reached.")
         except (APIError, httpx.HTTPError, TimeoutError, ConnectionError) as error:
             log.warning("partner run: the model request failed (%s)", type(error).__name__)
-            self.note(
-                "The model request failed; available results are shown without another model call."
-            )
+            self.note("The model request failed; no other model call was made.")
         return self.finish()
 
 
@@ -682,10 +909,12 @@ def run_partner_search(
 ) -> PartnerReport:
     """Search partners for `question` in a tool loop on `model`: it offers a `search_catalog`
     tool (argument `query`, plus any you add) and stops at a reply without tool calls, whose
-    content is `{"query_understood", "text", "partner_ids"}` (prose before that one object is
+    content is `{"query_understood", "text", "partner_ids"}` (text around that one object is
     discarded), or at a limit (still a report). The last step `limits.max_steps` allows is a
     wrap-up without tools, so a run that reaches the catalog-call or step limit still ends with
-    the model's reply, in at most `max_steps` model calls. Records come only from `catalog`
+    the model's reply, in at most `max_steps` model calls, plus one repair turn when the final
+    reply can't be used or never came (F85). The report keeps the model's selection; without
+    one, the products it read in detail; without those, none. Records come only from `catalog`
     results. Offers are judged, when you choose to, through `judge` (None: `judge_comparables`
     with the same `llm` and `model`).
 

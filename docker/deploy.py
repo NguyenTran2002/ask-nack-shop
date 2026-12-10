@@ -122,7 +122,7 @@ CLOUDBUILD = "docker/cloudbuild.yaml"
 # Scale to zero, and one instance at most, so the in-memory rate limiter is exact (F33).
 SCALING = ("--min-instances=0", "--max-instances=1")
 RESOURCES = {
-    # A turn streams for up to 180 s of agent time (turn_timeout_s), plus a forced final answer
+    # A turn streams for up to 240 s of agent time (turn_timeout_s), plus a forced final answer
     # and a repair round that may run past it; a partner press adds its search before the
     # follow-up. The API ends every turn itself: Cloud Run's 600 s is only a backstop.
     "api": ("--memory=1Gi", "--cpu=1", "--cpu-boost", "--timeout=600"),

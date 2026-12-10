@@ -88,7 +88,9 @@ class Settings(BaseSettings):
     # Agent limits
     max_steps: int = Field(default=20, ge=1)
     tool_timeout_s: float = 15.0
-    turn_timeout_s: float = 180.0
+    # 240 s (F86, was 180): a chat turn whose `ask_partners` runs the partner search's full bound
+    # (`partner_timeout_s`, 165 s) still has time for its other steps and its answer.
+    turn_timeout_s: float = 240.0
     # The partner follow-up's step cap (ge=1: a cap of 0 ends the turn without an answer)
     followup_max_steps: int = Field(default=6, ge=1)
     answer_repairs: int = Field(default=1, ge=0)

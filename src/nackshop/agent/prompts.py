@@ -589,7 +589,10 @@ The shopper pressed Checkout: fill their cart from this conversation, in these s
 empty). You don't need cart_view.
 2. Decide what the shopper chose or clearly favoured: products they picked, said they wanted or \
 asked to buy, partner products included. When the conversation settled on one product for a need \
-and the shopper didn't turn it down, that one counts as chosen. Leave out anything they rejected, \
+and the shopper didn't turn it down, that one counts as chosen. Only the shopper's own words \
+change that: the product the store's answer recommended stays chosen unless they picked another, \
+and a partner offer of the same item in another pack, mentioned after a partner search, is not \
+their choice. Leave out anything they rejected, \
 anything they moved on from for another product for the same need, and options you listed that \
 they didn't pick. If nothing is clearly chosen, don't guess: add nothing, and ask which products \
 they'd like in the cart.
@@ -601,7 +604,8 @@ don't fetch the product first. If the cart holds something the shopper has since
 want, take it out with cart_remove in the same step.
 4. Reply in one or two short sentences: what went into the cart, anything a cart tool refused and \
 why, the total exactly as your last cart tool result gives it, and a short invitation to change \
-anything (wanted here, unlike the stock offers of help your voice leaves out). If the cart already \
+anything that names no other product (wanted here, unlike the stock offers of help your voice \
+leaves out). If the cart already \
 held everything they chose, say so, with the total listed above. Don't \
 list every line: the shopper can see the cart."""
 

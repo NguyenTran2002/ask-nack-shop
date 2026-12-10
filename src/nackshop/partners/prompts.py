@@ -16,7 +16,18 @@ step, which offers no tools.
 shopper's question repeated (the lead, December 9: a real run echoed the whole question). The code
 still accepts any phrase the filter keeps, the whole question included; a phrase with a digit or
 number word the filter refuses falls back to the shopper's question, so the prompt asks for none
-but a model identifier copied from a title."""
+but a model identifier copied from a title.
+
+F82, F83 and F85 (December 10): the model reads compact search results and a snapshot of only the
+latest searches and the products it read in detail, with a generous budget, so the prompt tells it
+how that view works and asks it to read promising listings and select only those that fit. Every
+snapshot ends with `FINAL_REPLY_REMINDER`, and the schema puts `partner_ids` first, because the
+failure seen in a replay of a bad run's last step and again in a live run was a final reply without
+`partner_ids` (the model's reasoning was busy with the text's number rules); a reply that still
+can't be used gets one repair turn (`repair_text`)."""
+
+# How many hits of each search the model is shown (F82); the run remembers the rest.
+SHOWN_PER_SEARCH = 10
 
 PARTNER_PROMPT = """You are NACK's partner-search subagent. Search for the shopper's product
 using the supplied conversation and question. The caller has already authorized partner search.
@@ -48,17 +59,29 @@ pool original currencies, calculate statistics yourself, or substitute accessori
 to increase a sample. A comparison is relative to the chosen target, not proof it satisfies the
 shopper's needs. Original merchant amounts/currencies remain in the records.
 
-The latest catalog_snapshot is the current evidence. Older tool messages are receipts, not
-additional listings; changed or missing detail results supersede discovery. Offers omitted
-from the bounded snapshot must not be assumed to have the same price/configuration. Tool
-errors and limits are not successful empty searches. Respect the remaining budgets shown.
+Each search's result names its top hits (ID and title) and says how many came back. Each step
+ends with a snapshot: latest_search holds your latest step's searches as compact rows (ID,
+title, the lowest price in one currency, merchant count, condition), and read_in_detail holds
+every product you read with get_product, with its attributes and offers; it is the current
+evidence, and detail supersedes discovery. Offer rows are capped per snapshot: your newest reads
+show the most, and offers_not_shown counts the rest. Hits from earlier searches leave the
+snapshot, but their IDs stay valid. A compact row is not detail: read a listing with
+get_product before you rely on its configuration, sellers or condition. Offers omitted from the
+bounded snapshot must not be assumed to have the same price/configuration. Tool errors and
+limits are not successful empty searches. Respect the remaining budgets shown. The budget is
+generous: read every promising listing in detail, and when a search comes back noisy, search
+again with other words.
 A snapshot with "wrap_up": true means no tools remain: reply with only the final JSON object,
 from the evidence shown.
 
-When ready, end with no tool calls and only this JSON object:
-{"query_understood": "a short phrase: the product and its key constraints",
- "text": "short qualitative summary", "partner_ids": ["observed ID"]}.
-Select only IDs in the current snapshot. query_understood is a short phrase naming the product
+Select only listings that fit the shopper's need, preferably ones you read in detail; leave out
+unrelated hits, accessories and other products a search returned. When ready, end with no tool
+calls and only this JSON object, with all three keys (partner_ids is an empty list when nothing
+fits) and nothing after it:
+{"partner_ids": ["observed ID"],
+ "query_understood": "a short phrase: the product and its key constraints",
+ "text": "short qualitative summary"}.
+Select only IDs shown in this run. query_understood is a short phrase naming the product
 and its key constraints (brand, model, type, configuration, colour, condition), as in
 "Dr. Brown's narrow-neck bottle nipples, new"; never the shopper's question repeated. It follows
 the text's rules on numbers below, so leave out digits and number words except a model
@@ -77,11 +100,34 @@ appropriate. If no result was obtained, say so without claiming the catalog has 
 """
 
 
+# The last entry of every snapshot (F83): the final reply's shape, close to where the model writes
+# it.
+FINAL_REPLY_REMINDER = (
+    "When you finish, reply with no tool calls and only the JSON object "
+    '{"partner_ids": [...], "query_understood": ..., "text": ...}: all three keys, partner_ids '
+    "first, nothing before or after it."
+)
+
+
+def repair_text(why: str) -> str:
+    """The repair turn's request (F85): why the last reply couldn't be used (code's own words,
+    never the reply's), and the final JSON alone."""
+    return (
+        f"Your last reply could not be used as the final report ({why}). No tools remain. Reply "
+        "now with only the final JSON object, all three keys: "
+        '{"partner_ids": [the IDs shown in this run that fit the shopper\'s need], '
+        '"query_understood": ..., "text": ...}. Nothing before or after it.'
+    )
+
+
 def tool_specs(max_listings: int) -> list[dict]:
     definitions = [
         (
             "search_catalog",
-            "Search one page using a product-only query and optionally the supplied photo.",
+            "Search one page using a product-only query and optionally the supplied photo. "
+            f"Shows the top {SHOWN_PER_SEARCH} hits in the catalog's order and how many came "
+            f"back; limit is how many to fetch, but only the top {SHOWN_PER_SEARCH} can be read "
+            "or selected.",
             {
                 "query": {"type": "string"},
                 "use_image": {"type": "boolean"},

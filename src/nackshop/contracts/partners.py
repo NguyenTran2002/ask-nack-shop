@@ -42,14 +42,15 @@ class PartnerProduct(BaseModel):
 
 
 class PartnerLimits(BaseModel):
-    """Caps on one partner-subagent run."""
+    """Caps on one partner-subagent run (F42; raised by F84 from 6 steps, 8 catalog calls and
+    60 s, which real runs hit, to room sized from measured runs with headroom)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    max_steps: int = Field(default=6, ge=1)
-    max_catalog_calls: int = Field(default=8, ge=1)
+    max_steps: int = Field(default=16, ge=1)
+    max_catalog_calls: int = Field(default=30, ge=1)
     max_listings_per_call: int = Field(default=50, ge=1, le=MAX_PARTNER_LISTINGS)
-    timeout_s: float = Field(default=60, gt=0, allow_inf_nan=False)
+    timeout_s: float = Field(default=150, gt=0, allow_inf_nan=False)
 
 
 class PartnerReport(BaseModel):

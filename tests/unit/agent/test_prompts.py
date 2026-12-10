@@ -248,6 +248,15 @@ def test_checkout_counts_the_one_product_the_conversation_settled_on():
     assert "that one counts as chosen" in CHECKOUT_NOTE
     assert "options you listed that they didn't pick" in CHECKOUT_NOTE
     assert "If nothing is clearly chosen, don't guess" in CHECKOUT_NOTE
+    # F87 (the lead): a partner follow-up offering the same item in another pack is no choice.
+    assert (
+        "Only the shopper's own words change that: the product the store's answer recommended "
+        "stays chosen unless they picked another, and a partner offer of the same item in another "
+        "pack, mentioned after a partner search, is not their choice." in CHECKOUT_NOTE
+    )
+    # The lead (December 10): an invitation naming another product failed the uncited check, and
+    # its repair rewrote the reply as the partner comparison again.
+    assert "a short invitation to change anything that names no other product" in CHECKOUT_NOTE
 
 
 def test_the_checkout_note_never_mentions_partner_reports():
