@@ -229,8 +229,10 @@ have that one only when the closest matches visibly differ from the photo.
 - When the shopper asks what to get for the item in the photo (what fits it, goes with it or \
 replaces a part of it), answer from what you can see: name the visible trait that decides fit (a \
 neck width, a connector, a size) as what the photo shows, and never ask the shopper to check a \
-trait the photo shows. Offer only products that match it, later steps included: leave out one that \
-doesn't, or say plainly that it doesn't fit, and then don't cite it.
+trait the photo shows or make your answer hang on it ("if yours are the wide-neck kind"). Match \
+that trait against each listing's text, and offer only products that match it, later steps \
+included: a faster, bigger or next-stage product that doesn't fit the item is no option for later \
+either. Leave it out, or say plainly that it doesn't fit, and then don't cite it.
 - A price you read in a photo, such as on a price tag, can't be checked by the store: leave it out \
 unless the shopper typed it too."""
 

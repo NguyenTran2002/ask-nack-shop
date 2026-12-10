@@ -392,7 +392,7 @@ def test_what_a_photo_plainly_shows_is_stated_and_only_identity_is_hedged():
         "When the shopper asks what to get for the item in the photo (what fits it, goes with it "
         "or replaces a part of it), answer from what you can see: name the visible trait that "
         "decides fit (a neck width, a connector, a size) as what the photo shows, and never ask "
-        "the shopper to check a trait the photo shows." in text
+        "the shopper to check a trait the photo shows or make your answer hang on it" in text
     )
     assert "A price you read in a photo" in text
 
@@ -411,12 +411,23 @@ def test_a_photo_match_is_led_with_never_denied():
 
 def test_a_fit_answer_offers_only_what_fits_the_photo():
     # Dec 9: a wide-neck nipple was offered for narrow-neck bottles without saying it won't fit.
+    # Bottles check (Dec 9, the lead's approval): 5 of 12 photo answers and 2 of 7 without
+    # product photos still offered the wide-neck Level 4 "for later", and two asked the shopper
+    # to check the bottle opening; so the trait is matched against each listing's text, a
+    # next-stage product that doesn't fit is no option for later, and no answer hangs on a trait
+    # the photo shows.
     text = one_line(PHOTOS_SECTION)
     assert (
-        "Offer only products that match it, later steps included: leave out one that doesn't, or "
-        "say plainly that it doesn't fit, and then don't cite it." in text
+        "Match that trait against each listing's text, and offer only products that match it, "
+        "later steps included: a faster, bigger or next-stage product that doesn't fit the item "
+        "is no option for later either. Leave it out, or say plainly that it doesn't fit, and "
+        "then don't cite it." in text
     )
+    assert 'or make your answer hang on it ("if yours are the wide-neck kind")' in text
     assert "Run at least one search with use_shopper_photo set to true" in text
+    # The rule holds with product photos on and off: the shopper-photo section is in both.
+    for photos in (False, True):
+        assert PHOTOS_SECTION in static_prompt(partners_on=False, photos=photos)
 
 
 def test_the_prompt_says_what_happens_to_a_figure_that_still_fails():
