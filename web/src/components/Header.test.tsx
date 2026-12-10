@@ -12,7 +12,7 @@ describe("Header", () => {
     expect(mark.className).toBe("wordmark");
     expect(mark.closest("a")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByText("Let it flow").className).toBe("tagline");
+    expect(screen.getByText("The store where you simply ask").className).toBe("tagline");
   });
 
   test("the header is inert while the stage hides it", () => {

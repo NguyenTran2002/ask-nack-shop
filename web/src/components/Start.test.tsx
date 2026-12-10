@@ -12,7 +12,7 @@ describe("Start", () => {
   test("the start page shows the wordmark, tagline, hint and three example slips", () => {
     render(<Start examples={EXAMPLES} onExample={vi.fn()} />);
     expect(screen.getByRole("heading", { level: 1, name: "Flow" })).toBeTruthy();
-    expect(screen.getByText("Let it flow")).toBeTruthy();
+    expect(screen.getByText("The store where you simply ask")).toBeTruthy();
     expect(screen.getByText("Ask NACK about anything we sell. A photo works too.")).toBeTruthy();
     expect(slips().map((b) => b.textContent)).toEqual([
       "Do you carry this?",

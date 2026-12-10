@@ -1,6 +1,6 @@
 # Flow
 
-*Let it flow.*
+*The store where you simply ask.*
 
 NACK is the customer-support assistant of Flow, a fictional online store. Shoppers ask about products by
 text or by photo, and NACK answers from the store's catalog: the course's Amazon Product Dataset
