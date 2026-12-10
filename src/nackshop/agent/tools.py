@@ -27,6 +27,23 @@ run concurrently, each with its own timeout counted from when it starts, inside 
 fits the job's timeout. A store tool that can't run right now (`RetrievalUnavailable`: a catalog
 that isn't live, or no answer from the embedding service) returns its message as the error.
 
+**An empty filtered search is widened once** (`_widen`). When a `search` with filters (category,
+price, colors, age or rating; `catalogs` never counts and never changes) finds nothing, the same
+search runs again without each single filter, in parallel and with the same query vectors (no new
+embedding: `nackshop.agent.atlas.ReusedQueryEmbeddings`), and the first non-empty result in
+`WIDEN_ORDER` wins: the weakest filter goes first, the category last. Only when every single drop
+is empty are pairs tried, by the same rule. The whole widening has its own bound
+(`WIDEN_TIMEOUT_S`, inside the search's timeout). A try that fails or runs past it brings no hits
+and makes "nothing matched" unprovable: the result then says nothing about the wider search (an
+error never shows absence, F44), and the preference order holds only among tries that finished.
+Any other failure while widening leaves the shopper's own empty result as it is.
+The model reads both results: its own empty `hits` and a `widened` block naming the filters dropped,
+whose hits carry the usual fields, and the step's summary says the store searched again ("Searched
+again without the age filter: 3 products found"). Those hits are citable, carry cards and get
+thumbnails like any search hit. When every try is empty too, the result says so. Every hit,
+widened or not, carries its listing's `age`, or "not stated" (an age filter keeps products whose
+listing states no age, F23), so the model never guesses whether a listing states one.
+
 The cart tools (`cart_add`, `cart_remove`, `cart_view`) run in two phases. `cart_add` first looks
 its product up like any other job (`resolve_card`: a signed partner report in the state, else the
 catalogs). Then, once every job is done, the cart calls are applied in call order to a running
@@ -36,7 +53,9 @@ model to pass on) and `state_full` (the signed state would pass `max_state_bytes
 cart call makes every product in the resulting cart citable: the cart is verified state.
 """
 
+import contextvars
 import copy
+import itertools
 import json
 import logging
 import threading
@@ -56,7 +75,7 @@ from nackshop.agent.arithmetic import (
     calculate,
     convert_units,
 )
-from nackshop.agent.atlas import RetrievalUnavailable, tool_scope
+from nackshop.agent.atlas import RetrievalUnavailable, scope_deadline, tool_scope
 from nackshop.agent.cards import card_from_hit, card_from_partner, card_from_record
 from nackshop.agent.cart import (
     CART_AFTER_PARTNERS,
@@ -78,7 +97,7 @@ from nackshop.contracts.colors import COLOR_PROVENANCE
 from nackshop.contracts.partners import PartnerLimits, SignedPartnerReport
 from nackshop.contracts.pricing import PriceStatsRequest
 from nackshop.contracts.products import Catalog, ProductRecord
-from nackshop.contracts.retrieval import FacetRequest, Hit, SearchRequest
+from nackshop.contracts.retrieval import FacetRequest, Hit, SearchFilters, SearchRequest
 from nackshop.contracts.tools import (
     AskPartnersInput,
     CalculateInput,
@@ -131,9 +150,13 @@ SEARCH_DESCRIPTION = (
     "project-2020 search or facets call in an earlier step of this turn. Set use_shopper_photo "
     "to true to search by the photo the shopper attached this turn (you never send image data). "
     "Optional filters narrow by category path, price, color, age in months and minimum rating; "
-    "sort orders the hits. Returns {catalogs, hits}: each hit has product_id, catalog, title, "
-    "price ({low, high, raw}, or null), category, color ({primary, secondary, note}, or null; "
-    "judged by a model from the photo), rating and rating_count."
+    "sort orders the hits. A price, color or rating filter drops products that lack the field; "
+    "an age filter keeps products whose listing states no age. Returns {catalogs, hits}: each "
+    "hit has product_id, catalog, title, price ({low, high, raw}, or null), category, color "
+    "({primary, secondary, note}, or null; judged by a model from the photo), rating, "
+    'rating_count and age ({min_months, max_months, raw}, or "not stated"). When filters leave '
+    "no hits, the store searches again without as few of them as it can and adds widened: "
+    "{dropped, note, hits}, hits that don't meet the dropped filters."
 )
 FACETS_DESCRIPTION = (
     "Count what the store carries: the values of one field (category, color, brand or "
@@ -442,7 +465,13 @@ def _timed_out(name: str) -> ToolOutcome:
 # --- running each tool (on a worker thread) ----------------------------------------------------
 
 
+# A hit's `age` when its listing states none (an age filter keeps such a product, F23).
+AGE_NOT_STATED = "not stated"
+
+
 def _hit(hit: Hit) -> dict[str, Any]:
+    """A search hit as the model reads it. Its `age` is always there, the listing's or
+    `AGE_NOT_STATED`, so the model never has to guess whether a listing states one."""
     price = hit.price
     return {
         "product_id": hit.product_id,
@@ -461,6 +490,7 @@ def _hit(hit: Hit) -> dict[str, Any]:
         },
         "rating": hit.rating,
         "rating_count": hit.rating_count,
+        "age": AGE_NOT_STATED if hit.age is None else hit.age.model_dump(mode="json"),
     }
 
 
@@ -481,14 +511,216 @@ def _record(record: ProductRecord, text_chars: int) -> dict[str, Any]:
 def _search(ctx: TurnContext, request: SearchRequest) -> ToolOutcome:
     hits = ctx.services.retriever.search(request)
     catalogs = list(request.filters.catalogs)
+    body: dict[str, Any] = {"catalogs": catalogs, "hits": [_hit(hit) for hit in hits]}
+    summary = _counted(len(hits), "product")
+    widened = None
+    if not hits:
+        try:
+            widened = _widen(ctx, request)
+        except Exception:  # widening never turns a valid empty result into a failed search
+            log.exception("search: widening failed; the empty result stands")
+    if widened is not None and widened.hits:
+        hits = widened.hits
+        body["widened"] = {
+            "dropped": [  # the fields as the call set them
+                field_name
+                for name in widened.dropped
+                for field_name in WIDEN_FIELDS[name]
+                if _is_set(request.filters, field_name)
+            ],
+            "note": _widened_note(widened.dropped),
+            "hits": [_hit(hit) for hit in hits],
+        }
+        summary = f"Searched again without the {_filter_words(widened.dropped)}: " + _counted(
+            len(hits), "product"
+        )
+    elif widened is not None and widened.complete:
+        body["note"] = _nothing_wider_note(_narrowing(request.filters))
+        summary = "No products found, even with fewer filters"
     return _ok(
-        {"catalogs": catalogs, "hits": [_hit(hit) for hit in hits]},
-        _counted(len(hits), "product"),
+        body,
+        summary,
         product_ids=[hit.product_id for hit in hits],
         citable={hit.product_id: hit.catalog for hit in hits},
         searched=catalogs,
         cards={hit.product_id: card_from_hit(hit) for hit in hits},
     )
+
+
+# --- widening an empty search ------------------------------------------------------------------
+
+# A search's filters, weakest first: an empty filtered search is searched again without each one,
+# and the first that brings products back is the one dropped, so the stronger limits stay (the
+# kind of product last). `catalogs` is never one: which catalog to search follows its own rule.
+WIDEN_ORDER: tuple[str, ...] = ("rating", "color", "age", "price", "category")
+# The `SearchFilters` fields each one clears (the price bounds count as one filter).
+WIDEN_FIELDS: dict[str, tuple[str, ...]] = {
+    "rating": ("min_rating",),
+    "color": ("colors",),
+    "age": ("age_months",),
+    "price": ("price_min", "price_max"),
+    "category": ("category_prefix",),
+}
+_CLEARED: dict[str, Any] = {
+    "min_rating": None,
+    "colors": [],
+    "age_months": None,
+    "price_min": None,
+    "price_max": None,
+    "category_prefix": None,
+}
+# The whole widening (both rounds) waits at most this long, and never past the search's own
+# timeout less `WIDEN_MARGIN_S`, so an empty result always comes back in time.
+WIDEN_TIMEOUT_S = 4.0
+WIDEN_MARGIN_S = 1.0
+
+
+@dataclass(frozen=True)
+class Widened:
+    """What widening an empty search found: the filters dropped (`WIDEN_ORDER` names; empty when
+    nothing was found) and their hits. `complete`: every try finished in time and none failed, so
+    "nothing" is a real answer. False when the time bound cut a try short or a try raised: an
+    error never shows that we don't carry something (F44), so the result then claims nothing."""
+
+    dropped: tuple[str, ...]
+    hits: list[Hit]
+    complete: bool
+
+
+def _is_set(filters: SearchFilters, field_name: str) -> bool:
+    value = getattr(filters, field_name)
+    return value is not None and value != []
+
+
+def _narrowing(filters: SearchFilters) -> list[str]:
+    """The filters `filters` sets, in `WIDEN_ORDER`."""
+    return [
+        name
+        for name in WIDEN_ORDER
+        if any(_is_set(filters, field_name) for field_name in WIDEN_FIELDS[name])
+    ]
+
+
+def widen_drops(present: Sequence[str], size: int) -> list[tuple[str, ...]]:
+    """Every set of `size` filters out of `present`, best to drop first: the one whose strongest
+    dropped filter is weakest, then by its next one (rating and color before rating and age)."""
+    rank = {name: index for index, name in enumerate(WIDEN_ORDER)}
+    combos = itertools.combinations(sorted(present, key=rank.__getitem__), size)
+    return sorted(combos, key=lambda combo: sorted((rank[n] for n in combo), reverse=True))
+
+
+def _without(filters: SearchFilters, dropped: Sequence[str]) -> SearchFilters:
+    cleared = {f: _CLEARED[f] for name in dropped for f in WIDEN_FIELDS[name]}
+    return filters.model_copy(update=cleared)
+
+
+def _search_each(
+    ctx: TurnContext, request: SearchRequest, drops: list[tuple[str, ...]], limit: float
+) -> tuple[dict[tuple[str, ...], list[Hit]], bool]:
+    """The search once per drop, in parallel, each worker in a copy of this job's context (its
+    tool scope: the meter, the deadline and the query vectors already embedded). Returns the hits
+    of each try that finished by `limit` (a failed one is left out, logged by type), and whether
+    every try finished and none failed."""
+    left = limit - time.monotonic()
+    if left <= 0:
+        return {}, False
+    retriever = ctx.services.retriever
+    pool = ThreadPoolExecutor(max_workers=len(drops), thread_name_prefix="nack-widen")
+    try:
+        futures = {
+            pool.submit(
+                contextvars.copy_context().run,
+                retriever.search,
+                request.model_copy(update={"filters": _without(request.filters, drop)}),
+            ): drop
+            for drop in drops
+        }
+        done, pending = wait(futures, timeout=left)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    found: dict[tuple[str, ...], list[Hit]] = {}
+    failed = 0
+    for future in done:
+        try:
+            found[futures[future]] = future.result()
+        except Exception as error:  # no hits from it, and no "nothing matched" claim either
+            failed += 1
+            log.warning(
+                "search: widening without %s failed (%s)", futures[future], type(error).__name__
+            )
+    if pending:
+        log.warning(
+            "search: widening stopped at its time bound (%d tries unfinished)", len(pending)
+        )
+    return found, not pending and not failed
+
+
+def _widen(ctx: TurnContext, request: SearchRequest) -> Widened | None:
+    """The empty `request` searched again without its filters, one at a time, then two at a time
+    (module docstring). None when it has no filter to drop. The preference order holds only when
+    every try of a round finishes before the bound: a weaker drop still running then loses to a
+    stronger one that finished with hits. Pairs run only after a round of singles that all
+    finished, none failed, and none found anything."""
+    present = _narrowing(request.filters)
+    if not present:
+        return None
+    limit = time.monotonic() + WIDEN_TIMEOUT_S
+    deadline = scope_deadline()
+    if deadline is not None:
+        limit = min(limit, deadline - WIDEN_MARGIN_S)
+    for size in (1, 2):
+        drops = widen_drops(present, size)
+        if not drops:
+            break
+        found, finished = _search_each(ctx, request, drops, limit)
+        for drop in drops:
+            if found.get(drop):
+                return Widened(drop, found[drop], finished)
+        if not finished:
+            return Widened((), [], False)
+    return Widened((), [], True)
+
+
+def _filter_words(dropped: Sequence[str]) -> str:
+    """The dropped filters in words: "age filter", "color and age filters"."""
+    if len(dropped) == 1:
+        return f"{dropped[0]} filter"
+    return f"{', '.join(dropped[:-1])} and {dropped[-1]} filters"
+
+
+def _widened_note(dropped: Sequence[str]) -> str:
+    """What the model reads above the widened hits: what was dropped, and that those hits are not
+    known to meet it. The category is the model's own guess at the store's path, not a limit the
+    shopper set, so a dropped category is named as such ("outside the category you searched")."""
+    parts = [
+        f"No products matched all your filters. Without the {_filter_words(dropped)}, these "
+        "matched."
+    ]
+    if "category" in dropped:
+        parts.append(
+            "They are outside the category you searched (your guess, not the shopper's limit): "
+            "judge each one by its own title and listing."
+        )
+    limits = [name for name in dropped if name != "category"]
+    if limits:
+        it = "it" if len(limits) == 1 else "them"
+        parts.append(
+            f"As far as their listings show, they don't meet the {_filter_words(limits)}: check "
+            f"each one against {it}, tell the shopper plainly how it differs or what its listing "
+            f"doesn't state, and never present it as meeting {it}."
+        )
+    return " ".join(parts)
+
+
+def _nothing_wider_note(present: Sequence[str]) -> str:
+    """What the model reads when every widened try was empty too."""
+    if len(present) == 1:
+        without = f"without the {present[0]} filter"
+    elif len(present) == 2:
+        without = "without either filter, and without both"
+    else:
+        without = "without any one or two of the filters"
+    return f"No products matched, even when the store searched again {without}."
 
 
 def _facets(ctx: TurnContext, request: FacetRequest) -> ToolOutcome:

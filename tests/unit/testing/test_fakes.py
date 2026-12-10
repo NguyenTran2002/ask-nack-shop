@@ -338,9 +338,19 @@ def test_category_prefix_age_and_rating_filters(retriever):
     found = {hit.product_id for hit in hits}
     assert "B00TV3NLVW" in found  # 0 months and up: an open upper bound
     assert "B07DD1KVVY" not in found  # 3-10 months
+    # A listing that states no age is kept (F23 amended by F73: "not stated" is not "doesn't
+    # match"), and its hit says it has none.
+    assert "B076QM9P5W" in found  # Littlest Pet Shop Cat Hideaway: no age
+    ages = {hit.product_id: hit.age for hit in hits}
+    assert ages["B076QM9P5W"] is None and ages["B00TV3NLVW"].raw == "0monthsandup"
     for product in retriever.get_products(sorted(found)):
+        if product.age is None:
+            continue
         low, high = product.age.min_months, product.age.max_months
         assert (low is None or low <= 24) and (high is None or 24 <= high)
+    # Price and rating stay strict: a product without the field fails them.
+    priced = _search(retriever, "toys games", price_max=1000, catalogs=BOTH)
+    assert "B076QM9P5W" not in {hit.product_id for hit in priced}  # no price
 
     hits = _search(retriever, "toys games", min_rating=4.5, catalogs=BOTH)
     assert hits and all(hit.rating is not None and hit.rating >= 4.5 for hit in hits)

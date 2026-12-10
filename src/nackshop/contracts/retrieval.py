@@ -13,6 +13,7 @@ from nackshop.contracts.colors import Color
 from nackshop.contracts.products import (
     LISTED_YEAR,
     PRODUCT_ID_PATTERN,
+    Age,
     Catalog,
     Price,
     ProductRecord,
@@ -84,6 +85,9 @@ class Hit(BaseModel):
     main_image_url: str | None = None
     rating: float | None = Field(default=None, ge=0, le=5)
     rating_count: int | None = Field(default=None, ge=0)
+    # The listing's recommended age; None when it states none. An age filter keeps such products
+    # (F23), so the agent can tell the model which hits state no age.
+    age: Age | None = None
 
     @model_validator(mode="after")
     def _price_year_matches_catalog(self) -> Self:

@@ -175,7 +175,9 @@ def test_search_returns_citable_hits_without_urls():
         "color",
         "rating",
         "rating_count",
+        "age",
     }
+    assert triple["age"] == "not stated"  # F73: every hit says its listing's age, or none
     assert out.citable["B01MYTOKV8"] == "project-2020" and out.searched == ["project-2020"]
     assert out.product_ids == [h["product_id"] for h in body["hits"]]
     assert "main_image_url" not in out.content and "http" not in out.content

@@ -12,6 +12,7 @@ from nackshop.agent.atlas import (
     MeteredVoyageClient,
     RetrievalUnavailable,
     RetrieverStartupError,
+    ReusedQueryEmbeddings,
 )
 from nackshop.agent.cards import ColorTable
 from nackshop.agent.services import MONGO_OPTIONS, SEARCH_FLOORS, NoKeyChatClient, build_services
@@ -282,7 +283,9 @@ def test_atlas_answers_once_configured_and_built(atlas, caplog):
         "extended-2023": atlas.servers[URI_B][DB_EXTENDED],
     }
     embedder = guard.inner.embedder
-    assert isinstance(embedder, VoyageEmbedder)
+    # Query vectors are reused within a tool job (an empty search widened without a filter).
+    assert isinstance(embedder, ReusedQueryEmbeddings)
+    assert isinstance(embedder.inner, VoyageEmbedder)
     assert (embedder.model, embedder.dim) == ("voyage-multimodal-3.5", 1024)
     # The ledger shares cluster A's client, and each query embedding lands in it at $0.
     assert len(embedder.embed_query("a cheap bike helmet")) == 1024
@@ -303,7 +306,7 @@ def test_a_given_ledger_takes_every_metered_call_and_no_mongo_ledger_is_opened(a
     assert DB_LIVE not in atlas.servers[URI_A]
     # Each turn's chat client and the Voyage query client record into the given ledger.
     assert services.turn_client(settings, "trace-eval")._ledger is given
-    voyage = services.retriever.inner.embedder._client
+    voyage = services.retriever.inner.embedder.inner._client
     assert isinstance(voyage, MeteredVoyageClient) and voyage._ledger is given
     services.retriever.inner.embedder.embed_query("a cheap bike helmet")
     [entry] = given.entries

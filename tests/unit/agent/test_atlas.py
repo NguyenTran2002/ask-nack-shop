@@ -302,3 +302,76 @@ def test_the_embedder_queries_text_and_photos_through_the_meter():
     assert [call["input_type"] for call in kit.voyage.calls] == ["query", "document"]
     assert all(call["output_dimension"] == 4 for call in kit.voyage.calls)
     assert [(e.input_tokens, e.pixels) for e in meter.entries] == [(5, 0), (0, 640_000)]
+
+
+# --- ReusedQueryEmbeddings ---------------------------------------------------------------------
+
+
+class CountingEmbedder:
+    """An `Embedder` that counts each call and returns a vector naming the call."""
+
+    model = "fake"
+    dim = 2
+
+    def __init__(self):
+        self.calls: list[tuple[str, int]] = []
+
+    def embed_query(self, text):
+        self.calls.append(("query", 1))
+        return [float(len(text)), float(len(self.calls))]
+
+    def embed_images(self, images):
+        self.calls.append(("images", len(images)))
+        return [[float(len(image)), float(len(self.calls))] for image in images]
+
+    def embed_documents(self, texts):
+        self.calls.append(("documents", len(texts)))
+        return [[0.0, 0.0] for _ in texts]
+
+
+def test_a_query_is_embedded_once_per_tool_scope_and_reused_in_its_workers():
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    from nackshop.agent.atlas import ReusedQueryEmbeddings
+    from nackshop.contracts.retrieval import Embedder
+
+    inner = CountingEmbedder()
+    embedder = ReusedQueryEmbeddings(inner)
+    assert isinstance(embedder, Embedder) and (embedder.model, embedder.dim) == ("fake", 2)
+    photo = fixture_image("project-2020", "B01MYTOKV8")
+    with tool_scope(Meter("t"), None):
+        first, image = embedder.embed_query("helmet"), embedder.embed_images([photo])[0]
+
+        def both():
+            return embedder.embed_query("helmet"), embedder.embed_images([photo])
+
+        with ThreadPoolExecutor(4) as pool:  # the widened searches' workers share the scope
+            # Each context is copied where the work is handed out, as `_search_each` does.
+            futures = [pool.submit(contextvars.copy_context().run, both) for _ in range(4)]
+            again = [future.result() for future in futures]
+        assert all(query == first and images == [image] for query, images in again)
+        first.append(99.0)  # a caller changing its copy changes nothing kept
+        assert embedder.embed_query("helmet") == [6.0, 1.0]
+        embedder.embed_query("bike")  # another text is embedded
+        embedder.embed_documents(["a", "b"])  # documents are never reused
+        embedder.embed_documents(["a", "b"])
+    assert inner.calls == [("query", 1), ("images", 1), ("query", 1), ("documents", 2)] + [
+        ("documents", 2)
+    ]
+
+
+def test_outside_a_tool_scope_or_in_another_scope_nothing_is_reused():
+    from nackshop.agent.atlas import ReusedQueryEmbeddings
+
+    inner = CountingEmbedder()
+    embedder = ReusedQueryEmbeddings(inner)
+    embedder.embed_query("helmet")
+    embedder.embed_query("helmet")
+    with tool_scope(None, None):
+        embedder.embed_query("helmet")
+    with tool_scope(None, None):  # the next tool job embeds its own
+        embedder.embed_query("helmet")
+        embedder.embed_images([b"a", b"b"])  # several photos at once: as asked
+        embedder.embed_images([b"a", b"b"])
+    assert inner.calls == [("query", 1)] * 4 + [("images", 2)] * 2

@@ -20,7 +20,8 @@ The rules checked (`nackshop.testing.retriever.FixtureRetriever` follows the sam
 - Price filters overlap a product's range: `price_max` keeps `price.low <= max`, `price_min`
   keeps `price.high >= min`; a product with no price fails any price filter. `colors` match the
   primary or the secondary color. `category_prefix`: the path starts with the list. `age_months`
-  lies in the age range (an open bound is open); no age fails. `min_rating`: no rating fails.
+  lies in the age range (an open bound is open); a product whose listing states no age passes
+  ("not stated" is not "doesn't match"). `min_rating`: no rating fails.
 - Price sorts go by `price.low`, ties by product ID, unpriced products last (both directions).
 - A facet value's count is the number of products that filtering on it would return under the
   same filters: a product counts under both its colors. Category (the level below
@@ -213,10 +214,8 @@ def _passes(pid: str, filters: SearchFilters) -> bool:
         named = {color.color_primary, color.color_secondary} - {None} if color else set()
         if not named & set(filters.colors):
             return False
-    if filters.age_months is not None:
+    if filters.age_months is not None and record.age is not None:  # no age stated: kept
         age = record.age
-        if age is None:
-            return False
         if age.min_months is not None and filters.age_months < age.min_months:
             return False
         if age.max_months is not None and filters.age_months > age.max_months:
@@ -363,7 +362,17 @@ FILTER_CASES: dict[str, FilterCase] = {
     "age_months within the range": FilterCase(
         SearchFilters(age_months=24),
         kept=("B07GXMCWT5", "B07Y45KHTS"),  # 3-24 months; 24 months and up
-        dropped=("B07DD1KVVY", "B01MYTOKV8"),  # 3-10 months; no age
+        dropped=("B07DD1KVVY", "B07PF1R8LS"),  # 3-10 months; 36 months to 10 years
+    ),
+    "age_months keeps a product whose listing states no age": FilterCase(
+        SearchFilters(catalogs=list(CATALOGS), age_months=24),
+        kept=("B01MYTOKV8", "B07ZPSG8P5"),  # no age (2020); no age (extended, no photo)
+        dropped=("B07DD1KVVY",),  # 3-10 months
+    ),
+    "age_months with another filter keeps no-age products only if they pass it": FilterCase(
+        SearchFilters(catalogs=list(CATALOGS), age_months=24, price_max=20),
+        kept=("B07ZPSG8P5", "B07GXMCWT5"),  # no age, $11.98; 3-24 months, $7.99
+        dropped=("B01MYTOKV8", "B076QM9P5W"),  # no age but $33.81; no age, no price
     ),
     "min_rating drops the unrated": FilterCase(
         SearchFilters(catalogs=["extended-2023"], min_rating=4.4),
@@ -478,6 +487,8 @@ FACET_FILTERS: dict[str, SearchFilters] = {
     "both catalogs": BOTH,
     "category_prefix": SearchFilters(category_prefix=["Toys & Games"]),
     "rated extended": SearchFilters(catalogs=["extended-2023"], min_rating=4.0),
+    # The $match path: an age filter counts the products whose listing states no age too.
+    "age, no-age products kept": SearchFilters(catalogs=list(CATALOGS), age_months=24),
 }
 
 

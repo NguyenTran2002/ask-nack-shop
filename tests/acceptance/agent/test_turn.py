@@ -245,21 +245,46 @@ def test_an_empty_search_is_a_result_that_opens_the_extended_range():
     trace: list[dict] = []
     kit = make_kit(
         [
-            ScriptedReply(tool_calls=[search("skateboard helmet", price_max=0.01)]),
-            ScriptedReply(tool_calls=[search("skateboard helmet", catalogs=["extended-2023"])]),
-            ScriptedReply(content="Nothing fits that budget."),
+            ScriptedReply(tool_calls=[search("submarine periscope")]),
+            ScriptedReply(tool_calls=[search("submarine periscope", catalogs=["extended-2023"])]),
+            ScriptedReply(content="We don't carry submarine periscopes."),
         ]
     )
-    events = run(kit, "A skateboard helmet for a cent?", trace=trace)
+    events = run(kit, "Do you have a submarine periscope?", trace=trace)
     empty, extended = of(events, "tool_result")
     read = kit.llm.requests[1]["messages"][-1]
     assert read["role"] == "tool" and json.loads(read["content"]) == {
         "catalogs": ["project-2020"],
         "hits": [],
     }
-    assert empty.product_ids == [] and not empty.summary.startswith("The extended range")
+    assert empty.product_ids == [] and empty.summary == "No products found"
     assert not [entry for entry in trace if entry["type"] == "gate_refusal"]
     assert "error" not in json.loads(kit.llm.requests[2]["messages"][-1]["content"])
+
+
+def test_an_empty_filtered_search_shows_the_widened_products_and_its_step():
+    # F74: a filtered search that finds nothing comes back with its own empty hits and the hits
+    # of the same search without the weakest filter that brings products back; the shopper sees
+    # the step, the widened products carry cards and the answer may cite them.
+    trace: list[dict] = []
+    kit = make_kit(
+        [
+            ScriptedReply(tool_calls=[search("skateboard helmet", price_max=0.01)]),
+            ScriptedReply(
+                content="Nothing is that cheap; the Triple Eight helmet is $33.81."
+                "\n<sources>B01MYTOKV8</sources>"
+            ),
+        ]
+    )
+    events = run(kit, "A skateboard helmet for a cent?", trace=trace)
+    [result] = of(events, "tool_result")
+    read = json.loads(kit.llm.requests[1]["messages"][3]["content"])
+    assert read["hits"] == [] and read["widened"]["dropped"] == ["price_max"]
+    assert "B01MYTOKV8" in [hit["product_id"] for hit in read["widened"]["hits"]]
+    assert result.summary.startswith("Searched again without the price filter: ")
+    assert "B01MYTOKV8" in result.product_ids
+    assert [card.product_id for card in result.cards] == result.product_ids
+    assert [e.product_id for e in of(events, "citation")] == ["B01MYTOKV8"]
 
 
 # --- the checks and the repair round -----------------------------------------------------------

@@ -29,6 +29,7 @@ from nackshop.agent.atlas import (
     CatalogStatus,
     MeteredVoyageClient,
     RetrieverStartupError,
+    ReusedQueryEmbeddings,
     mongo_error_text,
     probe_catalog,
 )
@@ -256,8 +257,8 @@ def _atlas_retriever(
     settings: Settings, ledger: Ledger, cluster_a: MongoClient, voyage_key: SecretStr
 ) -> tuple[Retriever, str, tuple[Catalog, ...]]:
     """`AtlasRetriever` over the catalogs that can serve, behind a `CatalogGuard`, querying with a
-    metered `VoyageEmbedder` at the project index's dimension. Raises `RetrieverStartupError`
-    when the project catalog can't serve."""
+    metered `VoyageEmbedder` at the project index's dimension, its query vectors reused within a
+    tool job. Raises `RetrieverStartupError` when the project catalog can't serve."""
     project = probe_catalog(cluster_a[DB_PROJECT], "project-2020")
     if not project.live:
         raise RetrieverStartupError(
@@ -276,14 +277,18 @@ def _atlas_retriever(
             extended.reason,
         )
     live = tuple(dbs)
-    embedder = VoyageEmbedder(
-        dim=project.dim,
-        client=MeteredVoyageClient(
-            _voyage_connector(voyage_key),
-            ledger,
-            timeout_s=settings.voyage_query_timeout_s,
-            retries=settings.voyage_query_retries,
-        ),
+    # One embedding per query text or photo within a tool job: an empty search widened without a
+    # filter searches again with the same vectors (`ReusedQueryEmbeddings`).
+    embedder = ReusedQueryEmbeddings(
+        VoyageEmbedder(
+            dim=project.dim,
+            client=MeteredVoyageClient(
+                _voyage_connector(voyage_key),
+                ledger,
+                timeout_s=settings.voyage_query_timeout_s,
+                retries=settings.voyage_query_retries,
+            ),
+        )
     )
     # WARNING, one line per process: uvicorn's default logging hides INFO from nackshop loggers.
     log.warning("retriever: atlas; %s; %s", project.describe(), extended.describe())

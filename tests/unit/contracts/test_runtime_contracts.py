@@ -43,7 +43,7 @@ from nackshop.contracts.pricing import (
     Listing,
     PriceStats,
 )
-from nackshop.contracts.products import Price
+from nackshop.contracts.products import Age, Price
 from nackshop.contracts.retrieval import (
     Embedder,
     Hit,
@@ -143,6 +143,16 @@ def test_hit_price_year_must_match_its_catalog():
     assert hit.category_path == [] and hit.color_primary is None
     with pytest.raises(ValidationError, match="listed_year"):
         Hit(product_id="B07ABCDEF1", catalog="project-2020", score=0.9, title="X", price=price)
+
+
+def test_a_hit_carries_its_listings_age_or_none():
+    # F73: an age filter keeps products whose listing states no age, so a hit says which.
+    hit = Hit(product_id="B07ABCDEF1", catalog="project-2020", score=0.9, title="X")
+    assert hit.age is None
+    age = Age(min_months=3, max_months=None, raw="3 months and up")
+    assert (
+        Hit(product_id="B07ABCDEF1", catalog="project-2020", score=1, title="X", age=age).age == age
+    )
 
 
 # --- pricing -------------------------------------------------------------------------------

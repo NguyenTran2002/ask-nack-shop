@@ -45,7 +45,12 @@ from nackshop.agent.prompts import (
     system_prompt,
 )
 from nackshop.agent.state import ConversationState, StateSigner
-from nackshop.agent.tools import ASK_PARTNERS_DESCRIPTION, CART_ADD_DESCRIPTION, tool_specs
+from nackshop.agent.tools import (
+    ASK_PARTNERS_DESCRIPTION,
+    CART_ADD_DESCRIPTION,
+    SEARCH_DESCRIPTION,
+    tool_specs,
+)
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.chat import ChatMessage, MessageKind
 from nackshop.contracts.colors import COLOR_PROVENANCE
@@ -257,7 +262,13 @@ def one_line(text: str) -> str:
 def test_every_product_offered_is_read_or_described_by_its_hit_alone():
     text = one_line(PROCEDURE_SECTION)
     assert "That holds for each product you offer, in a list of options too" in text
-    assert "When the shopper gives an age, read every product you will offer" in text
+    assert (
+        "When the shopper gives an age, read every product you will offer, and offer first those "
+        "whose listing states an age that fits; one whose listing states no age may follow, and "
+        "you say its age isn't stated." in text
+    )
+    # Reading every product is for age questions only; otherwise hits alone may describe them.
+    assert "Read every product you will offer" not in text
     assert "take out any detail about a product that no result of this turn states" in text
 
 
@@ -440,16 +451,70 @@ def test_the_prompt_says_what_happens_to_a_figure_that_still_fails():
     assert "is removed before" not in text
 
 
-def test_health_claims_stay_the_listings():
-    # Dec 9: "anti-colic", "reduces gas", "soothes teething" are a listing's claims, never facts in
-    # NACK's voice; the rule sits with the listing rules, not only with photos.
+def test_a_benefit_the_listing_makes_may_be_said_in_flows_voice():
+    # F75 (the lead, Dec 9; amends F56(7)): "anti-colic" is true of the product, so Flow may say it
+    # in its own voice; never a claim the listing doesn't make, medical advice or a promise.
     text = one_line(FACTS_SECTION)
     assert (
-        "A health or medical claim a listing makes (anti-colic, reduces gas, soothes teething) is "
-        "the listing's, never a fact in your voice, even inside a feature's name "
-        '("the anti-colic vent"): leave it out, or, when it matters to the question, give it as '
-        'the listing\'s ("the listing calls it anti-colic").' in text
+        "A benefit or health claim the listing itself makes (anti-colic, reduces gas, soothes "
+        'teething) you may state in your own voice, as what the product is ("the anti-colic '
+        'vent", "these are anti-colic"). Never add one the listing doesn\'t make, and never turn '
+        'one into medical advice or a promise of what it will do for the child ("it will stop his '
+        'colic").' in text
     )
+    for text in model_facing_texts():
+        flat = one_line(text)
+        assert "never a fact in your voice" not in flat
+        assert '"the listing calls it anti-colic"' not in flat
+
+
+def test_an_age_filter_keeps_listings_with_no_age_and_the_answer_says_so():
+    # F73: an age filter keeps products whose listing states no age; their hits say so.
+    text = one_line(PROCEDURE_SECTION)
+    assert "A price, color or rating filter drops every product that lacks that field." in text
+    assert (
+        'An age filter keeps the many listings that state no age, whose hits show age "not '
+        'stated": say the listing states no age, never that it suits the age.' in text
+    )
+    # Every hit shows its age, so "states no age" rests on a hit or a listing, never a guess.
+    assert (
+        "A search hit shows only a product's title, price, category, color, rating and age (its "
+        'listing\'s age, or "not stated").' in text
+    )
+    # The hit's age never stands in for reading the listing before offering it for an age.
+    assert (
+        "(features, specs, sizes, materials, compatibility), or that it suits an age, read its "
+        "listing with get_products." in text
+    )
+    assert "if a filtered search finds little, search again without that filter" not in text
+    assert "an age filter keeps products whose listing states no age" in SEARCH_DESCRIPTION
+    assert '"not stated"' in SEARCH_DESCRIPTION
+
+
+def test_a_widened_result_is_explained_never_claimed():
+    # F74: the store searches an empty filtered search again with fewer filters; a widened hit
+    # isn't known to meet a dropped filter.
+    text = one_line(PROCEDURE_SECTION)
+    assert (
+        "When filters leave a search with no hits, the store searches again without as few of "
+        "them as it can and adds those hits under widened, naming the filters it dropped: a "
+        "widened hit isn't known to meet a dropped filter, so say plainly how it differs or what "
+        'its listing doesn\'t state ("its listing says 8 years and up"), never that it meets '
+        "it." in text
+    )
+    assert "widened: {dropped, note, hits}" in SEARCH_DESCRIPTION
+
+
+def test_we_dont_carry_comes_only_after_other_words_and_fewer_filters():
+    # F74: before "we don't carry that", retry with other words and with fewer or no filters,
+    # unless the store's own widening already did; still never after an error (F44).
+    text = one_line(NOT_CARRIED_SECTION)
+    assert (
+        "Before you say it, search again with other words, and with fewer or no filters unless "
+        "the store already did (a widened result, or a note that nothing matched even without "
+        "them)." in text
+    )
+    assert 'never say "we don\'t carry that"' in text
 
 
 def model_facing_texts() -> list[str]:

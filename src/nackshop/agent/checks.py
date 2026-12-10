@@ -4,8 +4,9 @@ The model ends its final answer with a `<sources>ID, ID</sources>` block (the si
 `<source>` tag is read as the same block) and, with partners off, may add a
 `<suggest_partners>reason</suggest_partners>` tag. `parse_answer` withholds both from the text the
 shopper sees. A plain final "Sources:" line (or heading, with the IDs below it) stands in for a
-missing block, and is withheld too. Any `<unverified>` tag the model wrote is dropped (only
-`finalize` flags a figure). `check_answer` then holds the answer to these rules, in code:
+missing block, and is withheld too, also when it mixes names with product IDs (only its IDs are
+read), so the shopper never sees internal IDs. Any `<unverified>` tag the model wrote is dropped
+(only `finalize` flags a figure). `check_answer` then holds the answer to these rules, in code:
 
 - **Citations:** every cited ID must be citable this turn (the runtime decides what is).
 - **Numbers:** every checked figure in the text, and in the suggestion's reason, must exist in this
@@ -119,7 +120,10 @@ def _line_ids(text: str) -> list[str] | None:
 def _trailing_sources(text: str) -> tuple[str, list[str]] | None:
     """Split a final "Sources:" label line, with any ID lines below it, off the end of `text`:
     (the text before it, the IDs), or None when the answer does not end that way. Blank lines are
-    skipped; a label anywhere but the end, or followed by prose, is not a sources line."""
+    skipped; a label anywhere but the end, or followed by prose, is not a sources line. A label
+    line with a colon whose rest mixes names with product IDs ("Sources: Dr. Brown's Level 2
+    nipples (B0C66LKVB9), …") is a sources line too, read for its product IDs: the shopper never
+    sees internal IDs. A label line with no product ID in it stays prose."""
     lines = text.rstrip().split("\n")
     found: list[list[str]] = []
     for i in range(len(lines) - 1, -1, -1):
@@ -130,7 +134,10 @@ def _trailing_sources(text: str) -> tuple[str, list[str]] | None:
         if label and (label["colon"] or label["hash"]):
             ids = _line_ids(label["rest"])
             if ids is None:
-                return None
+                named = re.findall(_ID_TOKEN, label["rest"]) if label["colon"] else []
+                if not named:
+                    return None
+                ids = named
             found.append(ids)
             return "\n".join(lines[:i]), [t for ids in reversed(found) for t in ids]
         ids = _line_ids(line)

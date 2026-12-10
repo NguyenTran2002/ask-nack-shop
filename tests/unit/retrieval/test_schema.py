@@ -151,7 +151,10 @@ def test_age_color_rating_and_category_filters():
 
     clauses = mongo_filter(filters)["$and"]
 
-    assert {"age_min": {"$lte": 24}} in clauses and {"age_max": {"$gte": 24}} in clauses
+    # The range holds the age, or the listing states none (F23 amended, F73: "not stated" is not
+    # "doesn't match"); $or, $and and $exists are all vector-search filter operators.
+    within = {"$and": [{"age_min": {"$lte": 24}}, {"age_max": {"$gte": 24}}]}
+    assert {"$or": [within, {"age_min": {"$exists": False}}]} in clauses
     assert {"colors": {"$in": ["red", "blue"]}} in clauses
     assert {"rating": {"$gte": 0}} in clauses  # a missing rating still fails
     assert {"category_prefixes": category_key(["Toys & Games", "Puzzles"])} in clauses

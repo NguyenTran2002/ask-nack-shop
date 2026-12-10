@@ -65,7 +65,9 @@ class FixtureRetriever:
       with no price fails any price filter.
     - `colors`: the product's primary or secondary color (from `colors`) is in the list. An
       empty list is no filter; a product with no color row fails a color filter.
-    - `age_months`: the age range contains it (an open bound is open); no age fails.
+    - `age_months`: the age range contains it (an open bound is open). A product whose listing
+      states no age passes: "not stated" is not "doesn't match" (its hit's `age` is None, so the
+      model can say the listing states none).
     - `min_rating`: `rating >= min_rating`; no rating fails.
 
     Sorts (`k` is applied after sorting all matches):
@@ -168,10 +170,8 @@ class FixtureRetriever:
             named = {color.color_primary, color.color_secondary} - {None} if color else set()
             if not named & set(filters.colors):
                 return False
-        if filters.age_months is not None:
+        if filters.age_months is not None and record.age is not None:  # no age stated: kept
             age = record.age
-            if age is None:
-                return False
             if age.min_months is not None and filters.age_months < age.min_months:
                 return False
             if age.max_months is not None and filters.age_months > age.max_months:
@@ -217,6 +217,7 @@ class FixtureRetriever:
             main_image_url=record.main_image_url,
             rating=record.rating,
             rating_count=record.rating_count,
+            age=record.age.model_copy() if record.age else None,
         )
 
     def _facet_values(self, record: ProductRecord, field: str, prefix: list[str]) -> list[str]:

@@ -238,6 +238,7 @@ class AtlasRetriever:
                     main_image_url=record.main_image_url,
                     rating=record.rating,
                     rating_count=record.rating_count,
+                    age=record.age,
                 )
             )
         return hits

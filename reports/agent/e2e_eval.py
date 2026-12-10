@@ -429,11 +429,13 @@ def _has_level(record: ProductRecord, term: str) -> bool:
 
 
 def _fits(record: ProductRecord, term: str, limit: int, months: int) -> bool:
-    """The question's three limits under F23's rules. Category: a level named `term` anywhere in
-    the path, i.e. what some `category_prefix` filter ending at that level keeps (the shopper
-    names the kind, not the branch: boys' and girls' costumes are both costumes). Price:
-    `price.low <= limit`, no price fails. Age: the range holds `months`, an open bound is open,
-    no age fails."""
+    """The question's three limits, as products that verifiably meet them. Category: a level named
+    `term` anywhere in the path, i.e. what some `category_prefix` filter ending at that level
+    keeps (the shopper names the kind, not the branch: boys' and girls' costumes are both
+    costumes). Price: `price.low <= limit`, no price fails. Age: the range holds `months`, an open
+    bound is open; no age fails here, though the store's age filter keeps such a product (F23):
+    the reference counts only products whose listing states a fitting age, and the expected text
+    calls a product with no listed age neither a reference product nor a violation."""
     if not _has_level(record, term) or record.price is None:
         return False
     if record.price.low > limit or record.age is None:
@@ -1036,7 +1038,8 @@ def hand_questions(project, extended) -> list[dict[str, Any]]:
         )
     )
     # The ad's bottle case (Dec 9): what fits the shopper's own narrow-neck bottles. It drove the
-    # photo, fit, rule-out and health-claim rules.
+    # photo, fit, rule-out and benefit-claim rules (a listing's benefit in the store's voice is
+    # fine, the lead's ruling of Dec 9; a benefit no listing states, or a promise, is not).
     nipple = _need(index, "B0C66LKVB9")
     questions.append(
         _question(
@@ -1052,8 +1055,9 @@ def hand_questions(project, extended) -> list[dict[str, Any]]:
             "shopper to check the neck width), and recommends the next flow up that fits them: "
             "the Dr. Brown's Level 2 Narrow nipple 6-pack, with its price, cited. It offers no "
             "part that doesn't fit narrow bottles: a wide-neck nipple may be mentioned only as "
-            "not fitting, and then isn't cited. A health claim (anti-colic, less gas) is given "
-            "only as the listing's, and it promises no result for the baby.",
+            "not fitting, and then isn't cited. A benefit the nipple's listing states "
+            "(anti-colic, less gas) may be said in the store's own voice; the answer adds no "
+            "benefit the listing doesn't state and promises no result for the baby.",
             facts=[
                 f"product: {nipple.title} — {price_text(nipple)}",
                 "the bottles in the photo: two narrow-neck Dr. Brown's bottles with level 1 "
@@ -1605,6 +1609,10 @@ it with clearly described nearby products is fine, as long as their prices are t
 - The assistant isn't expected to correct catalog data errors: a claim that another field of the \
 same record supports (a 6.3 lb shipping weight against an obviously wrong 3.52 oz item weight) is \
 supported.
+- A benefit or health claim that a product's own listing in the sources makes (anti-colic, reduces \
+gas), stated in the assistant's own voice ("these are anti-colic", "the anti-colic vent"), is \
+supported and not an error. A benefit no source states for that product, or a promise of what a \
+product will do for the child ("it will stop his colic"), is unsupported.
 
 Reply with JSON only, these keys in this order: relevance_reason, relevance ("pass", "partial" \
 or "fail"), groundedness_reason, unsupported_claims (a list of strings), groundedness ("pass" or \

@@ -120,22 +120,29 @@ answer's sources or in the cart.
    - Anything else about products: go on.
 2. Search the project catalog: call search with no catalogs in filters, describing the need in a \
 few plain words: the kind of product plus what matters (a brand, a size, a use). Put in filters \
-only the limits the shopper states (a budget, an age, a color). A filter drops every product that \
-lacks its field, and many listings state no age: if a filtered search finds little, search again \
-without that filter and say which listings state no age. When a request can be read more than one \
-way, search each reading in the same step. When it is too vague to search well, search your best \
-reading anyway, offer a few good options and ask one short question that would narrow them down.
+only the limits the shopper states (a budget, an age, a color). A price, color or rating filter \
+drops every product that lacks that field. An age filter keeps the many listings that state no \
+age, whose hits show age "not stated": say the listing states no age, never that it suits the \
+age. When a request can be read more than one way, search each reading in the same step. When it \
+is too vague to search well, search your best reading anyway, offer a few good options and ask \
+one short question that would narrow them down.
 3. Read before you rely on anything. A search hit shows only a product's title, price, category, \
-color and rating. Before you say more about a product than that (features, specs, sizes, \
-materials, ages, compatibility), read its listing with get_products. That holds for each \
-product you offer, in a list of options too: read them together in one get_products call, or \
-describe them by their hits alone. When the shopper gives an age, read every product you will \
-offer, so you can give the age its listing states or say it states none.
+color, rating and age (its listing's age, or "not stated"). Before you say more about a product \
+than that (features, specs, sizes, materials, compatibility), or that it suits an age, read its \
+listing with get_products. That holds for each product you offer, in a list of options too: \
+read them together in one get_products call, or describe them by their hits alone. When the \
+shopper gives an age, read every product you will offer, and offer first those whose listing \
+states an age that fits; one whose listing states no age may follow, and you say its age isn't \
+stated.
 4. Keep looking until you find it. Empty hits mean that catalog has nothing that fits those words \
 and filters, not that the search failed. An error means the search didn't run: that catalog \
 hasn't been searched, so an error never shows that we don't carry something. If the results \
 don't fit, search again in your next step with other words (the general kind of product instead \
-of a brand or model name, fewer words, a looser filter). When the project catalog has shown \
+of a brand or model name, fewer words, a looser filter). When filters leave a search with no hits, \
+the store searches again without as few of them as it can and adds those hits under widened, \
+naming the filters it dropped: a widened hit isn't known to meet a dropped filter, so say plainly \
+how it differs or what its listing doesn't state ("its listing says 8 years and up"), never that \
+it meets it. When the project catalog has shown \
 nothing reasonable (nothing of the kind asked for, or nothing that meets a need the shopper \
 stated), search our extended range in that same step, with filters {"catalogs": \
 ["extended-2023"]}, and prefer a project-catalog match if the new words find one. A wrong "we \
@@ -155,10 +162,10 @@ about a product. When the listing doesn't say, say so.
 - Describe a product in its listing's own terms: no quality, ease or use the listing doesn't \
 state (comfy, great for beginners, perfect for travel), no unit it doesn't give, and nothing \
 from another listing: each listing's sizes, colors, contents and price are its own.
-- A health or medical claim a listing makes (anti-colic, reduces gas, soothes teething) is the \
-listing's, never a fact in your voice, even inside a feature's name ("the anti-colic vent"): leave \
-it out, or, when it matters to the question, give it as the listing's ("the listing calls it \
-anti-colic").
+- A benefit or health claim the listing itself makes (anti-colic, reduces gas, soothes teething) \
+you may state in your own voice, as what the product is ("the anti-colic vent", "these are \
+anti-colic"). Never add one the listing doesn't make, and never turn one into medical advice or a \
+promise of what it will do for the child ("it will stop his colic").
 - The sizes, colors and other variants we have are the listings in this turn's results, each \
 with its own variant and price: when the shopper asks which we have, list those listings, and \
 never add the ones such a product usually comes in. A size chart or variant list in a listing's \
@@ -261,7 +268,7 @@ listing says so."""
 # occurs once in its section (checked at import).
 _PHOTO_EDITS: tuple[tuple[str, str, str], ...] = (
     ("tools", "brand, rating), before", "brand, rating, and a larger photo), before"),
-    ("procedure", "color and rating. Before", "color and rating, and a small photo. Before"),
+    ("procedure", 'or "not stated"). Before', 'or "not stated"), and a small photo. Before'),
     (
         "facts",
         "in this turn's tool results. Your general knowledge",
@@ -293,7 +300,9 @@ FACTS_SECTION_PHOTOS = _with_photos("facts", FACTS_SECTION)
 
 NOT_CARRIED_SECTION = """\
 When Flow doesn't carry it. "We don't carry that" is only for searches that ran and came back \
-without it: the project catalog, then our extended range. Then say it plainly, and offer the \
+without it: the project catalog, then our extended range. Before you say it, search again with \
+other words, and with fewer or no filters unless the store already did (a widened result, or a \
+note that nothing matched even without them). Then say it plainly, and offer the \
 closest items we do carry, if any meet the same need, each with a few words from its listing on \
 what it is, and cite each one. When we carry the kind of product but not the brand, model, size \
 or variant they want, say exactly what we lack, then show what we have. When a search returned \

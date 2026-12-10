@@ -127,6 +127,19 @@ def test_a_sources_line_in_the_middle_is_left_alone():
     assert parse_answer(prose).text == prose
 
 
+def test_a_sources_line_mixing_names_and_ids_is_withheld_and_read_for_its_ids():
+    # A live answer (brief F, bottles-3) ended with this line, and the shopper saw the IDs.
+    line = (
+        "Sources: Dr. Brown's Level 2 nipples (B0C66LKVB9), Dr. Brown's Level 4 (B0C4X2MTV4), "
+        "Philips Avent Flow 2 (B0C7SJXPFY)"
+    )
+    d = parse_answer(f"We have the Level 2 Narrow nipples at $10.99.\n\n{line}")
+    assert d.text == "We have the Level 2 Narrow nipples at $10.99."
+    assert d.loose_cited == ["B0C66LKVB9", "B0C4X2MTV4", "B0C7SJXPFY"] and d.cited == []
+    # A label line with no product ID stays prose (the existing rule).
+    assert parse_answer("Here you go.\nSources: the store listing").text.endswith("store listing")
+
+
 def test_the_block_wins_over_the_sources_line_and_the_line_is_stripped():
     for raw in (
         "Done.\nSources: B07KMVJJK7\n<sources>B01MYTOKV8</sources>",

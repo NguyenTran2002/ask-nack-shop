@@ -1677,6 +1677,26 @@ def test_the_bottles_reference_states_only_what_the_photo_shows():
     assert "no size or product-line marking" in photo_fact
 
 
+def test_a_benefit_the_listing_makes_in_the_stores_voice_is_no_error():
+    # F75 (the lead, Dec 9): "anti-colic" said in Flow's voice is grounded when the listing says
+    # it; a benefit no listing states, or a promise about the child, is not.
+    prompt = " ".join(m.JUDGE_PROMPT.split())
+    assert (
+        "- A benefit or health claim that a product's own listing in the sources makes "
+        '(anti-colic, reduces gas), stated in the assistant\'s own voice ("these are anti-colic", '
+        '"the anti-colic vent"), is supported and not an error. A benefit no source states for '
+        'that product, or a promise of what a product will do for the child ("it will stop his '
+        'colic"), is unsupported.' in prompt
+    )
+    bottles = {q["id"]: q for q in m.load_questions()}["x-photo-bottles"]["gold"]["expected"]
+    assert "A health claim (anti-colic, less gas) is given only as the listing's" not in bottles
+    assert (
+        "A benefit the nipple's listing states (anti-colic, less gas) may be said in the store's "
+        "own voice; the answer adds no benefit the listing doesn't state and promises no result "
+        "for the baby." in bottles
+    )
+
+
 def test_the_judge_also_sees_a_product_the_answer_names_without_citing(
     catalogs, tmp_path, monkeypatch
 ):

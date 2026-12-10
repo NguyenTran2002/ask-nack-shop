@@ -16,16 +16,22 @@ catalogs whose index is built, with query embeddings that fit a tool call and ar
   (`free`: Voyage's free allowance, Section 9), also on the turn's meter inside a tool scope.
 - `tool_scope`: the agent opens it around each tool job, on the job's worker thread, so a query
   embedding knows its turn's meter and the tool's deadline.
+- `ReusedQueryEmbeddings`: the query embedder `AtlasRetriever` calls. Inside one tool scope, the
+  same query text or shopper's photo is embedded once and its vector reused, so an empty search
+  widened without a filter (`nackshop.agent.tools`) searches again without re-embedding. The
+  vectors live only as long as the tool job's scope; outside a scope it embeds as asked.
 
 Nothing here logs a key, a connection string or a shopper's query.
 """
 
+import hashlib
 import logging
 import time
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -37,6 +43,7 @@ from pymongo.errors import OperationFailure, PyMongoError
 from nackshop.contracts.ledger import Ledger, LedgerEntry
 from nackshop.contracts.products import Catalog, ProductRecord
 from nackshop.contracts.retrieval import (
+    Embedder,
     FacetCount,
     FacetRequest,
     Hit,
@@ -217,11 +224,15 @@ class CatalogGuard:
 
 @dataclass(frozen=True)
 class ToolScope:
-    """The tool job running on this thread: its turn's meter, and its deadline
-    (`time.monotonic()` seconds)."""
+    """The tool job running on this thread: its turn's meter, its deadline (`time.monotonic()`
+    seconds), and the query vectors it has embedded (`ReusedQueryEmbeddings`). A worker the job
+    starts runs in a copy of its context (`contextvars.copy_context`), so it shares all three."""
 
     meter: Meter | None
     deadline: float | None
+    vectors: dict[tuple[str, str], list[float]] = dataclass_field(
+        default_factory=dict, compare=False
+    )
 
 
 _scope: ContextVar[ToolScope | None] = ContextVar("nackshop_tool_scope", default=None)
@@ -229,12 +240,61 @@ _scope: ContextVar[ToolScope | None] = ContextVar("nackshop_tool_scope", default
 
 @contextmanager
 def tool_scope(meter: Meter | None, deadline: float | None) -> Iterator[None]:
-    """Query embeddings made inside go on `meter` and fit before `deadline`."""
+    """Query embeddings made inside go on `meter`, fit before `deadline`, and are reused for the
+    same text or photo."""
     token = _scope.set(ToolScope(meter, deadline))
     try:
         yield
     finally:
         _scope.reset(token)
+
+
+def scope_deadline() -> float | None:
+    """The running tool job's deadline (`time.monotonic()` seconds), or None outside one."""
+    scope = _scope.get()
+    return None if scope is None else scope.deadline
+
+
+class ReusedQueryEmbeddings:
+    """An `Embedder` over `inner` whose query embeddings are made once per tool scope (module
+    docstring): `embed_query` by its text, and `embed_images` of one photo (the shopper's, as
+    `AtlasRetriever` asks) by its bytes' SHA-256. A repeat inside the scope returns a copy of the
+    vector it already has, with no call and so no ledger entry. Documents, several photos at once
+    and any call outside a scope go straight to `inner`."""
+
+    def __init__(self, inner: Embedder):
+        self.inner = inner
+
+    @property
+    def model(self) -> str:
+        return self.inner.model
+
+    @property
+    def dim(self) -> int:
+        return self.inner.dim
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self.inner.embed_documents(texts)
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._reused(("text", text), lambda: self.inner.embed_query(text))
+
+    def embed_images(self, images: list[bytes]) -> list[list[float]]:
+        if len(images) != 1:
+            return self.inner.embed_images(images)
+        key = ("image", hashlib.sha256(images[0]).hexdigest())
+        return [self._reused(key, lambda: self.inner.embed_images(images)[0])]
+
+    @staticmethod
+    def _reused(key: tuple[str, str], embed: Callable[[], list[float]]) -> list[float]:
+        scope = _scope.get()
+        if scope is None:
+            return embed()
+        vector = scope.vectors.get(key)
+        if vector is None:
+            vector = list(embed())
+            scope.vectors[key] = vector
+        return list(vector)
 
 
 def _utc_now() -> datetime:

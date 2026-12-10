@@ -15,8 +15,9 @@ One database per catalog. Two collections in each:
 The layout is small on purpose: the 2023 catalog (75,000 products, about 150,000 vectors) has to
 fit the free tier's 350 MB budget at 512 dimensions (`reports/retrieval/size-2023.md`).
 
-Filter fields, written only when the product has the value (a missing field fails any filter on
-it, which is exactly the F23 rule for "no price", "no age", "no rating"):
+Filter fields, written only when the product has the value. A missing field fails a filter on
+it, which is exactly the F23 rule for "no price" and "no rating"; an age filter instead keeps a
+product with no `age_min` (its listing states no age: "not stated" is not "doesn't match"):
 
 - `price_low`, `price_high`: from `price`.
 - `age_min`, `age_max`: the age range in months; an open bound is stored as 0 or `AGE_OPEN_MAX`.
@@ -154,8 +155,9 @@ def vector_document(
 
 def mongo_filter(filters: SearchFilters) -> dict[str, Any]:
     """The F23 filter rules (except `catalogs`, which picks the database) as a MongoDB filter over
-    the filter fields. Valid both as a `$vectorSearch` filter and as a `find` filter. Empty when
-    nothing narrows the search."""
+    the filter fields. Valid both as a `$vectorSearch` filter and as a `find` filter (the
+    vector-search filter takes `$and`, `$or` and `$exists`). Empty when nothing narrows the
+    search."""
     clauses: list[dict[str, Any]] = []
     if filters.category_prefix:
         clauses.append({"category_prefixes": category_key(filters.category_prefix)})
@@ -165,9 +167,12 @@ def mongo_filter(filters: SearchFilters) -> dict[str, Any]:
         clauses.append({"price_high": {"$gte": filters.price_min}})
     if filters.colors:
         clauses.append({"colors": {"$in": list(filters.colors)}})
-    if filters.age_months is not None:
-        clauses.append({"age_min": {"$lte": filters.age_months}})
-        clauses.append({"age_max": {"$gte": filters.age_months}})
+    if filters.age_months is not None:  # the range holds the age, or no age is stated
+        within = [
+            {"age_min": {"$lte": filters.age_months}},
+            {"age_max": {"$gte": filters.age_months}},
+        ]
+        clauses.append({"$or": [{"$and": within}, {"age_min": {"$exists": False}}]})
     if filters.min_rating is not None:
         clauses.append({"rating": {"$gte": filters.min_rating}})
     if not clauses:
