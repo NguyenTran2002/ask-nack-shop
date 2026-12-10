@@ -1,86 +1,124 @@
 /* The product detail view and the shopper's photo at full size (Modal.tsx, ProductDetail.tsx): one large deckled washi
    sheet laid over the page on a veil of paper. The veil is the page's own kozo at three quarters, so the conversation
    shows faintly through it, still; the sheet drifts in from a little below, tipped, and settles at -0.2° (0.75 s soak),
-   then lifts away as the veil clears (0.34 s lift). Inside: the photo on a white mount beside the title, the price and
-   a short list of facts (the source among them), then the listing's own words in sections. Calm motion: everything
-   appears and goes at once (motion.css). */
+   then lifts away as the veil clears (0.34 s lift). Calm motion: everything appears and goes at once (motion.css).
+
+   One grid inside it: the photo's column (300 px) and the words' column, 52 px apart, the same from the top of the sheet
+   to its end. The photo on its white mount, with the colors a model judged from it as its caption, stays pinned while
+   the words scroll past it, so it is beside whatever is being read (in a window too short for it, it scrolls with
+   them). The words read in one column, at a reading measure: the trail, the title, the brand, rating and ages, the
+   price, the source stamped under it; then a rule, and the listing in sections at one rhythm (36 px apart); then a rule
+   across both columns, where the sheet ends. The sheet hangs from a fixed height on the page rather than centring, so
+   it only grows downward as the listing arrives; its torn top and bottom edges keep a clean margin; Close sits in the
+   right margin, clear of the words.
+
+   The type scale: 12 px notes, 13 to 13.5 px labels and meta, 14 px the listing's words, 17 px section heads, 23 px the
+   title (Mincho), 30 px the price (Mincho). Ink for what the product is, ink2 for the rest of a title, the meta and the
+   listing's running text, ink3 for labels and notes, verdigris for the source's stamp, the bullets' drops and the folds. */
 
 /* The page behind it holds still: the thread doesn't scroll under the veil. */
 .stage[data-detail] .scroller { overflow: hidden; }
 
-.detail-layer { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 32px; }
+.detail-layer { --dv-margin: clamp(28px, 6.5vh, 72px); position: fixed; inset: 0; z-index: 30; display: grid; justify-items: center;
+  align-items: start; padding: var(--dv-margin) 32px; }
+.detail-layer:has(.photo-view) { align-items: center; }
 .detail-veil { position: absolute; inset: 0; background: color-mix(in srgb, var(--paper) 76%, transparent);
   -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); animation: appear .45s var(--soak) backwards; }
 .detail-layer[data-leaving] .detail-veil { animation: clear .34s var(--lift) forwards; }
 
-.detail { position: relative; display: flex; flex-direction: column; width: min(880px, 100%); max-height: calc(100dvh - 64px);
-  transform: rotate(-.2deg); animation: drift-in .75s var(--soak) backwards; }
+.detail { position: relative; display: flex; flex-direction: column; width: min(920px, 100%); max-height: calc(100dvh - 2 * var(--dv-margin));
+  padding: 18px 0 20px; transform: rotate(-.2deg); animation: drift-in .75s var(--soak) backwards; }
 .detail-layer[data-leaving] .detail { animation: drift-out .34s var(--lift) forwards; }
 .detail:focus { outline: none; }
 
-.detail-close { position: absolute; top: 20px; right: 20px; z-index: 2; width: 36px; height: 36px; display: grid; place-items: center;
+/* Close: in the right margin, level with the head's first line; the words never pass under it. */
+.detail-close { position: absolute; top: 34px; right: 12px; z-index: 2; width: 36px; height: 36px; display: grid; place-items: center;
   border-radius: 50%; color: var(--ink2); transition: background .3s; }
 .detail-close:hover { background: var(--accent-2); }
 .detail-close svg { display: block; }
 
-/* The body scrolls inside the sheet, with no scrollbar; what passes its top or bottom fades into the padding. */
-.dv-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 44px 48px 44px;
-  -webkit-mask: linear-gradient(transparent, #000 20px, #000 calc(100% - 24px), transparent);
-  mask: linear-gradient(transparent, #000 20px, #000 calc(100% - 24px), transparent); }
+/* The body scrolls inside the sheet, with no scrollbar, inset from the sheet's top and bottom edges (its padding) so the
+   torn edge always keeps a clean margin: what passes the body's top or bottom fades out before that margin. */
+.dv-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 30px 56px 34px;
+  -webkit-mask: linear-gradient(transparent, #000 24px, #000 calc(100% - 48px), transparent);
+  mask: linear-gradient(transparent, #000 24px, #000 calc(100% - 48px), transparent); }
 .dv-body::-webkit-scrollbar { display: none; }
 
-/* The top: the photo beside what identifies the product. */
-.dv-top { display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 40px; align-items: start; }
-.dv-print { display: block; width: 296px; height: 296px; padding: 24px; background: var(--mount);
+.dv-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); column-gap: 52px; align-items: start; }
+.dv-aside { position: sticky; top: 0; } /* the body's content edge: where it lies at rest */
+.dv-main { min-width: 0; }
+
+/* The photo on its white mount, tipped a little; it soaks in once it has arrived. A missing one is a blank slip of the
+   page's own paper laid on the sheet, torn like it, with a small frame drawn faintly (photo.css): a gap, not a broken
+   print. */
+.dv-print { display: block; width: 100%; aspect-ratio: 1; padding: 22px; background: var(--mount);
   box-shadow: 0 1px 2px rgba(var(--sh), .16), 0 12px 26px rgba(var(--sh), .09); transform: rotate(-.8deg); }
 .dv-print img { width: 100%; height: 100%; object-fit: contain; }
 .dv-print img:not([data-loaded]) { opacity: 0; }
 .dv-print img[data-loaded] { animation: soak .8s var(--soak) backwards; }
-.dv-print .photo-missing { width: 100%; height: 100%; }
-.dv-print .photo-missing svg { width: 40px; height: 40px; }
+.dv-print:has(.photo-missing) { padding: 0; background: none; box-shadow: none; transform: rotate(-.5deg);
+  filter: drop-shadow(0 1px .5px rgba(var(--sh), var(--sh-1))) drop-shadow(0 8px 18px rgba(var(--sh), .07)); }
+.dv-print .photo-missing { background: var(--fib-s), var(--paper); }
+.dv-print .photo-missing svg { width: 34px; height: 34px; opacity: .4; }
 
-.dv-head { min-width: 0; padding-top: 4px; }
-.dv-head > .dv-eyebrow, .dv-head > h2 { padding-right: 34px; } /* clear of Close; the facts run to the sections' edge */
-.dv-eyebrow { margin-bottom: 12px; font: 500 11.5px/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); }
-.dv-head h2 { font: 600 24px/1.42 var(--serif); text-wrap: pretty; overflow-wrap: anywhere; }
-.dv-head h2[data-long] { font-size: 21px; line-height: 1.45; } /* a listing title of a paragraph's length */
+/* The print's caption: the colors a model judged from it, and that it was a model. */
+.dv-caption { margin-top: 22px; padding-left: 2px; font: 400 13px/1.45 var(--sans); color: var(--ink2); animation: soak .6s var(--soak) backwards; }
+.dv-caption-main { display: flex; align-items: center; gap: 8px; }
+.dv-caption-note { display: block; margin-top: 3px; font-size: 12px; color: var(--ink3); }
+
+/* The head: what the product is, its price, where it comes from. */
+.dv-trail { min-height: 17px; font: 400 13px/1.3 var(--sans); color: var(--ink3); animation: soak .6s var(--soak) backwards; }
+.dv-head h2 { margin-top: 10px; overflow-wrap: anywhere; }
 .dv-head h2:focus { outline: none; } /* focus lands here: a place to start reading, not a control */
-.dv-rating { display: flex; align-items: center; gap: 8px; margin-top: 14px; font: 500 13px/1 var(--sans); color: var(--ink2);
+.partner-view .dv-head h2 { margin-top: 0; }
+.dv-name { display: block; font: 600 23px/1.38 var(--serif); text-wrap: pretty; }
+.dv-head h2[data-long] .dv-name { font-size: 20px; line-height: 1.42; } /* a title of a paragraph's length that has no name to set apart */
+.dv-rest { display: block; margin-top: 8px; font: 400 14px/1.55 var(--sans); color: var(--ink2); text-wrap: pretty; }
+.dv-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; margin-top: 14px; font: 400 13px/1.35 var(--sans); color: var(--ink2);
   animation: soak .6s var(--soak) backwards; }
+.dv-rating { display: inline-flex; align-items: center; gap: 8px; }
 .dv-drop { flex: none; width: 7px; height: 7px; border-radius: 48% 52% 50% 50%; background: var(--accent); }
-.dv-rating-count { font-weight: 400; color: var(--ink3); }
-.dv-rating-count::before { content: "·"; margin-right: 8px; color: var(--ink3); }
-.dv-price { margin-top: 18px; font: 600 30px/1 var(--serif); font-variant-numeric: lining-nums; }
+.dv-rating-count { color: var(--ink3); }
+.dv-rating-count::before { content: "·"; margin-right: 8px; }
+.dv-price { margin-top: 24px; font: 600 30px/1 var(--serif); font-variant-numeric: lining-nums; }
 .dv-from { font: 400 13px/1 var(--sans); color: var(--ink3); vertical-align: .35em; }
 .dv-no-price { font: 400 14px/1 var(--sans); color: var(--ink2); }
 
-/* The facts: a quiet label and its words, between hairlines. A fact's note (the colors' provenance, the source's year)
-   sits under its words in quiet ink. */
-.dv-facts { margin-top: 26px; border-top: 1px solid var(--line); }
-.dv-fact { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 16px; padding: 11px 0 12px; border-bottom: 1px solid var(--line);
-  font: 400 13.5px/1.5 var(--sans); animation: soak .6s var(--soak) backwards; }
-.dv-fact dt { color: var(--ink3); }
-.dv-fact dd { color: var(--ink); overflow-wrap: anywhere; }
-.dv-fact-note { display: block; margin-top: 2px; font-size: 12px; color: var(--ink3); }
-.dv-fact .swatches { display: inline-flex; margin-right: 8px; vertical-align: -.05em; }
+/* The source, stamped under the price in verdigris like the thread's pressed buttons (thread.css, `.stamp`): printed
+   patchy through the seal's ink mask, multiplied into the washi, at a slight tilt, pressed in as the sheet settles. */
+.dv-source { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; font: 400 12.5px/1.2 var(--sans); color: var(--ink3); }
+.dv-stamp { --tilt: -1.5deg; display: inline-block; padding: 4px 8px 5px; border: 1.25px solid var(--accent); border-radius: 5px;
+  font: 500 12px/1 var(--sans); letter-spacing: .02em; color: var(--accent); transform: rotate(var(--tilt));
+  -webkit-mask: var(--ink-mask); mask: var(--ink-mask); animation: stamp-press .5s var(--press) .42s both; }
+.light .dv-stamp { mix-blend-mode: multiply; }
 
-/* The listing's own words, in sections under the top: its bullets and its details side by side (each takes the width
-   when the other is missing), the description across under them, at a reading measure. */
-.dv-sections { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 34px 44px; align-items: start; margin-top: 40px;
-  animation: soak .7s var(--soak) backwards; }
-.dv-description-section, .dv-offers-section,
-.dv-sections:not(:has(.dv-specs-section)) .dv-about-section, .dv-sections:not(:has(.dv-about-section)) .dv-specs-section { grid-column: 1 / -1; }
+/* The listing: ruled off from the head, its sections at one rhythm. */
+.dv-listing { margin-top: 30px; padding-top: 30px; border-top: 1px solid var(--line); animation: soak .7s var(--soak) backwards; }
+.dv-section + .dv-section { margin-top: 36px; }
 .dv-section h3 { margin-bottom: 12px; font: 600 17px/1.3 var(--serif); }
-.dv-about li { position: relative; padding-left: 20px; font: 400 14px/1.65 var(--sans); color: var(--ink); text-wrap: pretty; overflow-wrap: anywhere; }
-.dv-about li + li { margin-top: 8px; }
-.dv-about li::before { content: ""; position: absolute; left: 2px; top: calc(.825em - 3px); width: 6px; height: 6px;
+/* Where the sheet ends: a rule across both columns, under the print and the words alike. */
+.dv-end { grid-column: 1 / -1; margin-top: 44px; border-top: 1px solid var(--line); }
+.dv-empty { font: 400 14px/1.6 var(--sans); color: var(--ink3); }
+
+/* The bullets: a verdigris drop each; a run-in lead in ink, the rest in a softer ink. Text the listing shouts in capitals
+   keeps its letters (the view never re-cases them, nor does CSS) and is set quieter instead, like small capitals: a lead a
+   size down and tracked out, a shouted sentence a little smaller. */
+.dv-about li { position: relative; padding-left: 18px; font: 400 14px/1.65 var(--sans); color: var(--ink2); text-wrap: pretty; overflow-wrap: anywhere; }
+.dv-about li + li { margin-top: 10px; }
+.dv-about li::before { content: ""; position: absolute; left: 1px; top: calc(.825em - 3px); width: 6px; height: 6px;
   border-radius: 48% 52% 50% 50%; background: var(--accent); }
-.dv-specs { border-top: 1px solid var(--line); }
-.dv-specs > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; padding: 9px 0 10px; border-bottom: 1px solid var(--line);
-  font: 400 13.5px/1.5 var(--sans); }
+.dv-lead { font-weight: 500; color: var(--ink); }
+.dv-lead[data-shouted] { font-size: .84em; letter-spacing: .05em; }
+.dv-shouted { font-size: .9em; letter-spacing: .03em; }
+
+/* Label and value rows: no rules between them, a steady line. A value's note (what Shopify inferred) sits under it. */
+.dv-specs { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 10px 20px; font: 400 13.5px/1.5 var(--sans); }
+.dv-specs > div { display: contents; }
 .dv-specs dt { color: var(--ink3); overflow-wrap: anywhere; }
 .dv-specs dd { color: var(--ink); overflow-wrap: anywhere; }
-.dv-description p { max-width: 720px; font: 400 14px/1.7 var(--sans); color: var(--ink); text-wrap: pretty; overflow-wrap: anywhere; }
+.dv-note { display: block; margin-top: 1px; font-size: 12px; color: var(--ink3); }
+
+.dv-description p { font: 400 14px/1.7 var(--sans); color: var(--ink2); text-wrap: pretty; overflow-wrap: anywhere; }
 .dv-description p + p { margin-top: 10px; }
 /* Folded, a long description shows its first five lines, the last fading out. */
 .dv-description[data-folded] { max-height: calc(14px * 1.7 * 5); overflow: hidden;
@@ -91,53 +129,68 @@
 .dv-fold:hover { text-decoration-color: currentColor; }
 .dv-fold:focus-visible { border-radius: 3px; outline-color: var(--accent); }
 
-/* Until the listing comes: faint lines of ink where its words will be, breathing. */
-.dv-pending { display: grid; gap: 14px; margin-top: 44px; }
+/* Until the listing comes: faint lines of ink where its words will be, breathing, under the head's rule. */
+.dv-pending { display: grid; gap: 14px; margin-top: 30px; padding-top: 34px; border-top: 1px solid var(--line); }
 .dv-pending i { display: block; height: 7px; border-radius: 4px; background: rgba(var(--sh), .09);
   animation: breathe 1.6s var(--soak) calc(var(--k) * .2s) infinite alternate both; }
-.dv-trouble { display: flex; align-items: center; gap: 18px; margin-top: 36px; font: 400 15px/1.5 var(--serif); color: var(--ink); }
+.dv-trouble { display: flex; align-items: center; gap: 18px; margin-top: 30px; padding-top: 28px; border-top: 1px solid var(--line);
+  font: 400 15px/1.5 var(--serif); color: var(--ink); }
 .dv-retry { flex: none; height: 38px; padding: 0 20px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--ink3); font: 500 13px/1 var(--sans);
   transition: background .3s; }
 .dv-retry:hover { background: var(--accent-2); }
 
-/* A partner product's offers: every one, cheapest first, ruled off; the merchant links to its own store. The offer the
-   shopper clicked in the partner sheet is washed in the accent's tint. */
+/* A partner product's offers: every one, cheapest first, ruled off; the merchant links to its own store, its price at
+   the right, and under it only what sets that offer apart. The offer the shopper chose in the partner sheet carries a
+   short stroke of verdigris in the margin beside it (the sheet's tabs mark the open one the same way) and its merchant
+   in heavier ink. */
 .dv-offers { border-top: 1px solid var(--line); }
-/* The row reaches 12 px past the words on each side (room for the tint); its hairline stays under the words. */
-.dv-offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: baseline; margin: 0 -12px; padding: 12px;
-  background: linear-gradient(var(--line), var(--line)) 12px 100% / calc(100% - 24px) 1px no-repeat; }
-.dv-offer[data-picked] { border-radius: 4px; background-color: var(--accent-2); }
+.dv-offer { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: baseline; padding: 12px 0;
+  border-bottom: 1px solid var(--line); }
+.dv-offer[data-picked]::before { content: ""; position: absolute; left: -16px; top: 13px; width: 2px; height: 18px; border-radius: 46% 54% 50% 50%;
+  background: var(--accent); }
+.dv-offer[data-picked] .dv-merchant { font-weight: 700; }
 .dv-merchant { justify-self: start; font: 500 14px/1.35 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
 a.dv-merchant { margin: -2px -4px; padding: 2px 4px; border-radius: 4px; text-decoration-line: underline; text-decoration-color: transparent;
   text-decoration-thickness: 1px; text-underline-offset: 3px; transition: text-decoration-color .3s; }
 a.dv-merchant:hover { text-decoration-color: var(--accent); }
 a.dv-merchant:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-2), 0 0 0 1px var(--accent); }
 a.dv-merchant:hover .m-out { translate: 1.5px -1.5px; }
-.dv-offer-price { font: 600 17px/1 var(--serif); white-space: nowrap; }
+.dv-offer-price { font: 600 16px/1 var(--serif); white-space: nowrap; }
 .dv-offer-facts { grid-column: 1 / -1; font: 400 12.5px/1.5 var(--sans); color: var(--ink3); }
 
 /* The shopper's photo, full size: the print on its white mount, as large as the window allows, its caption under it. */
-.detail.photo-view { width: auto; max-width: 100%; }
+.detail.photo-view { width: auto; max-width: 100%; padding: 0; }
 .dv-photo { display: grid; justify-items: center; gap: 16px; padding: 66px 68px 30px; } /* Close sits clear of the print */
+.photo-view .detail-close { top: 20px; right: 20px; }
 .dv-photo-mount { padding: 10px; background: var(--mount); box-shadow: 0 1px 2px rgba(var(--sh), .16), 0 14px 30px rgba(var(--sh), .1);
   transform: rotate(-.6deg); }
 .dv-photo-mount img { max-width: min(880px, calc(100vw - 230px)); max-height: calc(100dvh - 240px); object-fit: contain; }
 .dv-photo figcaption { font: 500 11.5px/1 var(--sans); letter-spacing: .06em; color: var(--ink3); }
 .dv-photo figcaption:focus { outline: none; }
 
-/* A narrower window: the sections stack. */
-@media (max-width: 980px) {
-  .dv-sections { grid-template-columns: minmax(0, 1fr); }
+/* A short window (a phone on its side, a docked browser): the print and its caption would be taller than the body that
+   scrolls, so they scroll with the words instead of staying pinned. */
+@media (max-height: 600px) and (min-width: 761px) {
+  .dv-aside { position: static; }
 }
-/* A phone: the sheet fills the window and the top stacks, the photo above the words. */
+/* A narrower window: the photo's column narrows with it. */
+@media (max-width: 980px) {
+  .dv-body { padding-left: 44px; padding-right: 48px; }
+  .dv-grid { grid-template-columns: minmax(0, 34%) minmax(0, 1fr); column-gap: 36px; }
+  .detail-close { right: 8px; }
+}
+/* A phone: the sheet fills the window and the grid stacks, the photo above the words and scrolling with them. */
 @media (max-width: 760px) {
   .detail-layer { padding: 0; }
-  .detail { width: 100%; height: 100%; max-height: none; transform: none; }
-  .dv-body { padding: calc(56px + env(safe-area-inset-top, 0px)) 22px calc(28px + env(safe-area-inset-bottom, 0px)); }
-  .dv-top { grid-template-columns: 1fr; gap: 24px; }
-  .dv-print { width: 100%; height: 240px; transform: none; }
-  .dv-head { padding-right: 0; }
-  .dv-sections { grid-template-columns: minmax(0, 1fr); }
+  .detail { width: 100%; height: 100%; max-height: none; padding: 0; transform: none; }
+  .dv-body { padding: calc(60px + env(safe-area-inset-top, 0px)) 22px calc(32px + env(safe-area-inset-bottom, 0px)); }
+  .detail-close { top: calc(12px + env(safe-area-inset-top, 0px)); right: 10px;
+    background: color-mix(in srgb, var(--sheet) 88%, transparent); } /* the words scroll under it here: it keeps a disc of paper */
+  .dv-grid { grid-template-columns: minmax(0, 1fr); row-gap: 26px; }
+  .dv-aside { position: static; }
+  .dv-print { height: 240px; aspect-ratio: auto; transform: none; }
+  .dv-caption { margin-top: 16px; }
+  .dv-offer[data-picked]::before { left: -12px; }
   .dv-photo { padding: 64px 16px 24px; }
   .dv-photo-mount img { max-width: calc(100vw - 52px); }
 }
