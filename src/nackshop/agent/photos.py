@@ -13,10 +13,10 @@ can't map to a title, and the cart is not about how a product looks.
 **Bounds.** Per step at most `photo_listing_cap` listing photos and `photo_thumb_cap` thumbnails,
 and per turn at most `photo_turn_cap` images in all (a thumbnail that grows into a listing photo
 counts twice: it is two images); a product whose photo the turn already sent at that size or
-larger is skipped before a cap cuts (`TurnPhotos.plan`). The API is stateless and only text returns
-in the history, so a later turn never re-sends an earlier turn's photos: only the current turn's
-tool steps attach them. So a request carries at most `photo_turn_cap` product photos, plus the
-shopper's own (about 6 KB of JPEG per thumbnail and 17 KB per listing photo, so well under 0.5 MB).
+larger is skipped before a cap cuts (`TurnPhotos.plan`). This turn's tool steps attach at most
+`photo_turn_cap` product photos, plus the shopper's own (about 6 KB of JPEG per thumbnail and 17 KB
+per listing photo, so well under 0.5 MB). An earlier turn's photos come back only through its
+signed turn record, rebuilt here by `nackshop.agent.carry`, under the request's image cap.
 
 **Never a photo the model doesn't have.** The system prompt describes listing photos only when
 the service is on (`prompts.static_prompt(photos=...)`). Within a turn, every store product a

@@ -9,10 +9,10 @@ connection strings are SecretStr: never print, log or commit them.
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Databases (ARCHITECTURE.md Section 6): the catalogs on clusters A and B, and live data on A.
@@ -120,20 +120,46 @@ class Settings(BaseSettings):
         Path("manifests/colors-extended-2023.jsonl"),
     ]
 
+    # Carried tool results (decision drafted as F77; `nackshop.agent.carry`): each finished turn's
+    # tool results go to the client as a signed record, come back with the next requests and are
+    # re-fed to the model as history, with the products' photos rebuilt and the shopper's earlier
+    # photos. `carry_tool_results` false emits no record and ignores any (the old behaviour).
+    # `carried_turns`: the earlier turns whose records and photos are re-fed (a turn is a question
+    # and its answer, or a press and its answer; `max_history` must hold them). Over
+    # `request_image_cap` images, search thumbnails go first, then listing photos, then the
+    # shopper's photos (`nackshop.agent.carry`). `carried_text_chars`: the most re-fed text (the
+    # records' results, call arguments and narration) a request carries; over it, the oldest
+    # records drop out whole. Ten typical turns fit with room (a turn's tool results: median 6,700
+    # characters, 95th percentile 16,900, over 471 measured answers; a 5-step photo turn 37,000),
+    # and at worst it is about 84K tokens at the measured 2.97 characters per token.
+    # `max_record_bytes`: the longest record token emitted or accepted, about one budget's worth
+    # of text (a measured 5-step photo turn's token is 9.8 KB, from 37,000 characters: 3.8 to 1);
+    # a longer one is not emitted, and its turn's products are read again.
+    carry_tool_results: bool = True
+    carried_turns: int = Field(default=10, ge=0)
+    request_image_cap: int = Field(default=30, ge=0, le=60)
+    carried_text_chars: int = Field(default=250_000, ge=0)
+    max_record_bytes: int = Field(default=65_536, ge=1024)
+
     # Partners
     max_partner_runs: int = 5  # per conversation
     partner_profile_url: str | None = None
 
-    # API limits
+    # API limits. `max_history` and `max_history_chars` hold `carried_turns` earlier turns plus
+    # this one (21 messages; 10 x (a 2,000-character question + the longest measured answer,
+    # 1,819, + 20 citations) + 2,000 = about 42,000 characters, with headroom). The body holds 11
+    # shopper photos as the web prepares them (a real one 0.15 to 0.3 MB of base64, pure noise at
+    # 1,024 px 0.66 MB) and 10 records at `max_record_bytes`: about 8 MB at worst; a measured
+    # 10-turn photo conversation is 1.8 MB.
     max_message_chars: int = 2000
-    max_history: int = 20
-    max_history_chars: int = 40_000
+    max_history: int = 21
+    max_history_chars: int = 60_000
     max_photo_bytes: int = 5_000_000
     max_photo_pixels: int = 16_000_000  # Voyage's documented limit
     max_photo_side_px: int = 4096  # a refusal; `photo_max_side_px` is the resize target
     photo_max_side_px: int = 1024
     max_state_bytes: int = 1_048_576  # 1 MiB; worst case (5 runs x 50 + 20-line cart) is ~415 KB
-    max_request_bytes: int = 8_000_000
+    max_request_bytes: int = 16_000_000
     rate_per_minute: int = 20
     rate_per_ten_minutes: int = 100
     rate_per_hour: int = 200
@@ -150,6 +176,14 @@ class Settings(BaseSettings):
     budget_refresh_s: int = 60
     cors_origins: str = "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173"
     timezone: str = "America/Chicago"
+
+    @model_validator(mode="after")
+    def _history_holds_the_carried_turns(self) -> Self:
+        """`max_history` holds `carried_turns` earlier turns plus this turn's message, so raising
+        one alone never silently caps the other."""
+        if self.max_history < 2 * self.carried_turns + 1:
+            raise ValueError("max_history must be at least 2 x carried_turns + 1")
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

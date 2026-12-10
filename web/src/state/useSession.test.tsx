@@ -136,7 +136,7 @@ describe("sending", () => {
 });
 
 describe("the pills", () => {
-  test("Partners posts a pressed turn to /api/partners with the latest typed photo", async () => {
+  test("Partners posts a pressed turn to /api/partners with the latest typed photo, once, on its question", async () => {
     const { fake, s, say } = setup();
     await act(() => s().attachPhoto(pngFile()));
     const data = s().photo!.data;
@@ -145,7 +145,8 @@ describe("the pills", () => {
     const req = fake.requests[1];
     expect(req.endpoint).toBe("partners");
     expect(req.body.messages.at(-1)).toEqual({ role: "user", content: "", kind: "partners" });
-    expect(req.body.photo).toBe(data);
+    expect(req.body.messages[0]).toEqual({ role: "user", content: HELMET_Q, photo: data });
+    expect("photo" in req.body).toBe(false); // the API searches with the question's photo (F77)
     expect(req.body.state).toBe("scripted-photo");
   });
 
@@ -381,6 +382,18 @@ describe("the order and the reset", () => {
     expect(s().stage).toBe("clearing");
     act(() => void vi.advanceTimersByTime(1));
     expect(s().stage).toBe("receipt");
+  });
+
+  test("Place order forgets every turn's record, so the next request carries none (F77)", () => {
+    const withRecords = (req: TurnRequest, i: number): TimedEvent[] =>
+      pickScriptedStream(req.body).map((e) => (e.event.type === "state" ? { ...e, event: { ...e.event, record: `REC${i}` } } : e));
+    const ctx = setup({}, withRecords);
+    orderUpTo(ctx);
+    const { s, fake } = ctx;
+    expect(s().conv.turns.map((t) => t.record)).toEqual(["REC0", "REC1"]);
+    expect(fake.requests[1].body.messages[1]).toMatchObject({ role: "assistant", record: "REC0" });
+    act(() => s().placeOrder());
+    expect(s().conv.turns.every((t) => t.record === undefined)).toBe(true);
   });
 
   test("Place order needs cart lines, and is ignored while a turn is working", () => {

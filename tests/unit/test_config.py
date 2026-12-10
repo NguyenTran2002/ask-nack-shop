@@ -32,7 +32,7 @@ def test_agent_and_api_defaults():
     assert s.agent_model == "qwen/qwen4-35b-a3b" and s.max_steps == 20
     assert (s.rate_per_minute, s.rate_per_ten_minutes, s.rate_per_hour) == (20, 100, 200)
     assert (s.daily_budget_usd, s.weekly_budget_usd, s.monthly_budget_usd) == (5.0, 10.0, 15.0)
-    assert (s.max_message_chars, s.max_history) == (2000, 20)
+    assert (s.max_message_chars, s.max_history) == (2000, 21)  # 10 earlier turns + this one
     assert s.state_secret is None  # hidden in tests
 
 
@@ -53,13 +53,18 @@ def test_routing_and_limit_defaults():
     assert (s.tool_timeout_s, s.turn_timeout_s) == (15.0, 180.0)
     assert (s.answer_repairs, s.record_text_chars, s.max_partner_runs) == (1, 2000, 5)
     assert s.partner_profile_url is None
-    assert (s.max_history_chars, s.max_photo_bytes) == (40_000, 5_000_000)
+    assert (s.max_history_chars, s.max_photo_bytes) == (60_000, 5_000_000)
     assert (s.max_photo_pixels, s.max_photo_side_px, s.photo_max_side_px) == (
         16_000_000,
         4096,
         1024,
     )
-    assert (s.max_state_bytes, s.max_request_bytes) == (1_048_576, 8_000_000)
+    assert (s.max_state_bytes, s.max_request_bytes) == (1_048_576, 16_000_000)
+    # Carried tool results (F77): 10 earlier turns, 30 images a request, 250,000 characters of
+    # re-fed text, records to 64 KiB.
+    assert (s.carry_tool_results, s.carried_turns, s.request_image_cap) == (True, 10, 30)
+    assert (s.carried_text_chars, s.max_record_bytes) == (250_000, 65_536)
+
     assert (s.rate_per_day, s.budget_refresh_s) == (600, 60)
     assert (s.detail_rate_per_minute, s.detail_rate_per_hour, s.detail_rate_per_day) == (
         60,
@@ -67,6 +72,14 @@ def test_routing_and_limit_defaults():
         2000,
     )
     assert s.timezone == "America/Chicago"
+
+
+def test_the_history_limit_holds_the_carried_turns():
+    Settings(carried_turns=10, max_history=21)
+    Settings(carried_turns=3, max_history=7)
+    for turns, history in ((10, 20), (11, 21), (1, 2)):
+        with pytest.raises(ValidationError, match="max_history"):
+            Settings(carried_turns=turns, max_history=history)
 
 
 def test_detail_rate_limits_come_from_the_environment(monkeypatch):

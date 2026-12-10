@@ -5,13 +5,15 @@ messages and Checkout) or POST /api/partners (Partners), each body built exactly
 builds it (web/src/state/history.ts and useSession.ts): the finished turns as history (the answer
 is the turn's text deltas joined, flagged figures still in their `<unverified>` tags, which the API
 strips; its citations the first 20 cited IDs, a pressed button's message
-`{"role": "user", "content": "", "kind": ...}`), trimmed to 20 messages and 40,000 characters, the
-latest signed state token, and the photo: a typed request's own (read from web/public/, downsized
-to a 1,024 px JPEG at quality 90, base64), or for Partners the latest typed request's again. Every
-server-sent event is saved with its arrival time in ms from the request, so a replay keeps the real
-pacing. Saved `state` events carry "replay" instead of the token (the real one goes only into the
-next request), and partner reports carry "replay" instead of their signature: a recording holds
-nothing the server signed.
+`{"role": "user", "content": "", "kind": ...}`; an earlier typed question takes its photo along and
+an answer its turn's signed record, F77), trimmed to 21 messages and 60,000 characters, the latest
+signed state token, and the photo: a typed request's own (read from web/public/, downsized to a
+1,024 px JPEG at quality 90, base64), or for Partners the latest typed request's again, once (on
+that question while the history holds it, else on top). Every server-sent event is saved with its
+arrival time in ms from the request, so a replay keeps the real pacing. Saved `state` events carry
+"replay" instead of the token and no record (the real ones go only into the next requests), and
+partner reports carry "replay" instead of their signature: a recording holds nothing the server
+signed.
 
 Paid: every request is a real agent run. Needs the API running: `make api` (on :8000), or
 `make api API_PORT=8010` with `--api http://localhost:8010`.
@@ -72,8 +74,8 @@ DEMOS: list[tuple[str, str, list[dict]]] = [
 ]
 
 # The UI's limits (web/src/state/history.ts, web/src/photo.ts).
-MAX_HISTORY = 20
-MAX_HISTORY_CHARS = 40_000
+MAX_HISTORY = 21
+MAX_HISTORY_CHARS = 60_000
 MAX_CITATIONS = 20
 PHOTO_MAX_SIDE = 1024
 JPEG_QUALITY = 90
@@ -96,6 +98,7 @@ class Turn:
     photo: str | None
     answer: str
     citations: list[str]
+    record: str | None = None  # the signed record its `state` event brought (F77)
 
 
 def fit_within(width: int, height: int, limit: int = PHOTO_MAX_SIDE) -> tuple[int, int]:
@@ -127,12 +130,19 @@ def user_message(turn: Turn) -> dict:
 
 
 def to_messages(turns: list[Turn]) -> list[dict]:
+    """The UI's toMessages: an earlier typed question takes its photo along, an answer its
+    turn's record."""
     messages: list[dict] = []
     for turn in turns:
+        user = user_message(turn)
+        if turn.kind == "text" and turn.photo:
+            user["photo"] = turn.photo
         assistant: dict = {"role": "assistant", "content": turn.answer}
         if turn.citations:
             assistant["citations"] = turn.citations[:MAX_CITATIONS]
-        messages += [user_message(turn), assistant]
+        if turn.record:
+            assistant["record"] = turn.record
+        messages += [user, assistant]
     return messages
 
 
@@ -155,11 +165,15 @@ def trim_history(messages: list[dict]) -> list[dict]:
 
 
 def build_request(turns: list[Turn], turn: Turn, state: str | None) -> tuple[str, dict]:
-    """The endpoint and body for `turn`, after the finished `turns`."""
+    """The endpoint and body for `turn`, after the finished `turns`. A Partners press sends the
+    typed question's photo once: on the question while the history holds it, else on top."""
     body: dict = {"messages": trim_history([*to_messages(turns), user_message(turn)])}
     if state:
         body["state"] = state
-    if turn.photo:
+    on_question = turn.kind == "partners" and any(
+        turn.photo and m.get("photo") == turn.photo for m in body["messages"]
+    )
+    if turn.photo and not on_question:
         body["photo"] = turn.photo
     return ("partners" if turn.kind == "partners" else "chat"), body
 
@@ -224,13 +238,19 @@ def state_of(events: list[dict]) -> str | None:
     return states[-1] if states else None
 
 
+def record_of(events: list[dict]) -> str | None:
+    """The turn's signed record, from its `state` event (F77)."""
+    records = [e["event"].get("record") for e in events if e["event"]["type"] == "state"]
+    return records[-1] if records else None
+
+
 def scrub(events: list[dict]) -> list[dict]:
     """The events as saved: no state token, no report signature, no cost, no trace id (the UI reads neither)."""
     saved = []
     for e in events:
         event = e["event"]
         if event["type"] == "state":
-            event = {**event, "state": PLACEHOLDER}
+            event = {**{k: v for k, v in event.items() if k != "record"}, "state": PLACEHOLDER}
         elif event["type"] == "partner_report":
             event = {**event, "report": {**event["report"], "signature": PLACEHOLDER}}
         elif event["type"] == "done":
@@ -270,6 +290,7 @@ def record_demo(demo: tuple[str, str, list[dict]], api: str, opener: Opener) -> 
         if done is None:
             raise DemoFailed(f"{label!r} ended without done")
         turn.answer, turn.citations = answer_of(events), citations_of(events)
+        turn.record = record_of(events)
         state = state_of(events) or state
         turns.append(turn)
         cost += done.get("cost_usd") or 0.0
@@ -284,13 +305,21 @@ def record_demo(demo: tuple[str, str, list[dict]], api: str, opener: Opener) -> 
     return {"id": demo_id, "title": title, "requests": saved}, cost
 
 
-def shown(body: dict) -> dict:
-    """A body for printing: the photo as its size, not its bytes."""
-    if "photo" not in body:
-        return body
-    with Image.open(BytesIO(base64.b64decode(body["photo"]))) as jpeg:
+def _photo_size(photo: str) -> str:
+    with Image.open(BytesIO(base64.b64decode(photo))) as jpeg:
         width, height = jpeg.size
-    return {**body, "photo": f"<{width}x{height} JPEG, {len(body['photo']):,} base64 characters>"}
+    return f"<{width}x{height} JPEG, {len(photo):,} base64 characters>"
+
+
+def shown(body: dict) -> dict:
+    """A body for printing: each photo as its size, not its bytes."""
+    messages = [
+        {**m, "photo": _photo_size(m["photo"])} if "photo" in m else m for m in body["messages"]
+    ]
+    shown_body = {**body, "messages": messages}
+    if "photo" in body:
+        shown_body["photo"] = _photo_size(body["photo"])
+    return shown_body
 
 
 def dry_run(demos: list[tuple[str, str, list[dict]]], api: str) -> None:

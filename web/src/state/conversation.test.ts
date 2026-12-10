@@ -256,6 +256,27 @@ describe("the reducer", () => {
     expect(c.turns[0]).toMatchObject({ status: "working", steps: [], answer: "", citations: [], cards: [], suggestPartners: null, error: null, text: HELMET_Q });
   });
 
+  test("a state event's record is kept on its turn as received; a state without one, or a retry, leaves none (F77)", () => {
+    let c = play(sent, "t1", [{ type: "state", state: "S1", record: "REC.SIG" }, { type: "done", cost_usd: 0 }]);
+    expect(c.turns[0].record).toBe("REC.SIG");
+    expect(c.state).toBe("S1");
+    c = play(send(c, "t2"), "t2", [{ type: "state", state: "S2" }, { type: "error", code: "internal", message: "x" }]);
+    expect(c.turns[1].record).toBeUndefined();
+    c = play(send(c, "t3"), "t3", [{ type: "state", state: "S3", record: "R3" }, { type: "error", code: "internal", message: "x" }]);
+    expect(c.turns[2].record).toBe("R3");
+    c = reduce(c, { type: "retry", id: "t3" });
+    expect(c.turns[2].record).toBeUndefined();
+  });
+
+  test("forgetRecords takes every record away and nothing else; with none, it changes nothing", () => {
+    const c = play(sent, "t1", [{ type: "state", state: "S1", record: "R1" }, { type: "done", cost_usd: 0 }]);
+    const forgot = reduce(c, { type: "forgetRecords" });
+    expect(forgot.turns[0]).not.toHaveProperty("record");
+    expect({ ...forgot.turns[0], record: "R1" }).toEqual(c.turns[0]);
+    expect(forgot.state).toBe("S1");
+    expect(reduce(forgot, { type: "forgetRecords" })).toBe(forgot);
+  });
+
   test("remove drops the turn", () => {
     expect(reduce(sent, { type: "remove", id: "t1" }).turns).toEqual([]);
   });

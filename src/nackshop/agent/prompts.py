@@ -27,10 +27,18 @@ When the model sees the store products' main photos after a tool step (`nackshop
 the service is on), `PRODUCT_PHOTOS_SECTION` and four short edits (`_PHOTO_EDITS`) say what they
 are and what they are evidence for: what they plainly show, never specs or fit, which come from
 the listing's text. With the service off, no model-facing text mentions listing photos.
+
+When a turn re-feeds what earlier turns read (`nackshop.agent.carry`: their tool results, their
+listing photos and the shopper's earlier photos, from verified turn records), the prompt says so
+with short edits (`_CARRY_EDITS`, and the partner follow-up's note): earlier turns' results are
+in the history and count like this turn's (an earlier cart result is history only), earlier
+photos stay with their message, the exact-match rule covers every shopper photo it can see, and
+the partner follow-up reads again only what isn't there. A turn that carries nothing reads
+exactly the prompt it read before carrying existed.
 """
 
 import base64
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 # render_cart_tail lives beside render_cart; importing it here also keeps it importable from
 # this module.
@@ -298,6 +306,92 @@ TOOLS_SECTION_PHOTOS = _with_photos("tools", TOOLS_SECTION)
 PROCEDURE_SECTION_PHOTOS = _with_photos("procedure", PROCEDURE_SECTION)
 FACTS_SECTION_PHOTOS = _with_photos("facts", FACTS_SECTION)
 
+# When the turn re-feeds earlier turns' records or photos (`nackshop.agent.carry`), these edits
+# replace the "earlier results are gone" and "earlier photos are gone" lines (an earlier cart
+# result is history only, as the evidence counts it) and widen the exact-match rule to every
+# shopper photo the request carries; otherwise the prompt is exactly as before. Each `old`
+# text occurs once in its section, with or without the photo edits (checked at import).
+# The earlier turns' results, as every "this turn's results" line names them when carried.
+_EARLIER = "the earlier turns' results above"
+_CARRY_EDITS: tuple[tuple[str, str, str], ...] = (
+    (
+        "tools",
+        "take that from its listing in this turn's results.",
+        f"take that from its listing in this turn's results or {_EARLIER}.",
+    ),
+    (
+        "procedure",
+        "Answer questions about products only from what your tools return during this turn.",
+        "Answer questions about products only from what your tools return during this turn and "
+        "from the earlier turns' results above.",
+    ),
+    (
+        "procedure",
+        "take out any detail about a product that no result of this turn states.",
+        "take out any detail about a product that no result of this turn, or of the earlier turns "
+        "above, states.",
+    ),
+    (
+        "facts",
+        "comes from its listing in this turn's tool results",
+        f"comes from its listing in this turn's tool results or {_EARLIER}",
+    ),
+    (
+        "facts",
+        "are the listings in this turn's results, each",
+        f"are the listings in this turn's results or {_EARLIER}, each",
+    ),
+    (
+        "facts",
+        "Code checks the prices, figures and citations in your answer against this turn's tool "
+        "results.",
+        "Code checks the prices, figures and citations in your answer against this turn's tool "
+        f"results and {_EARLIER} (an earlier cart result aside).",
+    ),
+    (
+        "format",
+        "Cite only IDs from this turn's tool results.",
+        f"Cite only IDs from this turn's tool results or {_EARLIER}.",
+    ),
+    (
+        "facts",
+        "- Tool results from earlier turns are gone. To state a fact about a store product from "
+        "earlier in the conversation, fetch it again with get_products, using the IDs in your "
+        "earlier answers' sources.",
+        "- The store keeps the tool results of this conversation's recent turns: they appear "
+        "above, where they happened, and count exactly like this turn's results, so you may state "
+        "their facts, use their figures and cite their products without reading them again. For a "
+        "store product from earlier in the conversation whose listing isn't among them, fetch it "
+        "again with get_products, using the IDs in your earlier answers' sources. An earlier "
+        "turn's cart tool result is history only: the cart now is the one near the end of this "
+        "prompt, or this turn's cart tool results.",
+    ),
+    (
+        "photos",
+        "A shopper can attach one photo to their latest message; you can't see photos from "
+        "earlier messages.",
+        "A shopper can attach one photo to each message. The photos of recent messages stay with "
+        "their message; an older one is named as no longer attached, and you can't see it.",
+    ),
+    (
+        "photos",
+        "- When the shopper sent a photo this turn: it can't settle which exact product it shows",
+        "- For every photo of the shopper's you can see, this turn's or an earlier one: it can't "
+        "settle which exact product it shows",
+    ),
+)
+
+
+def _with_carry(name: str, section: str) -> str:
+    for target, old, new in _CARRY_EDITS:
+        if target != name:
+            continue
+        if section.count(old) != 1:
+            raise ValueError(f"the carry edit {old[:40]!r} must occur once in the {name} section")
+        section = section.replace(old, new)
+    return section
+
+
 NOT_CARRIED_SECTION = """\
 When Flow doesn't carry it. "We don't carry that" is only for searches that ran and came back \
 without it: the project catalog, then our extended range. Before you say it, search again with \
@@ -395,26 +489,37 @@ so leave it out of the block, though what you say about it must still match its 
 shopper asks to see a product, cite it: its card shows its photo."""
 
 
-def shared_sections(*, photos: bool) -> tuple[str, ...]:
-    """The sections both partner modes share; with `photos`, the listing-photo version."""
+def shared_sections(*, photos: bool, carried: bool = False) -> tuple[str, ...]:
+    """The sections both partner modes share; with `photos`, the listing-photo version; with
+    `carried`, the version for a turn that re-feeds earlier turns (`_CARRY_EDITS`)."""
+
+    def section(name: str, text: str) -> str:
+        return _with_carry(name, text) if carried else text
+
     return (
         IDENTITY_SECTION,
         CATALOGS_SECTION,
-        TOOLS_SECTION_PHOTOS if photos else TOOLS_SECTION,
-        PROCEDURE_SECTION_PHOTOS if photos else PROCEDURE_SECTION,
-        FACTS_SECTION_PHOTOS if photos else FACTS_SECTION,
-        PHOTOS_SECTION,
+        section("tools", TOOLS_SECTION_PHOTOS if photos else TOOLS_SECTION),
+        section("procedure", PROCEDURE_SECTION_PHOTOS if photos else PROCEDURE_SECTION),
+        section("facts", FACTS_SECTION_PHOTOS if photos else FACTS_SECTION),
+        section("photos", PHOTOS_SECTION),
         *((PRODUCT_PHOTOS_SECTION,) if photos else ()),
         NOT_CARRIED_SECTION,
         CART_SECTION,
         GUIDE_SECTION,
         VOICE_SECTION,
-        FORMAT_SECTION,
+        section("format", FORMAT_SECTION),
     )
 
 
 # The shared sections without product photos (`shared_sections(photos=True)` adds them).
 SHARED_SECTIONS: tuple[str, ...] = shared_sections(photos=False)
+# Every carry edit applies to both photo versions (raises at import otherwise), and every edit's
+# section is one `shared_sections` passes through it.
+shared_sections(photos=False, carried=True)
+shared_sections(photos=True, carried=True)
+if {name for name, _, _ in _CARRY_EDITS} - {"tools", "procedure", "facts", "photos", "format"}:
+    raise ValueError("a carry edit names a section shared_sections doesn't edit")
 
 PARTNERS_OFF_SECTION = """\
 Partner search: off.
@@ -512,32 +617,55 @@ when it showed none that fit. This turn you can't search partners again or chang
 the partners found nothing that fits, say so in one sentence and point to what we carry. Don't \
 repeat the report line by line."""
 
+_FOLLOWUP_READ = (
+    "read them again with get_products, by their IDs in earlier answers' sources, so their prices "
+    "are checked."
+)
+if PARTNER_FOLLOWUP_NOTE.count(_FOLLOWUP_READ) != 1:
+    raise ValueError("the partner follow-up's carry edit must occur once in its note")
+# The partner follow-up's note when the turn re-feeds earlier turns (`_CARRY_EDITS`): the listings
+# they read are in the history and count, so it reads again only what isn't there.
+PARTNER_FOLLOWUP_NOTE_CARRIED = PARTNER_FOLLOWUP_NOTE.replace(
+    _FOLLOWUP_READ,
+    "their listings from earlier turns are above and count as checked, so read with get_products "
+    "only one whose listing isn't there, by its ID in an earlier answer's sources.",
+)
+
 TURN_NOTES: dict[MessageKind, str] = {
     "checkout": CHECKOUT_NOTE,
     "partners": PARTNER_FOLLOWUP_NOTE,
+}
+TURN_NOTES_CARRIED: dict[MessageKind, str] = {
+    **TURN_NOTES,
+    "partners": PARTNER_FOLLOWUP_NOTE_CARRIED,
 }
 TURN_NOTE_HEADING = "This turn:"
 
 _SEPARATOR = "\n\n"
 
 
-def static_prompt(*, partners_on: bool, photos: bool = False) -> str:
+def static_prompt(*, partners_on: bool, photos: bool = False, carried: bool = False) -> str:
     """The shared sections plus the mode's section: the cacheable prefix, the same for every
     conversation in that mode and deployment. `photos`: the model sees listing photos (the
-    service is on), so the prompt says what they are; off, it never mentions them."""
+    service is on), so the prompt says what they are; off, it never mentions them. `carried`:
+    the turn re-feeds earlier turns' records or photos (`_CARRY_EDITS`)."""
     mode = PARTNERS_ON_SECTION if partners_on else PARTNERS_OFF_SECTION
-    return _SEPARATOR.join((*shared_sections(photos=photos), mode))
+    return _SEPARATOR.join((*shared_sections(photos=photos, carried=carried), mode))
 
 
 def system_prompt(
-    state: ConversationState, *, turn_note: str | None = None, photos: bool = False
+    state: ConversationState,
+    *,
+    turn_note: str | None = None,
+    photos: bool = False,
+    carried: bool = False,
 ) -> str:
     """The static prompt for the state's mode, then the dynamic tail, which only ever grows at
     its end, so each part stays a cacheable prefix of the next turn's prompt: the state's partner
     reports, each in the compact form the model reads (the same JSON the turn's evidence is built
     from) and when it ran; then a non-empty cart (`render_cart_tail`); then a `turn_note`, under
-    "This turn:". `photos` as in `static_prompt`."""
-    parts = [static_prompt(partners_on=state.partners_on, photos=photos)]
+    "This turn:". `photos` and `carried` as in `static_prompt`."""
+    parts = [static_prompt(partners_on=state.partners_on, photos=photos, carried=carried)]
     if state.partner_reports:
         parts.append(REPORTS_HEADING)
         parts.extend(
@@ -558,6 +686,8 @@ def build_messages(
     photo: bytes | None,
     *,
     product_photos: bool = False,
+    refed: Mapping[int, Sequence[dict]] | None = None,
+    earlier_photos: Mapping[int, bytes] | None = None,
 ) -> list[dict]:
     """The model's messages: the system prompt, then the history. An answer that cited products
     carries its `<sources>` block again, so the model knows which IDs to fetch. A pressed button
@@ -566,17 +696,33 @@ def build_messages(
     part. Any other blank user message was a photo the model can no longer see
     (`EARLIER_PHOTO_TEXT`). The system message is only ever first: Qwen's chat template refuses
     one mid-conversation. `product_photos`: the turn's tool steps will add listing photos, so the
-    system prompt describes them (`static_prompt`)."""
+    system prompt describes them (`static_prompt`).
+
+    What an earlier turn carries (`nackshop.agent.carry`): `refed` maps an earlier answer's index
+    to the messages its verified record rebuilt (its tool calls, tool messages and photo
+    messages), put right before that answer; `earlier_photos` maps an earlier typed question's
+    index to the shopper's photo sent with it, attached like this turn's. When either holds
+    anything, the prompt says that earlier turns are carried (`_CARRY_EDITS`, and the partner
+    follow-up's carried note); with neither, the messages are exactly as before."""
+    refed = refed or {}
+    earlier_photos = earlier_photos or {}
+    carried = bool(refed) or bool(earlier_photos)
     photo_at = _last_user_index(messages) if photo else None
     if photo and photo_at is None:
         raise ValueError("a photo needs a user message to go with")
-    turn_note = TURN_NOTES.get(messages[-1].kind) if messages else None
-    system = system_prompt(state, turn_note=turn_note, photos=product_photos)
+    notes = TURN_NOTES_CARRIED if carried else TURN_NOTES
+    turn_note = notes.get(messages[-1].kind) if messages else None
+    system = system_prompt(state, turn_note=turn_note, photos=product_photos, carried=carried)
     convo: list[dict] = [{"role": "system", "content": system}]
     for index, message in enumerate(messages):
+        convo.extend(refed.get(index, ()))
         if photo and index == photo_at:
             text = PRESSED_TEXT.get(message.kind, message.content)
             convo.append({"role": "user", "content": _with_photo(text, photo)})
+        elif index in earlier_photos and message.role == "user" and message.kind == "text":
+            convo.append(
+                {"role": "user", "content": _with_photo(message.content, earlier_photos[index])}
+            )
         else:
             convo.append({"role": message.role, "content": _text(message)})
     return convo

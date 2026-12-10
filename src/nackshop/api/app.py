@@ -18,6 +18,12 @@ refused with `bad_state`, never replaced by a fresh one.
 Each turn logs one trace document, redacted, when its stream ends, and then re-reads the budget,
 both inside the response: Cloud Run gives an instance CPU only while a request is open.
 
+What earlier turns carry (decision drafted as F77, `nackshop.agent.carry`) is read last in
+admission and never refuses a request: each earlier answer's signed turn record is verified
+against the state's conversation, and each earlier typed question's photo decoded like this
+turn's, within the last `carried_turns` turns; one that fails is dropped and logged. The trace
+keeps their counts, sizes and the photos' hashes, never a record or a photo.
+
 `GET /api/products/{catalog}/{product_id}` is the product detail view's data (F54): one store
 product as a `ProductDetail` (`nackshop.api.detail`), read through the retriever's `get_products`
 and the color table, with no model call. A refusal is the same one `error` event as the chat
@@ -45,6 +51,7 @@ from fastapi.responses import Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pymongo import MongoClient
 
+from nackshop.agent.carry import NOTHING_CARRIED, Carried, verified_records, window_start
 from nackshop.agent.loop import run_partner_button, run_turn
 from nackshop.agent.services import MONGO_OPTIONS, Services, build_services
 from nackshop.agent.state import ConversationState, StateError
@@ -87,6 +94,8 @@ DETAIL_CACHE = "private, max-age=3600"
 NOT_FOUND_TEXT = ERROR_TEXT["not_found"]
 DETAIL_UNAVAILABLE_TEXT = "Product details are unavailable right now. Please try again shortly."
 _ASIN = re.compile(PRODUCT_ID_PATTERN)
+# The `ChatMessage` fields a trace never keeps: a signed record and a photo (F77).
+_CARRIED_FIELDS = {"record", "photo"}
 
 
 class ApiError(Exception):
@@ -123,12 +132,15 @@ class NackState:
 
 @dataclass(frozen=True)
 class Admitted:
-    """A request that passed every check: what its turn runs on."""
+    """A request that passed every check: what its turn runs on. `carried` is what earlier turns
+    carry, verified; `carried_trace` what the trace keeps of it."""
 
     messages: list[ChatMessage]
     state: ConversationState
     photo: ShopperPhoto | None
     trace_id: str
+    carried: Carried = NOTHING_CARRIED
+    carried_trace: dict | None = None
 
 
 def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
@@ -142,13 +154,17 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
        press: a typed one has words or a photo, a Checkout press comes without a photo, and a
        Partners press is refused (it belongs to `/api/partners`). `/api/partners` must end with
        the Partners press, and the last typed user message must have words, or a photo must come
-       with the request (the search is for that message, or for the photo).
+       with the request (the search is for that message, or for the photo): in `photo`, or on that
+       message (`ChatMessage.photo`), so a client that re-feeds it sends the bytes once. On either
+       route this turn's photo comes in `photo`, never on the last message.
     3. 429 `rate_limited`, per client IP.
     4. 503 `budget_exhausted`, naming the longest period whose budget is spent.
     5. 400 `bad_state`: the state token doesn't verify. No token is a fresh conversation.
     6. 400 `bad_photo` or 413 `photo_too_large`.
     7. `/api/partners` only: 503 `unavailable` while partner search isn't wired up, and 429
        `partner_limit` once the state holds `max_partner_runs` reports.
+
+    Then what earlier turns carry (`_carried`), which drops what fails and never refuses.
     """
 
     def admission(body: ChatRequest, request: Request) -> Admitted:
@@ -164,9 +180,12 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
             or _history_chars(messages) > settings.max_history_chars
         ):
             raise ApiError(413, "too_long")
+        # `/api/partners`: the search's photo, on top or on the question it goes with.
+        question_photo = last_typed.photo if kind == "partners" and last_typed else None
         if kind == "partners":
             asks = last_typed is not None and bool(last_typed.content.strip())
-            bad = messages[-1].kind != "partners" or not (asks or body.photo is not None)
+            photo_sent = body.photo is not None or question_photo is not None
+            bad = messages[-1].kind != "partners" or not (asks or photo_sent)
         else:
             last = messages[-1] if messages else None
             bad = (
@@ -176,20 +195,28 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
                 or (last.kind == "checkout" and body.photo is not None)
                 or (last.kind == "text" and not last.content.strip() and body.photo is None)
             )
-        if bad:
+        if bad or (messages and messages[-1].photo is not None):
             raise ApiError(400, "bad_request")
         if not nack.limiter.allow(client_ip(request), time.monotonic()):
             raise ApiError(429, "rate_limited")
         if (period := nack.budget.period) is not None:
             raise ApiError(503, "budget_exhausted", BUDGET_TEXT[period])
         state = _verified_state(body.state, nack)
-        photo = _decoded_photo(body.photo, settings)
+        photo = _decoded_photo(body.photo if body.photo is not None else question_photo, settings)
         if kind == "partners":
             if not nack.services.partners_wired:
                 raise ApiError(503, "unavailable", PARTNERS_UNAVAILABLE_TEXT)
             if len(state.partner_reports) >= settings.max_partner_runs:
                 raise ApiError(429, "partner_limit")
-        return Admitted(messages=messages, state=state, photo=photo, trace_id=uuid4().hex)
+        carried, carried_trace = _carried(messages, state, nack)
+        return Admitted(
+            messages=messages,
+            state=state,
+            photo=photo,
+            trace_id=uuid4().hex,
+            carried=carried,
+            carried_trace=carried_trace,
+        )
 
     return admission
 
@@ -319,6 +346,7 @@ def create_app(
             settings=settings,
             trace_id=admitted.trace_id,
             trace=steps,
+            carried=admitted.carried,
         )
         yield from _stream(nack, "chat", admitted, events, steps)
 
@@ -335,6 +363,7 @@ def create_app(
             settings=settings,
             trace_id=admitted.trace_id,
             trace=steps,
+            carried=admitted.carried,
         )
         yield from _stream(nack, "partners", admitted, events, steps)
 
@@ -382,6 +411,54 @@ def _verified_state(token: str | None, nack: NackState) -> ConversationState:
     except StateError as error:
         log.info("refused a state token: %s", error)
         raise ApiError(400, "bad_state") from error
+
+
+def _carried(
+    messages: list[ChatMessage], state: ConversationState, nack: NackState
+) -> tuple[Carried, dict | None]:
+    """What the request's earlier turns carry, verified (module docstring), and what the trace
+    keeps of it (None when the request carries nothing). Never raises: whatever fails is dropped
+    and logged."""
+    settings = nack.settings
+    sent_records = sum(1 for m in messages[:-1] if m.record is not None)
+    sent_photos = sum(1 for m in messages[:-1] if m.photo is not None)
+    if not sent_records and not sent_photos:
+        return NOTHING_CARRIED, None
+    if not settings.carry_tool_results:
+        trace = {"off": True, "records_sent": sent_records, "photos_sent": sent_photos}
+        return NOTHING_CARRIED, trace
+    records, records_dropped = verified_records(
+        messages,
+        signer=nack.services.signer,
+        settings=settings,
+        conversation_id=state.conversation_id,
+    )
+    start = window_start(messages, settings.carried_turns)
+    photos: dict[int, bytes] = {}
+    kept: list[dict | None] = []
+    photos_dropped = 0
+    for index, message in enumerate(messages[:-1]):
+        if message.photo is None:
+            continue
+        if index < start:
+            photos_dropped += 1
+            continue
+        try:
+            photo = decode_photo(message.photo, settings)
+        except PhotoError as error:
+            photos_dropped += 1
+            log.info("dropped an earlier photo that couldn't be used: %s", error.code)
+            continue
+        photos[index] = photo.data
+        kept.append(_photo_record(photo))
+    trace = {
+        "records": len(records),
+        "records_dropped": records_dropped,
+        "record_bytes": sum(len(m.record or "") for m in messages[:-1]),
+        "photos": kept,
+        "photos_dropped": photos_dropped,
+    }
+    return Carried(records=records, photos=photos), trace
 
 
 def _decoded_photo(b64: str | None, settings: Settings) -> ShopperPhoto | None:
@@ -435,8 +512,13 @@ def _stream(
             "latency_s": round(time.monotonic() - started, 3),
             "model": nack.settings.agent_model,
             "partners_on": admitted.state.partners_on,
-            "messages": [message.model_dump(mode="json") for message in admitted.messages],
+            # A record and an earlier photo never reach the trace: `carried` keeps their counts.
+            "messages": [
+                message.model_dump(mode="json", exclude=_CARRIED_FIELDS)
+                for message in admitted.messages
+            ],
             "photo": _photo_record(admitted.photo),
+            "carried": admitted.carried_trace,
             "events": records,
             "steps": steps,
             "cost_usd": done.cost_usd if done else _steps_cost(steps),
@@ -463,12 +545,15 @@ def _record(records: list[dict], event: Event, trace_id: str) -> None:
 
 
 def _event_record(event: Event) -> dict:
-    """An event as the trace keeps it: the state token by its size only; a partner report by its
-    partner IDs, a citation by its product ID and catalog, and a cart by its product IDs,
-    quantities and subtotal (the shopper saw the cards; traces stay small); anything else
-    whole."""
+    """An event as the trace keeps it: the state token and the turn record by their sizes only;
+    a partner report by its partner IDs, a citation by its product ID and catalog, and a cart by
+    its product IDs, quantities and subtotal (the shopper saw the cards; traces stay small);
+    anything else whole."""
     if isinstance(event, StateEvent):
-        return {"type": "state", "bytes": len(event.state)}
+        record = {"type": "state", "bytes": len(event.state)}
+        if event.record is not None:
+            record["record_bytes"] = len(event.record)
+        return record
     if isinstance(event, PartnerReportEvent):
         ids = [record.partner_id for record in event.report.report.records]
         return {"type": "partner_report", "partner_ids": ids, "count": len(ids)}

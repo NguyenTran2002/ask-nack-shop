@@ -12,7 +12,10 @@ export type UiErrorCode = ErrorCode | "network";
 export type MessageKind = "text" | "partners" | "checkout";
 export type Condition = "new" | "used" | "refurbished" | "unknown";
 
-export interface ChatMessage { role: "user" | "assistant"; content: string; citations?: string[]; kind?: MessageKind }
+/** `record` (an earlier answer): the signed turn record its `state` event brought, sent back as received, so the API
+ *  re-feeds what that turn read (F77). `photo` (an earlier typed question): the shopper's photo sent with it, base64 JPEG
+ *  (no prefix); this turn's photo stays in `ChatRequest.photo`. */
+export interface ChatMessage { role: "user" | "assistant"; content: string; citations?: string[]; kind?: MessageKind; record?: string; photo?: string }
 export interface ChatRequest { messages: ChatMessage[]; state?: string; photo?: string }
 
 export interface ProductCard {
@@ -55,6 +58,7 @@ export type ApiEvent =
   | { type: "suggest_partners"; reason: string }
   | { type: "partner_report"; report: SignedPartnerReport }
   | { type: "cart"; cart: Cart }
-  | { type: "state"; state: string }
+  // `record`: the turn's signed record (F77), when it ran tools; the client stores it with the turn, as received.
+  | { type: "state"; state: string; record?: string | null }
   | { type: "done"; cost_usd: number; trace_id?: string | null }
   | { type: "error"; message: string; code: UiErrorCode };

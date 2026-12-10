@@ -36,6 +36,9 @@ export interface Turn {
   steps: Step[]; answer: string; citations: string[]; cards: ProductCard[];
   suggestPartners: string | null; status: "working" | "done" | "error";
   error: { code: UiErrorCode; message: string } | null;
+  /** The turn's signed record from its `state` event (F77), kept as received and sent back with its answer; cleared once
+   *  an order is placed. */
+  record?: string;
   /** Internal: the token, partners flag, report and cart as they were when this turn was sent (or retried). */
   before: TurnBefore;
 }
@@ -56,6 +59,7 @@ export type Action =
   | { type: "retry"; id: string }
   | { type: "remove"; id: string }
   | { type: "sheet"; open: boolean; tab?: SheetTab }
+  | { type: "forgetRecords" } // an order was placed: no turn's record goes to the API again
   | { type: "reset" };
 
 export const initialConversation: Conversation = {
@@ -68,8 +72,8 @@ const snapshot = (c: Conversation): TurnBefore => ({
   state: c.state, partnersOn: c.partnersOn, report: c.report, reportTurnId: c.reportTurnId, cart: c.cart, cartTurnId: c.cartTurnId,
 });
 
-const blank = (): Pick<Turn, "steps" | "answer" | "citations" | "cards" | "suggestPartners" | "status" | "error"> =>
-  ({ steps: [], answer: "", citations: [], cards: [], suggestPartners: null, status: "working", error: null });
+const blank = (): Pick<Turn, "steps" | "answer" | "citations" | "cards" | "suggestPartners" | "status" | "error" | "record"> =>
+  ({ steps: [], answer: "", citations: [], cards: [], suggestPartners: null, status: "working", error: null, record: undefined });
 
 function change(conv: Conversation, id: string, fn: (turn: Turn) => Turn): Conversation {
   return { ...conv, turns: conv.turns.map((t) => (t.id === id ? fn(t) : t)) };
@@ -170,8 +174,10 @@ function applyEvent(conv: Conversation, turn: Turn, event: ApiEvent): Conversati
       const lined = change(conv, turn.id, (t) => ({ ...t, steps: withCartLine(t.steps, conv.cart, event.cart) }));
       return { ...lined, cart: event.cart, cartTurnId: turn.id, ...byNack("cart", conv) };
     }
-    case "state":
-      return { ...conv, state: event.state, partnersOn: conv.partnersOn || turn.kind === "partners" };
+    case "state": {
+      const next = { ...conv, state: event.state, partnersOn: conv.partnersOn || turn.kind === "partners" };
+      return event.record ? change(next, turn.id, (t) => ({ ...t, record: event.record! })) : next;
+    }
     case "done":
       return change(conv, turn.id, (t) => ({ ...t, status: "done", steps: t.steps.map((s) => ({ ...s, done: true })) }));
     case "error":
@@ -209,6 +215,10 @@ export function reduce(conv: Conversation, action: Action): Conversation {
       return { ...conv, turns: conv.turns.filter((t) => t.id !== action.id) };
     case "sheet":
       return { ...conv, sheet: { open: action.open, tab: action.tab ?? conv.sheet.tab }, sheetBy: "shopper" };
+    case "forgetRecords":
+      return conv.turns.some((t) => t.record !== undefined)
+        ? { ...conv, turns: conv.turns.map(({ record: _record, ...t }) => t) }
+        : conv;
     case "reset":
       return initialConversation;
   }

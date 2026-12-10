@@ -194,7 +194,9 @@ def test_non_image_photo(serve):
 
 
 def test_too_long_message_and_history(serve):
-    settings = make_settings(max_message_chars=20, max_history=3, max_history_chars=50)
+    settings = make_settings(
+        max_message_chars=20, max_history=3, max_history_chars=50, carried_turns=1
+    )
     api = serve(make_kit([HELLO], settings=settings))
     refused(api.chat("x" * 21), 413, "too_long")  # the message
     refused(api.chat("a", "b", "c", "d", "e"), 413, "too_long")  # too many messages
@@ -321,8 +323,10 @@ def test_trace_redacts_pii_and_keeps_ids(serve):
     assert tool_call["arguments"] == {"ids": ["1604189274"]}
     model_call = next(r for r in doc["steps"] if r["type"] == "model_call")
     assert model_call["tool_calls"][0]["arguments"] == {"ids": ["1604189274"]}
-    # The state token is recorded by its size, never itself.
-    assert {"type": "state", "bytes": len(token)} in doc["events"] and token not in str(doc)
+    # The state token and the turn record are recorded by their sizes, never themselves.
+    [record] = [e.record for e in events if e.type == "state"]
+    state_doc = {"type": "state", "bytes": len(token), "record_bytes": len(record)}
+    assert state_doc in doc["events"] and token not in str(doc) and record not in str(doc)
     signer = kit.services.signer
     assert doc["conversation_id"] == signer.verify_state(token, max_bytes=10**6).conversation_id
 

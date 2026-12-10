@@ -38,6 +38,32 @@ describe("toMessages", () => {
     expect(m[3]).not.toHaveProperty("kind");
   });
 
+  test("an answer takes its turn's record along, as received, and a typed question its photo", () => {
+    const photo = { preview: "blob:q", data: "PHOTO" };
+    let c = finished(initialConversation, "t1", "text", "Q", "A", ["B1"], photo);
+    c = reduce(c, { type: "send", turn: { id: "t2", kind: "partners", text: "", photo } });
+    c = reduce(c, { type: "event", id: "t2", event: { type: "text", delta: "P" } });
+    c = reduce(c, { type: "event", id: "t2", event: { type: "state", state: "S2", record: "REC2" } });
+    c = reduce(c, { type: "event", id: "t2", event: { type: "done", cost_usd: 0 } });
+    expect(toMessages(c.turns)).toEqual([
+      { role: "user", content: "Q", photo: "PHOTO" },
+      { role: "assistant", content: "A", citations: ["B1"] },
+      { role: "user", content: "", kind: "partners" }, // a press never carries a photo
+      { role: "assistant", content: "P", record: "REC2" },
+    ]);
+  });
+
+  test("a turn without a record, or after an order, sends none", () => {
+    let c = finished(initialConversation, "t1", "text", "Q", "A", [], undefined, "S1");
+    expect(toMessages(c.turns)[1]).not.toHaveProperty("record");
+    c = reduce(c, { type: "send", turn: { id: "t2", kind: "text", text: "Q2" } });
+    c = reduce(c, { type: "event", id: "t2", event: { type: "state", state: "S2", record: "REC" } });
+    c = reduce(c, { type: "event", id: "t2", event: { type: "done", cost_usd: 0 } });
+    expect(toMessages(c.turns)[3]).toEqual({ role: "assistant", content: "", record: "REC" });
+    c = reduce(c, { type: "forgetRecords" });
+    expect(toMessages(c.turns).some((m) => "record" in m)).toBe(false);
+  });
+
   test("citations are capped at 20 and omitted when empty", () => {
     const ids = Array.from({ length: 25 }, (_, i) => `B${i}`);
     const c = finished(initialConversation, "t1", "text", "Q", "A", ids);
@@ -55,22 +81,22 @@ const pairs = (n: number, size = 1): ChatMessage[] =>
   ]).flat();
 
 describe("trimHistory", () => {
-  test("trimHistory keeps the last 20 messages and starts with a user message", () => {
+  test("trimHistory keeps ten earlier turns and the last message (21), starting with a user message", () => {
     const all = [...pairs(25), { role: "user", content: "last" } as ChatMessage];
     const out = trimHistory(all);
-    expect(out).toHaveLength(19);
+    expect(out).toHaveLength(21);
     expect(out[0].role).toBe("user");
     expect(out.at(-1)).toEqual({ role: "user", content: "last" });
   });
 
-  test("trimHistory drops the oldest pairs until under 40,000 characters", () => {
-    const all = [...pairs(6, 10_000), { role: "user", content: "last" } as ChatMessage];
+  test("trimHistory drops the oldest pairs until under 60,000 characters", () => {
+    const all = [...pairs(6, 15_000), { role: "user", content: "last" } as ChatMessage];
     const out = trimHistory(all);
-    expect(out.reduce((n, m) => n + m.content.length, 0)).toBeLessThanOrEqual(40_000);
+    expect(out.reduce((n, m) => n + m.content.length, 0)).toBeLessThanOrEqual(60_000);
     expect(out[0].role).toBe("user");
     expect(out.at(-1)?.content).toBe("last");
     expect(out[0].content.startsWith("q")).toBe(true);
-    expect(out.length).toBe(3); // the last pair (20,000) plus the new message; two pairs would be 40,004
+    expect(out.length).toBe(3); // the last pair (30,000) plus the new message; two pairs would be 60,004
   });
 
   test("trimHistory never drops the last message, even when it alone is over the limit", () => {
@@ -93,15 +119,24 @@ describe("trimHistory", () => {
 
   test("trimHistory with a long conversation of cited answers stays under the API's limit", () => {
     const all: ChatMessage[] = [];
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 12; i++) {
       all.push({ role: "user", content: "q".repeat(1_000) });
       all.push({ role: "assistant", content: "a".repeat(1_000), citations: Array.from({ length: 20 }, () => "B".repeat(200)) });
     }
     all.push({ role: "user", content: "last" });
     const out = trimHistory(all);
     const apiChars = out.reduce((n, m) => n + m.content.length + (m.citations ?? []).reduce((k, c) => k + c.length, 0), 0);
-    expect(apiChars).toBeLessThanOrEqual(40_000);
+    expect(apiChars).toBeLessThanOrEqual(60_000);
     expect(out.at(-1)?.content).toBe("last");
+  });
+
+  test("trimHistory counts neither a record nor a photo toward the characters", () => {
+    const all: ChatMessage[] = [
+      { role: "user", content: "q", photo: "P".repeat(100_000) },
+      { role: "assistant", content: "a", record: "R".repeat(100_000) },
+      { role: "user", content: "last" },
+    ];
+    expect(trimHistory(all)).toEqual(all);
   });
 
   test("trimHistory leaves a short history alone", () => {
@@ -133,6 +168,43 @@ describe("buildRequest", () => {
     expect(chat.body.messages.at(-1)).toEqual({ role: "user", content: "next" });
   });
 
+  test("buildRequest sends this turn's photo at the top only, and earlier turns' photos and records on their messages", () => {
+    const first = { preview: "blob:1", data: "ONE" };
+    let c = finished(initialConversation, "t1", "text", "Q", "A", [], first, "S1");
+    c = reduce(c, { type: "send", turn: { id: "t2", kind: "text", text: "Q2", photo: { preview: "blob:2", data: "TWO" } } });
+    c = reduce(c, { type: "event", id: "t2", event: { type: "state", state: "S2", record: "R2" } });
+    c = reduce(c, { type: "event", id: "t2", event: { type: "done", cost_usd: 0 } });
+    c = reduce(c, { type: "send", turn: { id: "t3", kind: "text", text: "Q3", photo: { preview: "blob:3", data: "THREE" } } });
+    expect(buildRequest(c, "t3").body).toEqual({
+      messages: [
+        { role: "user", content: "Q", photo: "ONE" },
+        { role: "assistant", content: "A" },
+        { role: "user", content: "Q2", photo: "TWO" },
+        { role: "assistant", content: "", record: "R2" },
+        { role: "user", content: "Q3" },
+      ],
+      state: "S2",
+      photo: "THREE",
+    });
+  });
+
+  test("a Partners press sends the typed question's photo once: on the question, or on top when it was trimmed away", () => {
+    const photo = { preview: "blob:q", data: "QPHOTO" };
+    let c = finished(initialConversation, "t1", "text", "Q", "A", [], photo, "S1");
+    c = reduce(c, { type: "send", turn: { id: "t2", kind: "partners", text: "", photo } });
+    const once = buildRequest(c, "t2").body;
+    expect(once.messages[0]).toEqual({ role: "user", content: "Q", photo: "QPHOTO" });
+    expect("photo" in once).toBe(false);
+    expect(JSON.stringify(once).split("QPHOTO")).toHaveLength(2);
+    // Ten later turns push the question out of the history: the photo goes on top again.
+    let long = finished(initialConversation, "t1", "text", "Q", "A", [], photo, "S1");
+    for (let i = 0; i < 10; i++) long = finished(long, `p${i}`, "partners", "", `P${i}`);
+    long = reduce(long, { type: "send", turn: { id: "last", kind: "partners", text: "", photo } });
+    const top = buildRequest(long, "last").body;
+    expect(top.messages.some((m) => m.photo)).toBe(false);
+    expect(top.photo).toBe("QPHOTO");
+  });
+
   test("buildRequest leaves the state out until there is one, and excludes the turn's later siblings", () => {
     const c = reduce(initialConversation, { type: "send", turn: { id: "t1", kind: "text", text: "Q" } });
     const r = buildRequest(c, "t1");
@@ -151,7 +223,7 @@ describe("buildRequest", () => {
     for (let i = 0; i < 25; i++) c = finished(c, `t${i}`, "text", `q${i}`, `a${i}`);
     c = reduce(c, { type: "send", turn: { id: "last", kind: "text", text: "now" } });
     const m = buildRequest(c, "last").body.messages;
-    expect(m.length).toBeLessThanOrEqual(20);
+    expect(m.length).toBe(21); // ten earlier turns and this one
     expect(m[0].role).toBe("user");
     expect(m.at(-1)?.content).toBe("now");
   });

@@ -357,6 +357,7 @@ export function useSession(opts: SessionOptions = {}): Session {
         const cart = conv().cart;
         if (!cart || cart.lines.length === 0 || isBusy(conv()) || stageCell.ref.current !== "chat") return;
         orderCell.set(makeOrder(cart));
+        commit({ type: "forgetRecords" }); // what the conversation read stays with the order, not the next request
         commit({ type: "sheet", open: false });
         if (goStage("placeOrder") === "clearing") later(() => goStage("takeoverDone"), TAKEOVER_MS);
       },

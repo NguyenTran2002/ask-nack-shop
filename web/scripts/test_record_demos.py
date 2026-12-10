@@ -116,19 +116,25 @@ def test_bodies_are_built_as_the_ui_builds_them():
     assert (jpeg.format, jpeg.size) == ("JPEG", (1024, 768))
 
     # Partners: its own endpoint, the answer as history (text deltas joined, citations once
-    # each), the pressed message, the real token, and the typed question's photo again.
+    # each), the pressed message, the real token, and the typed question's photo again, once:
+    # on its question, where the API searches with it and re-feeds it (F77).
     assert url2 == "http://localhost:8010/api/partners"
     assert body2 == {
         "messages": [
-            {"role": "user", "content": "Is this cubby a good price?"},
+            {"role": "user", "content": "Is this cubby a good price?", "photo": body1["photo"]},
             {"role": "assistant", "content": "Answer 1, in two pieces.", "citations": ["B1", "B2"]},
             {"role": "user", "content": "", "kind": "partners"},
         ],
         "state": "REAL-TOKEN-1",
+    }
+    # Checkout: no photo of its own; the latest token; the earlier typed question keeps its photo
+    # (F77: the API re-feeds it).
+    assert url3 == "http://localhost:8010/api/chat"
+    assert body3["messages"][0] == {
+        "role": "user",
+        "content": "Is this cubby a good price?",
         "photo": body1["photo"],
     }
-    # Checkout: no photo; the latest token.
-    assert url3 == "http://localhost:8010/api/chat"
     assert body3["messages"][-1] == {"role": "user", "content": "", "kind": "checkout"}
     assert body3["messages"][3] == {
         "role": "assistant",
@@ -182,6 +188,20 @@ def test_a_flagged_figure_is_saved_and_sent_back_as_the_ui_has_it():
     assert sent == "Answer 1, about <unverified>$34.00</unverified>."
 
 
+def test_a_turns_record_goes_back_on_its_answer_and_is_never_saved():
+    with_record = turn_events(1)
+    for event in with_record:
+        if event["type"] == "state":
+            event["record"] = "REAL-RECORD-1"
+    api = FakeApi([with_record, turn_events(2), turn_events(3)])
+    assert run(["--only", "cubby"], api) == 0
+    assert api.sent[1][1]["messages"][1]["record"] == "REAL-RECORD-1"
+    assert api.sent[2][1]["messages"][1]["record"] == "REAL-RECORD-1"
+    assert "record" not in api.sent[2][1]["messages"][3]
+    text = rd.OUT.read_text()
+    assert "REAL-RECORD" not in text and '"record"' not in text
+
+
 def test_citations_are_the_first_20_cited_ids():
     ids = [f"B{i:02d}" for i in range(25)]
     api = FakeApi([turn_events(1, cite=ids), turn_events(2), turn_events(3), turn_events(4)])
@@ -195,10 +215,10 @@ def test_history_is_trimmed_as_the_ui_trims_it():
     messages = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}] * 12
     messages.append({"role": "user", "content": "last"})
     trimmed = rd.trim_history(messages)
-    assert len(trimmed) == 19 and trimmed[0]["role"] == "user" and trimmed[-1]["content"] == "last"
+    assert len(trimmed) == 21 and trimmed[0]["role"] == "user" and trimmed[-1]["content"] == "last"
     long = [
-        {"role": "user", "content": "x" * 30_000},
-        {"role": "assistant", "content": "y" * 9_000},
+        {"role": "user", "content": "x" * 45_000},
+        {"role": "assistant", "content": "y" * 14_000},
     ]
     long.append({"role": "user", "content": "z" * 2_000, "citations": []})
     assert rd.trim_history(long) == long[2:]

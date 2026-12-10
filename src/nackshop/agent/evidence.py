@@ -10,10 +10,12 @@ A partner report's converted amounts (marked `≈USD`, F37) enter as approximate
 so does every number of an outcome marked approximate (a calculation over one of them); an
 outcome marked unverified (a calculation over a number from nowhere) adds no numbers at all.
 `input_support` is how the tool runtime decides which a calculation is.
+
+Results an earlier turn's verified record re-feeds (`add_carried`) count exactly like this turn's.
 """
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
@@ -29,6 +31,7 @@ from nackshop.partners.fx import split_approximate
 
 if TYPE_CHECKING:
     from nackshop.agent.tools import ToolOutcome
+    from nackshop.contracts.records import CarriedEvidence
 
 ORDER_RULE_MESSAGE = (
     "The extended range opens only after the project catalog. Search project-2020 first "
@@ -159,6 +162,30 @@ class TurnEvidence:
             self._project_opened_at is None or step < self._project_opened_at
         ):
             self._project_opened_at = step
+
+    def add_carried(
+        self,
+        content: str,
+        kind: "CarriedEvidence",
+        citable: Mapping[str, CitationCatalog],
+        cards: Mapping[str, ProductCard],
+    ) -> None:
+        """Take in one result an earlier turn's verified record re-feeds (`nackshop.agent.carry`):
+        its numbers as its own turn counted them, its citable IDs and their cards, exactly as
+        `add` takes in this turn's. It neither opens the extended range (the order rule is per
+        turn) nor counts as the cart (the state's cart is the cart)."""
+        if kind == "exact":
+            self.pool.add_text(content)
+        elif kind == "approximate":
+            self.pool.add_approximate(evidence_numbers(content))
+        elif kind == "partner":
+            _add_partner_text(self.pool, content)
+        for product_id, catalog in citable.items():
+            card = cards.get(product_id)
+            if card is None:  # a citable product needs its card (a citation carries it)
+                continue
+            self.citable[product_id] = catalog
+            self.cards[product_id] = card
 
 
 def _add_partner_text(pool: NumberPool, text: str) -> None:

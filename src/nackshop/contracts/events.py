@@ -173,12 +173,16 @@ class CartEvent(BaseModel):
 
 
 class StateEvent(BaseModel):
-    """The signed conversation state token, emitted once per successful turn, just before `done`."""
+    """The signed conversation state token, emitted once per successful turn, just before `done`.
+    `record` is the turn's signed record (`nackshop.contracts.records`), when the turn ran tools
+    and carrying is on: the client keeps it with this turn's answer and sends it back on that
+    assistant message (`ChatMessage.record`). Older events parse to None."""
 
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["state"] = "state"
     state: str = Field(min_length=1)
+    record: str | None = Field(default=None, min_length=1)
 
 
 class DoneEvent(BaseModel):

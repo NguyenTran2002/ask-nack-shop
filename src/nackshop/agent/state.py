@@ -11,12 +11,20 @@ token signed before the cart existed still verifies, with an empty cart (`v` sta
 holds its product card and price, so an edited cart fails the signature like any other edit.
 `/api/chat` turns update the state too, so nothing here assumes only the partners endpoint
 changes it.
+
+The same signer signs each turn's record (`sign_record`, decision drafted as F77): the tool
+results a finished turn carries into later turns, which the client keeps beside that turn's answer.
+A record token is `<payload>.<sig>` like the state's, under its own domain, its payload the
+record's JSON compressed with zlib (tool results are repetitive JSON: about four times smaller).
+`verify_record` checks the signature before it decompresses anything, bounds what it inflates, and
+refuses a record from another conversation; the caller drops a record that fails (never the turn).
 """
 
 import base64
 import binascii
 import hashlib
 import hmac
+import zlib
 from typing import Literal
 from uuid import uuid4
 
@@ -24,10 +32,15 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from nackshop.contracts.cart import Cart
 from nackshop.contracts.partners import PartnerReport, SignedPartnerReport
+from nackshop.contracts.records import TurnRecord
 
 MIN_SECRET_BYTES = 16
 _STATE_DOMAIN = b"nackshop/state/v1\n"
 _REPORT_DOMAIN = b"nackshop/partner-report/v1\n"
+_RECORD_DOMAIN = b"nackshop/turn-record/v1\n"
+# The most a verified record's payload may inflate to: far above any real turn's (a 20-step turn of
+# full searches is about 1 MB of JSON), and a bound even on the server's own payloads.
+MAX_RECORD_JSON_BYTES = 8 * 1024 * 1024
 
 
 class StateError(ValueError):
@@ -143,3 +156,41 @@ class StateSigner:
 
     def _report_mac(self, report: PartnerReport) -> str:
         return self._mac(_REPORT_DOMAIN, report.model_dump_json().encode()).hex()
+
+    def sign_record(self, record: TurnRecord) -> str:
+        """A turn record's token: its JSON compressed, then signed like the state."""
+        payload = _b64(zlib.compress(record.model_dump_json().encode(), 6))
+        return f"{payload}.{_b64(self._mac(_RECORD_DOMAIN, payload.encode('ascii')))}"
+
+    def verify_record(self, token: str, *, max_bytes: int, conversation_id: str) -> TurnRecord:
+        """The record a token carries, or `StateError`: malformed, longer than `max_bytes`,
+        tampered with, signed for something else, too large inflated, or of another
+        conversation. The signature is checked before anything is decompressed."""
+        if not isinstance(token, str):
+            raise StateError("bad record token")
+        if len(token.encode("utf-8", "replace")) > max_bytes:
+            raise StateError("record token too large")
+        payload, dot, sig = token.partition(".")
+        if not dot or not payload or not sig or "." in sig:
+            raise StateError("bad record token")
+        try:
+            payload_bytes, sig_bytes = payload.encode("ascii"), sig.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise StateError("bad record token") from exc
+        expected = _b64(self._mac(_RECORD_DOMAIN, payload_bytes)).encode("ascii")
+        if not hmac.compare_digest(expected, sig_bytes):
+            raise StateError("bad record signature")
+        inflate = zlib.decompressobj()
+        try:
+            data = inflate.decompress(_unb64(payload), MAX_RECORD_JSON_BYTES)
+        except zlib.error as exc:
+            raise StateError("bad record payload") from exc
+        if inflate.unconsumed_tail or not inflate.eof:
+            raise StateError("bad record payload")
+        try:
+            record = TurnRecord.model_validate_json(data)
+        except (ValidationError, ValueError) as exc:
+            raise StateError("bad record payload") from exc
+        if not hmac.compare_digest(record.conversation_id, conversation_id):
+            raise StateError("record of another conversation")
+        return record

@@ -25,6 +25,15 @@ carrying product photos that the route refuses is asked again without them, wait
 left of the turn, with notes in their place and photos off for the rest of the turn (`_complete`),
 so a photo never fails a turn.
 
+What earlier turns read comes back with the request (`nackshop.agent.carry`, decision drafted
+as F77): each verified turn record is re-fed as real history before its answer, with its photos
+rebuilt, its results counted as evidence like this turn's, and the shopper's earlier photos on
+their questions; over `request_image_cap` images (or this turn's own count, when more), search
+thumbnails go first, then listing photos, then the shopper's photos, oldest first and earlier
+turns' before this turn's within each (`RequestImages.fit`, before every model call). Each
+successful turn that ran tools sends its own record on its `state` event (the partner button
+sends its follow-up's).
+
 A `<suggest_partners>` suggestion reaches the shopper only while partners are off and partner
 search is wired up (`Services.partners_wired`): otherwise the button would only be refused, so the
 suggestion is dropped before the checks, like one made with partners on.
@@ -52,6 +61,7 @@ Every list of IDs in it sits under a key the API's redaction keeps (`call_id`, `
 
 import json
 import logging
+import re
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
@@ -64,6 +74,17 @@ import openai
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
 from pydantic import ValidationError
 
+from nackshop.agent.carry import (
+    NOTHING_CARRIED,
+    Carried,
+    Rebuilt,
+    RequestImages,
+    TurnRecorder,
+    add_to_evidence,
+    rebuild,
+    record_token,
+    within_budget,
+)
 from nackshop.agent.checks import DraftAnswer, check_answer, finalize, parse_answer, repair_note
 from nackshop.agent.evidence import TurnEvidence
 from nackshop.agent.partners import run_partners
@@ -151,6 +172,7 @@ def run_turn(
     llm: MeteredChatClient | None = None,
     gave_up_text: str = GAVE_UP_TEXT,
     timeout_s: float | None = None,
+    carried: Carried = NOTHING_CARRIED,
 ) -> Iterator[Event]:
     """One chat turn's events: for each tool call a `step` and a `tool_call`, then its
     `tool_result` (and a `partner_report` after an `ask_partners` result, a `cart` after a cart
@@ -163,7 +185,9 @@ def run_turn(
     `timeout_s` replaces `turn_timeout_s` as the turn's deadline, counted from its start, which
     also bounds each model call's wait (module docstring). A turn
     ending with the Partners press is the partner follow-up: the tools less
-    `FOLLOWUP_EXCLUDED_TOOLS`, capped at `followup_max_steps`."""
+    `FOLLOWUP_EXCLUDED_TOOLS`, capped at `followup_max_steps`. `carried`: the verified records and
+    photos of earlier turns (`nackshop.agent.carry`; the API's `verified_records`), re-fed
+    before their answers; the `state` event carries this turn's own record."""
     trace_id = trace_id or uuid4().hex
     records: list[dict] = trace if trace is not None else []
     step: int | None = None
@@ -173,14 +197,57 @@ def run_turn(
         followup = kind == "partners"
         if llm is None:
             llm = services.turn_client(settings, trace_id)
-        convo = build_messages(
-            messages, state, photo, product_photos=services.product_photos is not None
+        # The turn's deadline counts from here, so fetching carried photos is inside it.
+        started = clock()
+        if not settings.carry_tool_results:
+            carried = NOTHING_CARRIED
+        carried_chars = over_budget = 0
+        if carried:  # the re-fed text's budget: the oldest records drop out whole
+            carried, carried_chars, over_budget = within_budget(
+                carried, settings.carried_text_chars
+            )
+        own_images = 1 if photo else 0  # this turn's shopper photo; its product photos follow
+        rebuilt = (
+            rebuild(carried, services.product_photos, settings, own_images=own_images)
+            if carried
+            else Rebuilt()
         )
+        convo = build_messages(
+            messages,
+            state,
+            photo,
+            product_photos=services.product_photos is not None,
+            refed=rebuilt.refed,
+            earlier_photos=rebuilt.earlier_photos,
+        )
+        # The cap watches a request that carries earlier turns; one that carries nothing is as
+        # before (F61 bounds this turn's own photos).
+        images = (
+            RequestImages(convo, len(convo) - 1, settings.request_image_cap) if carried else None
+        )
+        capped = images.fit() if images is not None else (0, 0)  # rebuild's own cut, applied
         evidence = TurnEvidence(
             shopper_texts=[m.content for m in messages if m.role == "user"],
             partner_reports=[signed.report for signed in state.partner_reports],
             cart=state.cart,
         )
+        if carried:
+            add_to_evidence(evidence, carried)
+        if carried or over_budget:
+            records.append(
+                {
+                    "type": "carried",
+                    "answers": len(carried.records),
+                    "steps": sum(len(r.steps) for r in carried.records.values()),
+                    "shopper_photos": len(carried.photos),
+                    "photos_attached": images.carried if images else 0,  # after the cap
+                    "photos_not_loaded": rebuilt.dropped,
+                    "photos_capped": capped[0],
+                    "carried_chars": carried_chars,
+                    "records_over_budget": over_budget,
+                }
+            )
+        recorder = TurnRecorder()
         history = history_for_partners(messages, last_is_this_turn=True)
         excluded = FOLLOWUP_EXCLUDED_TOOLS if followup else frozenset()
         tools = tool_specs(partners_on=state.partners_on, exclude=excluded)
@@ -192,18 +259,29 @@ def run_turn(
         deadline_s = settings.turn_timeout_s if timeout_s is None else timeout_s
         repairs_left = settings.answer_repairs
         sent_back: DraftAnswer | None = None  # the draft the last repair round sent back
-        seen_ids: set[str] = set()
+        seen_ids: set[str] = set(rebuilt.calls)  # a new call never reuses a carried call's ID
         unsearched: set[str] = set()  # catalogs a search failed on, with no later success (F44)
-        started = clock()
         suggestable = not ctx.state.partners_on and services.partners_wired
         photos = TurnPhotos(settings, enabled=services.product_photos is not None)
         for step in range(max_steps):
             elapsed = clock() - started
             last = step == max_steps - 1 or elapsed >= deadline_s
             wait_s = _call_timeout(settings, deadline_s - elapsed)
+            # Over the cap: thumbnails first, then listing photos, then the shopper's photos.
+            if images is not None and (dropped := images.fit())[0]:
+                records.append(
+                    {
+                        "type": "photos_capped",
+                        "step": step,
+                        "count": dropped[0],
+                        "this_turn": dropped[1],
+                    }
+                )
             # A retry waits what is left of the turn when it starts (`_left`), never a fresh wait.
             left = partial(_left, settings, clock, started, deadline_s)
-            ask = partial(_complete, llm, settings, convo, tools, photos, records, step, left)
+            ask = partial(
+                _complete, llm, settings, convo, tools, photos, records, step, left, images
+            )
             try:
                 completion = ask(last, wait_s)
             except openai.APITimeoutError:
@@ -227,7 +305,16 @@ def run_turn(
                     yield ErrorEvent(code="internal", message=INTERNAL_ERROR)
                     return
                 yield from _tool_step(
-                    message, calls, ctx, evidence, step, convo, records, unsearched, photos
+                    message,
+                    calls,
+                    ctx,
+                    evidence,
+                    step,
+                    convo,
+                    records,
+                    unsearched,
+                    photos,
+                    recorder,
                 )
                 continue
 
@@ -289,7 +376,15 @@ def run_turn(
         else:  # not reachable: the last step (max_steps >= 1) always answers
             raise RuntimeError("the turn ended without an answer")
 
-        yield StateEvent(state=services.signer.sign_state(ctx.state))
+        record = record_token(
+            recorder,
+            ctx.state.conversation_id,
+            convo,
+            signer=services.signer,
+            settings=settings,
+            trace=records,
+        )
+        yield StateEvent(state=services.signer.sign_state(ctx.state), record=record)
         yield DoneEvent(cost_usd=llm.meter.cost_usd, trace_id=trace_id)
     except Exception as error:
         log.exception("turn %s failed at step %s", trace_id, step)
@@ -307,6 +402,7 @@ def run_partner_button(
     trace_id: str | None = None,
     trace: list[dict] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    carried: Carried = NOTHING_CARRIED,
 ) -> Iterator[Event]:
     """The partner button's events: a `step`, the `partner_report`, then the follow-up's events
     (its tool steps, one `text` and its `citation`s), then the `state` (partners on, with the
@@ -322,7 +418,9 @@ def run_partner_button(
     The follow-up shares the request's deadline: it gets what is left of `turn_timeout_s`, counted
     from this turn's start, but at least `FOLLOWUP_MIN_TIMEOUT_S`. One that fails or gives up
     sends a fixed sentence instead (`FOLLOWUP_FALLBACK_TEXT`, or `FOLLOWUP_NOTHING_FOUND_TEXT`
-    when the report has no offers), then the state."""
+    when the report has no offers), then the state. The follow-up re-feeds `carried` like any turn,
+    and the `state` event carries its record (the report itself rides in the signed state, which
+    every later turn's prompt lists)."""
     started = clock()
     trace_id = trace_id or uuid4().hex
     records: list[dict] = trace if trace is not None else []
@@ -370,6 +468,7 @@ def run_partner_button(
         yield PartnerReportEvent(report=signed)
         found = any(record.offers for record in signed.report.records)
         left_s = settings.turn_timeout_s - (clock() - started)
+        followup_record: list[str] = []
         yield from _follow_up(
             messages,
             new_state,
@@ -381,9 +480,11 @@ def run_partner_button(
             fallback=FOLLOWUP_FALLBACK_TEXT if found else FOLLOWUP_NOTHING_FOUND_TEXT,
             timeout_s=max(FOLLOWUP_MIN_TIMEOUT_S, left_s),
             clock=clock,
+            carried=carried,
+            record_out=followup_record,
         )
         # The follow-up offers no tool that changes the state: the turn's state is `new_state`.
-        yield StateEvent(state=token)
+        yield StateEvent(state=token, record=followup_record[0] if followup_record else None)
         yield DoneEvent(cost_usd=llm.meter.cost_usd, trace_id=trace_id)
     except Exception as error:
         log.exception("partner button %s failed", trace_id)
@@ -406,12 +507,15 @@ def _follow_up(
     fallback: str,
     timeout_s: float,
     clock: Callable[[], float],
+    carried: Carried = NOTHING_CARRIED,
+    record_out: list[str] | None = None,
 ) -> Iterator[Event]:
     """The partner follow-up's events for the shopper: a `run_turn` on `state` (which holds the
     new report) with no photo and a deadline of `timeout_s`, metered as `partner_followup` on
-    `llm`'s meter, its trace in `records`. Its `state` and `done` are dropped (the button sends
-    its own). When it gives up, its answer is `fallback`; its `error` becomes a `followup_error`
-    record and `fallback`, unless its answer already went out."""
+    `llm`'s meter, its trace in `records`, re-feeding `carried`. Its `state` and `done` are
+    dropped (the button sends its own); the record its `state` carried goes into `record_out`.
+    When it gives up, its answer is `fallback`; its `error` becomes a `followup_error` record and
+    `fallback`, unless its answer already went out."""
     answered = False
     for event in run_turn(
         messages,
@@ -425,12 +529,16 @@ def _follow_up(
         llm=llm.scoped(who="agent", purpose="partner_followup"),
         gave_up_text=fallback,
         timeout_s=timeout_s,
+        carried=carried,
     ):
         if isinstance(event, ErrorEvent):
             records.append({"type": "followup_error"})
             if not answered:
                 yield TextEvent(delta=fallback)
-        elif not isinstance(event, StateEvent | DoneEvent):
+        elif isinstance(event, StateEvent):
+            if event.record is not None and record_out is not None:
+                record_out.append(event.record)
+        elif not isinstance(event, DoneEvent):
             answered = answered or isinstance(event, TextEvent)
             yield event
 
@@ -445,16 +553,19 @@ def _tool_step(
     records: list[dict],
     unsearched: set[str],
     photos: TurnPhotos,
+    recorder: TurnRecorder,
 ) -> Iterator[Event]:
     """One tool step's events. Runs the calls, then adds each result, in call order, to the
     evidence and the conversation; an `ask_partners` report goes into `ctx.state` unless it would
     push the signed state past `max_state_bytes`, and so does a changed cart (the runtime checked
     its size). Then the photos of the store products the results showed go to the model in one
-    message after the tool messages (`_attach_photos`)."""
+    message after the tool messages (`_attach_photos`). `recorder` notes the step for the turn's
+    record, as the model saw it."""
     services, settings = ctx.services, ctx.settings
     if message.content and message.content.strip():
         records.append({"type": "narration", "step": step, "text": message.content})
     convo.append(_assistant_with_calls(message, calls))
+    recorder.start_step(convo[-1])
     for call in calls:
         yield StepEvent(label=step_label(call))
         yield ToolCallEvent(call_id=call.id, name=call.name, arguments=_arguments(call))
@@ -488,6 +599,7 @@ def _tool_step(
             cards=result_cards(call.name, outcome),
         )
         convo.append({"role": "tool", "tool_call_id": call.id, "content": outcome.content})
+        recorder.add_result(call, outcome)
         shown.append((call.name, outcome))
         if signed is not None:
             # The partner cap and the size check of later calls count this report.
@@ -514,7 +626,7 @@ def _tool_step(
                     "reason": outcome.refused,
                 }
             )
-    _attach_photos(ctx, photos, shown, convo, records, step)
+    _attach_photos(ctx, photos, shown, convo, records, step, recorder)
 
 
 def _attach_photos(
@@ -524,6 +636,7 @@ def _attach_photos(
     convo: list[dict],
     records: list[dict],
     step: int,
+    recorder: TurnRecorder | None = None,
 ) -> None:
     """The photos of the store products one step's results showed, as one `user` message after
     its tool messages (`nackshop.agent.photos`), naming any shown product that gets none and had
@@ -549,6 +662,8 @@ def _attach_photos(
     if plan:  # a message with photos, which a refusal replaces with a note naming them all
         photos.messages.append((message, [*(r.product_id for r in plan), *unsent]))
     convo.append(message)
+    if recorder is not None:
+        recorder.add_photos(message, plan, loaded, unsent, refused=not photos.enabled)
     pairs = list(zip(plan, loaded, strict=True))
     records.append(
         {
@@ -589,20 +704,27 @@ def _complete(
     records: list[dict],
     step: int,
     left: Callable[[], float],
+    images: RequestImages | None,
     last: bool,
     timeout_s: float,
 ) -> ChatCompletion:
     """One step's model call, waiting `timeout_s`. When a request carrying this turn's product
-    photos is refused (`_PHOTO_REFUSALS`), each photo message is replaced by a note naming its
-    products as having no photo the model can see (`refused_message`), photos stay off for the
-    rest of the turn (later steps name their products in a note instead), and the step is asked
-    once more, waiting `left()`: what is left of the turn by then."""
+    photos, or earlier turns' images, is refused (`_PHOTO_REFUSALS`), each photo message is
+    replaced by a note naming its products as having no photo the model can see
+    (`refused_message`), every earlier image reads as no longer attached (`images`), photos stay
+    off for the rest of the turn (later steps name their products in a note instead), and the
+    step is asked once more, waiting `left()`: what is left of the turn by then."""
     try:
         return llm.chat.completions.create(
             **_request(settings, convo, tools, last, timeout_s=timeout_s)
         )
     except openai.APIStatusError as error:
-        if not photos.messages or error.status_code not in _PHOTO_REFUSALS:
+        carried = images.carried if images is not None else 0
+        if (
+            not (photos.messages or carried)
+            or error.status_code not in _PHOTO_REFUSALS
+            or _context_overflow(error)
+        ):
             raise
         log.warning(
             "step %s: a request with product photos was refused (%s %s); asking without them",
@@ -627,7 +749,31 @@ def _complete(
             photos.noted.update(ids)
         photos.messages.clear()
         photos.enabled = False
+        if images is not None:
+            images.drop_carried()
     return llm.chat.completions.create(**_request(settings, convo, tools, last, timeout_s=left()))
+
+
+# A provider's refusal of a request longer than its context window, as OpenRouter and the
+# inference servers word it ("maximum context length is ... tokens", vLLM's "context_length_
+# exceeded"): never a photo refusal, since asking again without photos can't fix it. Only phrases
+# about context or tokens: an image limit ("exceeds the maximum of 3 images") stays a refusal.
+_CONTEXT_OVERFLOW = re.compile(
+    r"context[ _-]?(?:length|window)|maximum context|too many (?:input )?tokens|"
+    r"prompt is too long",
+    re.IGNORECASE,
+)
+
+
+def _context_overflow(error: openai.APIStatusError) -> bool:
+    """Whether a refused request was refused for its length: the error's message or body (its
+    `message`, `code`, `metadata.raw`) names the context length. Never logs the text."""
+    texts = [str(getattr(error, "message", "") or "")]
+    body = error.body if isinstance(error.body, dict) else {}
+    texts += [str(body.get(key) or "") for key in ("message", "code", "type")]
+    metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+    texts.append(str(metadata.get("raw") or ""))
+    return any(_CONTEXT_OVERFLOW.search(text) for text in texts)
 
 
 def _refusing_provider(error: openai.APIStatusError) -> str | None:
@@ -694,6 +840,8 @@ def _tool_calls(message: ChatCompletionMessage, step: int, seen: set[str]) -> li
         call_id = getattr(raw, "id", None)
         if not isinstance(call_id, str) or not call_id or call_id in seen:
             call_id = f"nack_{step}_{index}"
+            while call_id in seen:  # a carried turn's call may hold it
+                call_id += "_"
         seen.add(call_id)
         name = getattr(function, "name", None)
         arguments = getattr(function, "arguments", None)
