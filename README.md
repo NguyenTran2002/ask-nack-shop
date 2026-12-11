@@ -33,7 +33,7 @@ Every decision is in [`ARCHITECTURE.md`](ARCHITECTURE.md) (decision log F1 to F9
   (`search`, `facets`, `get_products`, `price_stats`, `calculate`, `convert_units`) and checking
   that cited products and quoted numbers come from this turn's tool results. Section 7.1, 7.2.
 - **Multimodal retrieval.** Text and photos share one embedding space (`voyage-multimodal-3.5`),
-  with Atlas Vector Search plus a keyword index for names and model numbers. Section 5.
+  ranked by Atlas Vector Search; a keyword index serves the facet counts. Section 5.
 - **Two catalogs.** All 10,002 products of the 2020 dataset are searched first; 75,000 products
   from the 2023 range are searched only when the first has nothing reasonable. Sections 1, 4.
 - **Photos.** An uploaded photo is embedded as a query and never stored; each product has one

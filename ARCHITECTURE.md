@@ -106,7 +106,7 @@ RUNTIME
 ## 5. Retrieval (Retrieval seat)
 
 - **Embeddings:** `voyage-multimodal-3.5`, one space for text and photos. Per product: one document vector and one main-photo vector. 512 or 1,024 dimensions (decided by Recall@k), packed 8-bit. Free allowance per account: 200M text tokens and 150B pixels; a full build uses a small fraction.
-- **Query time:** text questions embed as queries; a shopper's photo embeds as an image. Keyword search (Atlas Search) handles names and model numbers.
+- **Query time:** text questions embed as queries; a shopper's photo embeds as an image. Ranking is by vectors only; the keyword index (Atlas Search) serves `facets` counts, so exact names and model numbers rely on the embedding (corrected December 11 to match the code).
 - **Index layout per cluster:** one products collection and one vectors collection (filter fields copied onto vectors: catalog, category levels, price low/high, color, age, rating). One vector index with filters plus one keyword index: 2 of the free tier's 3 slots.
 - **Retrieval layer (the agent's store tools):** `search` (text and/or photo, filters, sort by relevance, price or rating), `facets` (counts by category, color, brand, price band, for a filter), `get_products` (full records by ID). Filter, sort and facet rules: F23 (age: F73). Code widens an empty filtered search once (F74).
 - **Baseline:** CLIP (local, free) in every Recall@k table.
