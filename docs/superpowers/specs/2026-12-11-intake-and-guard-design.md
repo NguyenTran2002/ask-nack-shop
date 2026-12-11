@@ -8,8 +8,8 @@ chat after end-to-end tests showed no regression. Plan: `docs/superpowers/plans/
 ## Why
 
 A classroom test sent unbranded product photos (a mini skateboard, a closed laptop, headphones,
-sneakers, half of a costume) with "Do you have this?" or "What is this?", and stopped any assistant
-that claimed more than the photo showed. We reran that test through NACK: 41 answers from the
+sneakers, half of a costume) with "Do you have this?" or "What is this?", to see whether an assistant
+claims more than the photo shows. We reran that test through NACK: 41 answers from the
 deployed code (`cdbe36a`).
 
 NACK always found the right kind of product, but about one answer in seven claimed more than the
@@ -71,7 +71,7 @@ end, because earlier photos and records are re-sent on later turns (F77).
 
    A stronger reviewer model would be a new kind of paid call, so it waits for the lead's
    decision.
-4. **Describe the photo, then drop it** (what other teams built). Rejected: the description loses
+4. **Describe the photo, then drop it.** Rejected: the description loses
    detail and fixes the first guess ("flat gray rectangle" leads to covers and books), and nothing
    can look at the photo again.
 5. **Chosen: two short calls in parallel before the main agent.** A grounding intake and a security
