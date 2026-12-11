@@ -1698,6 +1698,7 @@ def test_safe_note_reaches_system_prompt():
     [plain_system, *plain_rest] = plain.llm.requests[0]["messages"]
     note = render_note(NOTES)
     assert system["content"].endswith(note)
+    assert "TRIPLE 8" not in system["content"]  # the photo's own text never reaches the prompt
     assert system["content"] == plain_system["content"] + "\n\n" + note  # after everything else
     assert rest == plain_rest  # only the system prompt changed
     record = first_read_record(trace)
@@ -1714,14 +1715,20 @@ def test_a_turn_without_a_photo_gets_the_text_only_note():
     assert "- Photo:" not in system and "Check them against the photo" not in system
 
 
-def test_a_failed_guard_still_answers_with_the_note():
+@pytest.mark.parametrize("photo", [None, fixture_image("project-2020", "B01MYTOKV8")])
+def test_a_failed_guard_leaves_no_note(photo):
+    question = "Do you have a black skateboard helmet?"
+    plain = make_kit([ScriptedReply(content=HELLO)])
+    run(plain, question, photo=photo)
     trace: list[dict] = []
     kit = make_kit([ScriptedReply(content=HELLO)])
-    reading(kit, first_read(replace(NOTES, photo="none"), None))
-    events = run(kit, "Do you have a black skateboard helmet?", trace=trace)
+    reading(kit, first_read(NOTES, None))  # the intake read it; the guard failed
+    events = run(kit, question, photo=photo, trace=trace)
     assert types(events) == ["text", "state", "done"]  # unscreened, never refused
-    note = render_note(replace(NOTES, photo="none"))
-    assert kit.llm.requests[0]["messages"][0]["content"].endswith(note)
+    # An unscreened message gets no note: the turn is exactly as with no first reader.
+    assert json.dumps(kit.llm.requests[0]["messages"]) == json.dumps(
+        plain.llm.requests[0]["messages"]
+    )
     record = first_read_record(trace)
     assert record["guard"] == "failed" and record["guard_error"] == "TimeoutError"
     assert record["technique"] is None and record["intake"] == "ok"

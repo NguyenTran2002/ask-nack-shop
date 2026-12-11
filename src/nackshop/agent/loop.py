@@ -47,11 +47,12 @@ A typed turn starts with the first read (`nackshop.agent.intake`, F96 and F97), 
 `Services.first_reader` is set: the intake and the guard read the shopper's words and this turn's
 photo, on the turn's meter and inside its deadline, before anything else runs. An attack stops the
 conversation: a `stopped` event with the fixed notice (`STOPPED_TEXT`), the state signed with
-`locked` on, and `done`; no model answers. Otherwise the intake's note closes the system prompt
-(a turn without a photo gets the text-only note). Either call failing never fails the turn: no
-note, or no screen. A state already locked when a turn starts gets the same three events and
-nothing else (the API refuses one first). Checkout and Partners presses bring no new words: no
-first read.
+`locked` on, and `done`; no model answers. A message the guard found safe gets the intake's note
+at the end of the system prompt (a turn without a photo gets the text-only note). Either call
+failing never fails the turn: a failed intake leaves no note, and a failed guard leaves the turn
+unscreened and without a note, exactly as before the first read existed. A state already locked
+when a turn starts gets the same three events and nothing else (the API refuses one first).
+Checkout and Partners presses bring no new words: no first read.
 
 `run_partner_button` is the partner button's turn (7.4, spec 5.3): it turns partners on, runs one
 partner search for the shopper's last typed question (bounded like `ask_partners`, by
@@ -226,7 +227,9 @@ def run_turn(
             if first.guard is not None and first.guard.attack:
                 yield from _stopped(state, services, llm, trace_id)
                 return
-            if first.notes is not None:
+            # A note only on a message the guard screened: unscreened (the guard failed), the
+            # turn runs exactly as before the first read existed.
+            if first.notes is not None and first.guard is not None:
                 # No photo this turn: the text-only note, whatever photo class the intake saw.
                 notes = first.notes if photo else replace(first.notes, photo="none")
                 intake_note = render_note(notes)

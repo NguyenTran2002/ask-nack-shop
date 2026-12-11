@@ -84,7 +84,9 @@ end, because earlier photos and records are re-sent on later turns (F77).
 
 - **Model and settings:** the same model and OpenRouter routing as the main agent
   (`agent_model`, `openrouter_routing`: zero retention, the same providers). Forced JSON with a
-  strict `json_schema`, `temperature` 0, `reasoning_effort` "none", about 600 output tokens at most.
+  strict `json_schema`, `temperature` 0, `reasoning_effort` "none"; output room of 1,500 tokens
+  for the intake and 2,000 for the guard, so a long message can't cut the JSON short (the guard's
+  evidence is a short quote, at most 200 characters).
 - **Timeout:** each call has its own timeout, a setting of about 8 s.
 - **Input:** the latest typed message's words and this turn's photo, if any. Not the history:
   earlier messages were screened when they were sent.

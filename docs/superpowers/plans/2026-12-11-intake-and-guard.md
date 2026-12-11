@@ -27,7 +27,7 @@ hand-judged answers caught 0 to 5 of 7 bad answers, flagged a good one, and took
 - Run Python through `uv run`. Tests never make paid or network calls (the guard in
   `tests/conftest.py`).
 - Both calls use `settings.agent_model` and `openrouter_routing(settings)`. Each request carries a
-  strict `json_schema`, `temperature` 0, `reasoning_effort` "none" and `max_tokens` 600, through the
+  strict `json_schema`, `temperature` 0, `reasoning_effort` "none" and `max_tokens` 600 (raised after the final review to 1500 for the intake and 2000 for the guard), through the
   turn's `MeteredChatClient`, so the cost counts in the turn's `done`.
 - The first read runs only on typed turns (`messages[-1].kind == "text"`), never on Checkout or
   Partners presses.
@@ -136,7 +136,7 @@ def render_note(notes: IntakeNotes) -> str: ...
   `chat.completions.create` answers by `response_format["json_schema"]["name"]`; no network.
   - `test_reads_both_in_parallel`: both fields parse into `IntakeNotes` and `GuardVerdict`; the
     requests carry the model, the routing (`extra_body.provider`), `temperature` 0,
-    `reasoning_effort` "none" and `max_tokens` 600; the user content holds the text and, with a
+    `reasoning_effort` "none" and `max_tokens` 600 (raised after the final review to 1500 for the intake and 2000 for the guard); the user content holds the text and, with a
     photo, an `image_url` data URL.
   - `test_bad_json_fails_open`: garbage content gives `notes=None` and
     `intake_error="JSONDecodeError"` (or the validation error's type); the guard still parses.
