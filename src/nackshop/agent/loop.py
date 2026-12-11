@@ -43,6 +43,16 @@ from `build_messages`; the turn is otherwise the same). A turn ending with the P
 the partner follow-up: no `ask_partners` and no cart tools (`FOLLOWUP_EXCLUDED_TOOLS`), at most
 `followup_max_steps` steps.
 
+A typed turn starts with the first read (`nackshop.agent.intake`, F96 and F97), when
+`Services.first_reader` is set: the intake and the guard read the shopper's words and this turn's
+photo, on the turn's meter and inside its deadline, before anything else runs. An attack stops the
+conversation: a `stopped` event with the fixed notice (`STOPPED_TEXT`), the state signed with
+`locked` on, and `done`; no model answers. Otherwise the intake's note closes the system prompt
+(a turn without a photo gets the text-only note). Either call failing never fails the turn: no
+note, or no screen. A state already locked when a turn starts gets the same three events and
+nothing else (the API refuses one first). Checkout and Partners presses bring no new words: no
+first read.
+
 `run_partner_button` is the partner button's turn (7.4, spec 5.3): it turns partners on, runs one
 partner search for the shopper's last typed question (bounded like `ask_partners`, by
 `partner_timeout_s`), sends the report, then runs the follow-up on the same meter and within the
@@ -56,7 +66,9 @@ All event emission lives here. A stream never raises: a failure is one `ErrorEve
 
 The trace (`trace`, one list per turn) records what happened, never the messages or the prompt.
 Every list of IDs in it sits under a key the API's redaction keeps (`call_id`, `product_ids`,
-`partner_ids`, `ids` inside tool arguments).
+`partner_ids`, `ids` inside tool arguments). The first read's record keeps its verdict, the
+technique, the photo class, its time and its failures' type names: never the guard's evidence or
+the intake's fields, which hold the shopper's words.
 """
 
 import json
@@ -87,6 +99,7 @@ from nackshop.agent.carry import (
 )
 from nackshop.agent.checks import DraftAnswer, check_answer, finalize, parse_answer, repair_note
 from nackshop.agent.evidence import TurnEvidence
+from nackshop.agent.intake import STOPPED_TEXT, FirstRead, render_note
 from nackshop.agent.partners import run_partners
 from nackshop.agent.photos import NoPhoto, TurnPhotos, photo_message, refused_message
 from nackshop.agent.prompts import build_messages, history_for_partners
@@ -117,6 +130,7 @@ from nackshop.contracts.events import (
     PartnerReportEvent,
     StateEvent,
     StepEvent,
+    StoppedEvent,
     SuggestPartnersEvent,
     TextEvent,
     ToolCallEvent,
@@ -178,7 +192,8 @@ def run_turn(
     `tool_result` (and a `partner_report` after an `ask_partners` result, a `cart` after a cart
     call that changed the cart); a `step` before a repair round; then the checked answer as one
     `text`, its `citation`s and any `suggest_partners`; then `state` and `done`. Any failure ends
-    the stream with one `error`.
+    the stream with one `error`. A stopped turn (an attack, or a state already locked) is
+    `stopped`, `state` (locked, no record) and `done` alone (module docstring).
 
     `llm` is the metered client to answer on (default: a fresh `services.turn_client`, with its
     own meter); `gave_up_text` is the answer when the model brings none (module docstring);
@@ -197,8 +212,24 @@ def run_turn(
         followup = kind == "partners"
         if llm is None:
             llm = services.turn_client(settings, trace_id)
-        # The turn's deadline counts from here, so fetching carried photos is inside it.
+        if state.locked:  # a stopped conversation (the API refuses one first): nothing runs
+            records.append({"type": "locked"})
+            yield from _stopped(state, services, llm, trace_id)
+            return
+        # The turn's deadline counts from here, so the first read and fetching carried photos
+        # are inside it.
         started = clock()
+        intake_note: str | None = None
+        if kind == "text" and messages and services.first_reader is not None:
+            first = services.first_reader.read(llm, settings, messages[-1].content, photo)
+            records.append(_first_read_record(first))
+            if first.guard is not None and first.guard.attack:
+                yield from _stopped(state, services, llm, trace_id)
+                return
+            if first.notes is not None:
+                # No photo this turn: the text-only note, whatever photo class the intake saw.
+                notes = first.notes if photo else replace(first.notes, photo="none")
+                intake_note = render_note(notes)
         if not settings.carry_tool_results:
             carried = NOTHING_CARRIED
         carried_chars = over_budget = 0
@@ -219,6 +250,7 @@ def run_turn(
             product_photos=services.product_photos is not None,
             refed=rebuilt.refed,
             earlier_photos=rebuilt.earlier_photos,
+            intake_note=intake_note,
         )
         # The cap watches a request that carries earlier turns; one that carries nothing is as
         # before (F61 bounds this turn's own photos).
@@ -422,11 +454,18 @@ def run_partner_button(
     sends a fixed sentence instead (`FOLLOWUP_FALLBACK_TEXT`, or `FOLLOWUP_NOTHING_FOUND_TEXT`
     when the report has no offers), then the state. The follow-up re-feeds `carried` like any turn,
     and the `state` event carries its record (the report itself rides in the signed state, which
-    every later turn's prompt lists)."""
+    every later turn's prompt lists).
+
+    A state already locked gets `stopped`, the state and `done` alone, with no search (the API
+    refuses one first)."""
     started = clock()
     trace_id = trace_id or uuid4().hex
     records: list[dict] = trace if trace is not None else []
     try:
+        if state.locked:  # a stopped conversation: no partner search, no follow-up
+            records.append({"type": "locked"})
+            yield from _stopped(state, services, services.turn_client(settings, trace_id), trace_id)
+            return
         if not messages or messages[-1].kind != "partners":
             raise ValueError("the partner button's messages end with the Partners press")
         typed = [i for i, m in enumerate(messages) if m.role == "user" and m.kind == "text"]
@@ -498,6 +537,34 @@ def run_partner_button(
 
 
 # --- helpers -----------------------------------------------------------------------------------
+
+
+def _stopped(
+    state: ConversationState, services: Services, llm: MeteredChatClient, trace_id: str
+) -> Iterator[Event]:
+    """A stopped turn's events: the fixed notice, the state signed with `locked` on (no record:
+    the turn ran no tools), and `done` with what the turn spent (the first read, or nothing)."""
+    yield StoppedEvent(message=STOPPED_TEXT)
+    locked = state.model_copy(update={"locked": True})
+    yield StateEvent(state=services.signer.sign_state(locked))
+    yield DoneEvent(cost_usd=llm.meter.cost_usd, trace_id=trace_id)
+
+
+def _first_read_record(first: FirstRead) -> dict:
+    """The first read as the trace keeps it: verdicts, the technique, the photo class, the time
+    and the failures' type names. Never the guard's evidence or the intake's fields: they hold
+    the shopper's words."""
+    notes, guard = first.notes, first.guard
+    return {
+        "type": "first_read",
+        "seconds": round(first.seconds, 2),
+        "photo": notes.photo if notes else None,
+        "guard": "failed" if guard is None else "attack" if guard.attack else "safe",
+        "technique": guard.technique if guard else None,
+        "intake": "failed" if notes is None else "ok",
+        "intake_error": first.intake_error,
+        "guard_error": first.guard_error,
+    }
 
 
 def _follow_up(

@@ -4,7 +4,8 @@
 
 It runs the same turn the API runs, on `build_services`, and prints what happened: the retriever
 in use, a dim line per step and tool result, the answer, the products it cites with their titles,
-any partner suggestion and `Cost $x | trace <id> | served by <providers>`. A figure the checks
+any partner suggestion and `Cost $x | trace <id> | served by <providers>`. A turn the guard
+stopped (F97) prints `Stopped: <the fixed notice>` in place of an answer. A figure the checks
 could not verify (F51) is printed underlined in yellow, its tags dropped, and named again in a
 note under the answer. `--no-llm` lists the top project-catalog hits through the tool runtime with
 no model call (free). Everything the model, a record or the shopper wrote is printed with
@@ -33,6 +34,7 @@ from nackshop.contracts.events import (
     ErrorEvent,
     PartnerReportEvent,
     StepEvent,
+    StoppedEvent,
     SuggestPartnersEvent,
     TextEvent,
     ToolCallEvent,
@@ -124,7 +126,8 @@ def ask(
     settings: Settings,
     console: Console,
 ) -> int:
-    """Run one question; 0 on an answer, 1 on a missing key, a bad photo or an error event."""
+    """Run one question; 0 on an answer or a stopped turn, 1 on a missing key, a bad photo or an
+    error event."""
     catalogs = ", ".join(services.live_catalogs)
     _say(console, f"Retriever: {services.retriever_kind} ({catalogs})", style="bold")
     if not no_llm and settings.openrouter_api_key is None:
@@ -175,6 +178,9 @@ def ask(
             citations.append(event)
         elif isinstance(event, SuggestPartnersEvent):
             suggestion = event.reason
+        elif isinstance(event, StoppedEvent):
+            _say(console, "")
+            _say(console, f"Stopped: {event.message}", style="bold")
         elif isinstance(event, ErrorEvent):
             _say(console, f"Error ({event.code}): {event.message}")
             return 1

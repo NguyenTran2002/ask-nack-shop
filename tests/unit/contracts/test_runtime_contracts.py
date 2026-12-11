@@ -19,6 +19,7 @@ from nackshop.contracts.events import (
     PartnerReportEvent,
     StateEvent,
     StepEvent,
+    StoppedEvent,
     SuggestPartnersEvent,
     TextEvent,
     ToolCallEvent,
@@ -370,6 +371,7 @@ EVENTS = [
     StateEvent(state="tok"),
     DoneEvent(cost_usd=0.0031),
     ErrorEvent(message="The model timed out."),
+    StoppedEvent(message="This chat has been stopped."),
 ]
 
 
@@ -392,6 +394,7 @@ def test_every_event_type_is_covered():
         "state",
         "done",
         "error",
+        "stopped",
     }
 
 

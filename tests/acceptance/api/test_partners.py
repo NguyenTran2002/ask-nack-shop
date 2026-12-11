@@ -5,12 +5,20 @@ ends every request with the Partners press, as the web client does."""
 
 import base64
 
+from nackshop.agent.intake import STOPPED_TEXT
 from nackshop.agent.loop import PARTNER_LIMIT_TEXT, PHOTO_ONLY_QUESTION
+from nackshop.agent.state import ConversationState
 from nackshop.api.app import PARTNERS_UNAVAILABLE_TEXT
 from nackshop.api.sse import parse_sse
+from nackshop.contracts.events import DoneEvent, StoppedEvent
 from nackshop.testing.fixtures import fixture_image
 from nackshop.testing.llm import ScriptedReply
-from nackshop.testing.services import fake_partner_search, make_kit, make_settings
+from nackshop.testing.services import (
+    FakeFirstReader,
+    fake_partner_search,
+    make_kit,
+    make_settings,
+)
 from tests.acceptance.api.conftest import msgs, refused, state_of, types
 
 QUESTION = "Do you have Triple Eight helmets?"
@@ -160,3 +168,21 @@ def test_partners_rejects_a_tampered_state(serve):
     token = state_of(api.partners(QUESTION))
     bad = token[:-1] + ("A" if token[-1] != "A" else "B")
     refused(api.partners(QUESTION, ANSWER, "More?", state=bad), 400, "bad_state")
+
+
+def test_locked_state_partners_refused(serve):
+    search = fake_partner_search()
+    kit = make_kit([], partner_search=search)  # any model call fails the turn
+    reader = FakeFirstReader()  # a first read fails the test
+    kit.services.first_reader = reader
+    api = serve(kit)
+    token = kit.services.signer.sign_state(ConversationState(locked=True))
+    resp = api.partners(QUESTION, ANSWER, state=token)
+    assert resp.status_code == 200
+    [doc] = api.traces.docs
+    assert parse_sse(resp.text) == [
+        StoppedEvent(message=STOPPED_TEXT),
+        DoneEvent(cost_usd=0, trace_id=doc["_id"]),
+    ]
+    assert search.calls == [] and reader.calls == [] and kit.llm.requests == []
+    assert doc["kind"] == "partners" and doc["steps"] == [] and doc["cost_usd"] == 0

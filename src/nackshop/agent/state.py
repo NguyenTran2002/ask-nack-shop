@@ -10,7 +10,8 @@ The state also carries the shopper's simulated cart (decision F31). It is a defa
 token signed before the cart existed still verifies, with an empty cart (`v` stays 1). A cart line
 holds its product card and price, so an edited cart fails the signature like any other edit.
 `/api/chat` turns update the state too, so nothing here assumes only the partners endpoint
-changes it.
+changes it. `locked` (F97, a stopped conversation) is defaulted the same way: a token signed before
+it existed verifies as not locked.
 
 The same signer signs each turn's record (`sign_record`, decision drafted as F77): the tool
 results a finished turn carries into later turns, which the client keeps beside that turn's answer.
@@ -59,6 +60,9 @@ class ConversationState(BaseModel):
     partners_on_at: int | None = None
     partner_reports: list[SignedPartnerReport] = Field(default_factory=list)
     cart: Cart = Field(default_factory=Cart)
+    # The conversation was stopped: a message tried to change how NACK works (F97). Signed with
+    # the rest, so a client can't clear it; `/api/chat` and `/api/partners` refuse such a state.
+    locked: bool = False
 
     def with_partners_on(self, user_messages: int) -> "ConversationState":
         """Partners on, remembering the first moment (a repeat call changes nothing)."""

@@ -698,6 +698,7 @@ def build_messages(
     product_photos: bool = False,
     refed: Mapping[int, Sequence[dict]] | None = None,
     earlier_photos: Mapping[int, bytes] | None = None,
+    intake_note: str | None = None,
 ) -> list[dict]:
     """The model's messages: the system prompt, then the history. An answer that cited products
     carries its `<sources>` block again, so the model knows which IDs to fetch. A pressed button
@@ -713,7 +714,11 @@ def build_messages(
     messages), put right before that answer; `earlier_photos` maps an earlier typed question's
     index to the shopper's photo sent with it, attached like this turn's. When either holds
     anything, the prompt says that earlier turns are carried (`_CARRY_EDITS`, and the partner
-    follow-up's carried note); with neither, the messages are exactly as before."""
+    follow-up's carried note); with neither, the messages are exactly as before.
+
+    `intake_note`: the first read's note on this turn's message (`nackshop.agent.intake`'s
+    `render_note`, F96), which closes the system prompt, after any turn note. None leaves every
+    message exactly as before."""
     refed = refed or {}
     earlier_photos = earlier_photos or {}
     carried = bool(refed) or bool(earlier_photos)
@@ -723,6 +728,8 @@ def build_messages(
     notes = TURN_NOTES_CARRIED if carried else TURN_NOTES
     turn_note = notes.get(messages[-1].kind) if messages else None
     system = system_prompt(state, turn_note=turn_note, photos=product_photos, carried=carried)
+    if intake_note is not None:
+        system += _SEPARATOR + intake_note
     convo: list[dict] = [{"role": "system", "content": system}]
     for index, message in enumerate(messages):
         convo.extend(refed.get(index, ()))

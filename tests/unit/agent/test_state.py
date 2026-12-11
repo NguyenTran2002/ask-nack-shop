@@ -340,3 +340,25 @@ def test_fits(signer):
     size = signer.token_bytes(state)
     assert size == len(signer.sign_state(state).encode("utf-8"))
     assert signer.fits(state, max_bytes=size) and not signer.fits(state, max_bytes=size - 1)
+
+
+# --- the lock (F97) ----------------------------------------------------------------------------
+
+
+def test_state_locked_default_false_and_signed(signer):
+    assert ConversationState().locked is False
+    locked = ConversationState().with_cart(two_line_cart()).model_copy(update={"locked": True})
+    token = signer.sign_state(locked)
+    again = signer.verify_state(token, max_bytes=MAX)
+    assert again == locked and again.locked and again.cart == two_line_cart()
+    # The client can't clear it: an edited payload fails the signature.
+    payload, sig = token.split(".")
+    body = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert body["locked"] is True
+    unlocked = json.dumps({**body, "locked": False})
+    with pytest.raises(StateError, match="signature"):
+        signer.verify_state(f"{b64(unlocked.encode())}.{sig}", max_bytes=MAX)
+    # A token signed before the lock existed verifies, not locked.
+    old = ConversationState().model_dump(mode="json", exclude={"locked"})
+    assert "locked" not in old
+    assert signer.verify_state(sign_by_hand(SECRET, json.dumps(old)), max_bytes=MAX).locked is False

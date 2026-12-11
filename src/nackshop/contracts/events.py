@@ -205,6 +205,19 @@ class ErrorEvent(BaseModel):
     code: ErrorCode = "internal"
 
 
+class StoppedEvent(BaseModel):
+    """The conversation is stopped (F97): the last message tried to change how NACK works, or
+    the request carried a stopped conversation's state. `message` is the fixed notice
+    (`nackshop.agent.intake.STOPPED_TEXT`), never a model's words. The turn that stops sends this,
+    the state signed with `locked` on, and `done`; the API answers any later request on that
+    state with this and `done` alone. Nothing else runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["stopped"] = "stopped"
+    message: str
+
+
 Event = Annotated[
     StepEvent
     | ToolCallEvent
@@ -216,7 +229,8 @@ Event = Annotated[
     | CartEvent
     | StateEvent
     | DoneEvent
-    | ErrorEvent,
+    | ErrorEvent
+    | StoppedEvent,
     Field(discriminator="type"),
 ]
 

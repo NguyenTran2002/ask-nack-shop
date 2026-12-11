@@ -824,6 +824,23 @@ def test_build_messages_layout():
     assert base64.b64decode(url.removeprefix("data:image/jpeg;base64,")) == PHOTO
 
 
+def test_an_intake_note_closes_the_system_prompt_after_the_turn_note():
+    history = [
+        ChatMessage(role="user", content="helmet?"),
+        ChatMessage(role="assistant", content="Yes.", citations=["B01MYTOKV8"]),
+    ]
+    for last in (ChatMessage(role="user", content="what is this?"), pressed("checkout")):
+        messages = [*history, last]
+        plain = build_messages(messages, ConversationState(), None)
+        noted = build_messages(messages, ConversationState(), None, intake_note="Notes.\n- x")
+        assert noted[0]["content"] == plain[0]["content"] + "\n\nNotes.\n- x"
+        assert noted[1:] == plain[1:]
+    checkout = build_messages(
+        [*history, pressed("checkout")], ConversationState(), None, intake_note="Notes."
+    )
+    assert checkout[0]["content"].endswith(CHECKOUT_NOTE + "\n\nNotes.")
+
+
 def test_citations_join_into_one_sources_block():
     msgs = build_messages(
         [

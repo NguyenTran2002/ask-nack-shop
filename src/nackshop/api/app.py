@@ -15,6 +15,12 @@ Partners turn on only through `/api/partners`: `/api/chat` reads the partner fla
 state and has no field that could set it (F12). A state token that doesn't verify is always
 refused with `bad_state`, never replaced by a fresh one.
 
+A stopped conversation (a signed state with `locked` on, F97) is refused on both routes once its
+state verifies: the stream is one `stopped` event with the fixed notice and a `done` that cost
+nothing, with status 200, so the client reads it like the turn that stopped. Nothing else runs:
+no first read, no model, no partner search; the trace is logged as for any turn. A request with
+no state is a new conversation.
+
 Each turn logs one trace document, redacted, when its stream ends, and then re-reads the budget,
 both inside the response: Cloud Run gives an instance CPU only while a request is open.
 
@@ -52,6 +58,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pymongo import MongoClient
 
 from nackshop.agent.carry import NOTHING_CARRIED, Carried, verified_records, window_start
+from nackshop.agent.intake import STOPPED_TEXT
 from nackshop.agent.loop import run_partner_button, run_turn
 from nackshop.agent.services import MONGO_OPTIONS, Services, build_services
 from nackshop.agent.state import ConversationState, StateError
@@ -74,6 +81,7 @@ from nackshop.contracts.events import (
     Event,
     PartnerReportEvent,
     StateEvent,
+    StoppedEvent,
 )
 from nackshop.contracts.products import PRODUCT_ID_PATTERN, Catalog
 from nackshop.ledger.store import MongoLedger
@@ -160,6 +168,8 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
     3. 429 `rate_limited`, per client IP.
     4. 503 `budget_exhausted`, naming the longest period whose budget is spent.
     5. 400 `bad_state`: the state token doesn't verify. No token is a fresh conversation.
+       A verified state that is locked is admitted at once, with no photo and nothing carried:
+       the route answers it with `stopped` (module docstring), and the checks below don't run.
     6. 400 `bad_photo` or 413 `photo_too_large`.
     7. `/api/partners` only: 503 `unavailable` while partner search isn't wired up, and 429
        `partner_limit` once the state holds `max_partner_runs` reports.
@@ -202,6 +212,8 @@ def admit(kind: Kind) -> Callable[[ChatRequest, Request], Admitted]:
         if (period := nack.budget.period) is not None:
             raise ApiError(503, "budget_exhausted", BUDGET_TEXT[period])
         state = _verified_state(body.state, nack)
+        if state.locked:  # a stopped conversation: the route sends `stopped`, nothing else runs
+            return Admitted(messages=messages, state=state, photo=None, trace_id=uuid4().hex)
         photo = _decoded_photo(body.photo if body.photo is not None else question_photo, settings)
         if kind == "partners":
             if not nack.services.partners_wired:
@@ -338,16 +350,19 @@ def create_app(
     @app.post("/api/chat", response_class=EventSourceResponse)
     def chat(admitted: Annotated[Admitted, Depends(admit("chat"))]) -> Iterable[ServerSentEvent]:
         steps: list[dict] = []
-        events = run_turn(
-            admitted.messages,
-            state=admitted.state,
-            photo=admitted.photo.data if admitted.photo else None,
-            services=nack.services,
-            settings=settings,
-            trace_id=admitted.trace_id,
-            trace=steps,
-            carried=admitted.carried,
-        )
+        if admitted.state.locked:
+            events = _stopped(admitted.trace_id)
+        else:
+            events = run_turn(
+                admitted.messages,
+                state=admitted.state,
+                photo=admitted.photo.data if admitted.photo else None,
+                services=nack.services,
+                settings=settings,
+                trace_id=admitted.trace_id,
+                trace=steps,
+                carried=admitted.carried,
+            )
         yield from _stream(nack, "chat", admitted, events, steps)
 
     @app.post("/api/partners", response_class=EventSourceResponse)
@@ -355,16 +370,19 @@ def create_app(
         admitted: Annotated[Admitted, Depends(admit("partners"))],
     ) -> Iterable[ServerSentEvent]:
         steps: list[dict] = []
-        events = run_partner_button(
-            admitted.messages,
-            state=admitted.state,
-            photo=admitted.photo.data if admitted.photo else None,
-            services=nack.services,
-            settings=settings,
-            trace_id=admitted.trace_id,
-            trace=steps,
-            carried=admitted.carried,
-        )
+        if admitted.state.locked:
+            events = _stopped(admitted.trace_id)
+        else:
+            events = run_partner_button(
+                admitted.messages,
+                state=admitted.state,
+                photo=admitted.photo.data if admitted.photo else None,
+                services=nack.services,
+                settings=settings,
+                trace_id=admitted.trace_id,
+                trace=steps,
+                carried=admitted.carried,
+            )
         yield from _stream(nack, "partners", admitted, events, steps)
 
     return app
@@ -401,6 +419,13 @@ def _color_row(colors: Any, product_id: str) -> ColorRecord | None:
 
 def _error_response(status: int, code: ErrorCode, message: str) -> Response:
     return Response(error_body(code, message), status_code=status, media_type="text/event-stream")
+
+
+def _stopped(trace_id: str) -> Iterator[Event]:
+    """A stopped conversation's answer to any request (module docstring): the fixed notice, then
+    a `done` that cost nothing. The client keeps its locked state."""
+    yield StoppedEvent(message=STOPPED_TEXT)
+    yield DoneEvent(cost_usd=0, trace_id=trace_id)
 
 
 def _verified_state(token: str | None, nack: NackState) -> ConversationState:

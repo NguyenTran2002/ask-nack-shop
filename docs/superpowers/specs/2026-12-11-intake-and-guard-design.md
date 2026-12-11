@@ -2,8 +2,8 @@
 
 **Status:** approved by the lead, 2026-12-11. He approved building the two calls and the stopped
 chat after end-to-end tests showed no regression. Plan: `docs/superpowers/plans/2026-12-11-intake-and-guard.md`.
-**Decisions:** F96 (grounding intake), F97 (security guard and the stopped chat), F98 (review call
-set aside; misplaced `catalogs` forgiven).
+**Decisions:** F96 (grounding intake), F97 (security guard and the stopped chat), F98 (misplaced
+`catalogs` forgiven). Only the two intake calls are built.
 
 ## Why
 

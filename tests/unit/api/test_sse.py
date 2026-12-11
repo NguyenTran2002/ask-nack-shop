@@ -1,8 +1,10 @@
+import json
 from datetime import UTC, datetime
 from typing import get_args
 
 from fastapi.sse import format_sse_event
 
+from nackshop.agent.intake import STOPPED_TEXT
 from nackshop.agent.loop import INTERNAL_ERROR, PARTNER_LIMIT_TEXT
 from nackshop.api.sse import BUDGET_TEXT, ERROR_TEXT, error_body, parse_sse, to_sse
 from nackshop.config import Settings
@@ -18,6 +20,7 @@ from nackshop.contracts.events import (
     PartnerReportEvent,
     StateEvent,
     StepEvent,
+    StoppedEvent,
     SuggestPartnersEvent,
     TextEvent,
     ToolCallEvent,
@@ -55,6 +58,7 @@ def _every_event() -> list:
         StateEvent(state="abc.def"),
         DoneEvent(cost_usd=0.0031, trace_id="t1"),
         ErrorEvent(code="internal", message="oops"),
+        StoppedEvent(message=STOPPED_TEXT),
     ]
 
 
@@ -68,6 +72,13 @@ def test_sse_round_trips_every_event_type():
         assert sse.event == event.type
         body += format_sse_event(data_str=sse.raw_data, event=sse.event).decode()
     assert parse_sse(body) == events
+
+
+def test_the_stopped_event_on_the_wire():
+    # The web client reads exactly this shape (F97).
+    sse = to_sse(StoppedEvent(message=STOPPED_TEXT))
+    assert sse.event == "stopped"
+    assert json.loads(sse.raw_data) == {"type": "stopped", "message": STOPPED_TEXT}
 
 
 def test_parse_sse_ignores_comments_and_pings():

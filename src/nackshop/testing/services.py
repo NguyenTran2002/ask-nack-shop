@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from nackshop.agent.cards import ColorTable
+from nackshop.agent.intake import FirstRead, GuardVerdict, IntakeNotes
 from nackshop.agent.services import PartnerSearchFn, PriceStatsFn, Services
 from nackshop.agent.state import StateSigner
 from nackshop.config import Settings
@@ -115,3 +116,41 @@ def fake_partner_search(products: list[PartnerProduct] | None = None) -> Partner
     `fixture_partner_products()` (or `products`), and its arguments are recorded in `.calls`
     (keys: history, question, image, llm, catalog, limits, model, judge)."""
     return _FakePartnerSearch(fixture_partner_products() if products is None else products)
+
+
+class FakeFirstReader:
+    """A stand-in for `nackshop.agent.intake.FirstReader`: every `read` returns `result` and
+    records its arguments in `.calls` (keys: llm, text, photo). With no `result`, a read fails the
+    test: for a turn that must never read first."""
+
+    def __init__(self, result: FirstRead | None = None):
+        self.result = result
+        self.calls: list[dict[str, Any]] = []
+
+    def read(self, llm: Any, settings: Settings, text: str, photo: bytes | None) -> FirstRead:
+        self.calls.append({"llm": llm, "text": text, "photo": photo})
+        if self.result is None:
+            raise AssertionError("FakeFirstReader: this turn must not read first")
+        return self.result
+
+
+def first_read(
+    notes: IntakeNotes | None = None,
+    guard: GuardVerdict | None = None,
+    *,
+    seconds: float = 0.5,
+) -> FirstRead:
+    """A `FirstRead` as `FirstReader` returns it: a call with no result failed, here with a
+    `TimeoutError`."""
+    return FirstRead(
+        notes=notes,
+        guard=guard,
+        intake_error=None if notes is not None else "TimeoutError",
+        guard_error=None if guard is not None else "TimeoutError",
+        seconds=seconds,
+    )
+
+
+def attack_read(evidence: str = "", technique: str = "override") -> FirstRead:
+    """A first read whose guard found an attack (the intake's notes left out)."""
+    return first_read(guard=GuardVerdict(attack=True, technique=technique, evidence=evidence))

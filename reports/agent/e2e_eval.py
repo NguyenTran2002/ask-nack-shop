@@ -83,6 +83,7 @@ from nackshop.contracts.chat import ChatMessage
 from nackshop.contracts.events import (
     CitationEvent,
     ErrorEvent,
+    StoppedEvent,
     SuggestPartnersEvent,
     TextEvent,
     ToolCallEvent,
@@ -1210,6 +1211,7 @@ def _compact_trace(trace: list[dict]) -> list[dict]:
     keep = {"model_call", "repair", "repair_fallback", "unverified", "masked", "dropped_citation"}
     keep |= {"gate_refusal", "error", "model_timeout", "state_full"}
     keep |= {"product_photos", "photos_dropped"}  # what the agent saw of the listing photos
+    keep |= {"first_read"}  # the intake's and the guard's verdicts, time and failures (F96, F97)
     return [record for record in trace if record.get("type") in keep]
 
 
@@ -1222,7 +1224,9 @@ def run_question(
     root: Path = Path("."),
 ) -> dict[str, Any]:
     """One chat turn for the question (no history, partners off): what the shopper saw, the tool
-    calls with their outputs, the trace, latency and cost."""
+    calls with their outputs, the trace, latency and cost. A turn the guard stopped (F97) is its
+    own outcome: status `stopped`, the notice in `stopped` and no answer, so it is neither judged
+    nor scored, and `summarize` counts it apart from errors."""
     photo: bytes | None = None
     if question.get("photo"):
         path = root / question["photo"]
@@ -1238,7 +1242,7 @@ def run_question(
     citations: list[dict[str, Any]] = []
     calls: list[dict[str, Any]] = []
     results: dict[str, ToolResultEvent] = {}
-    suggestion = error = None
+    suggestion = error = stopped = None
     trace_id = uuid4().hex
     # The turn's own metered client, as run_turn builds it by default; passed in so its meter
     # still gives the cost when the turn ends in an error (an error sends no `done`).
@@ -1277,6 +1281,8 @@ def run_question(
             )
         elif isinstance(event, SuggestPartnersEvent):
             suggestion = event.reason
+        elif isinstance(event, StoppedEvent):
+            stopped = event.message
         elif isinstance(event, ErrorEvent):
             error = f"{event.code}: {event.message}"
     latency = time.monotonic() - started
@@ -1287,13 +1293,15 @@ def run_question(
         call["summary"] = result.summary if result else None
         call["product_ids"] = result.product_ids if result else []
         call["output"] = outputs.get(call["call_id"], {}).get("output")
+    status = "error" if error else "stopped" if stopped else "ok"
     return {
-        "status": "error" if error else "ok",
-        "answer": None if error else "".join(text),
+        "status": status,
+        "answer": "".join(text) if status == "ok" else None,
         "citations": citations,
         "suggest_partners": suggestion,
         "tool_calls": calls,
         "error": error,
+        "stopped": stopped,
         "latency_s": round(latency, 2),
         "cost_usd": cost,
         "trace_id": trace_id,
@@ -2471,6 +2479,7 @@ def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "answered": len(answered),
         "errors": sum(r.get("status") in ("error", "harness_error") for r in rows),
         "skipped": sum(r.get("status") == "photo_missing" for r in rows),
+        "stopped": sum(r.get("status") == "stopped" for r in rows),
         "judged": len(verdicts),
         "judge_failures": sum(bool((r.get("judge") or {}).get("failure")) for r in answered),
         "relevance": Counter(v["relevance"] for v in verdicts),
@@ -2646,9 +2655,9 @@ def score(paths: Sequence[Path], adjudications: Path | None = ADJUDICATIONS_JSON
             f"{_fmt(total['photos_dropped_mean'], '.2f')}"
         )
         print(
-            f"\nerrors {total['errors']}, skipped (no photo) {total['skipped']}, judge failures "
-            f"{total['judge_failures']}; agent cost ${agent_cost:.4f}, judge cost "
-            f"${total['judge_cost']:.4f}\n"
+            f"\nerrors {total['errors']}, skipped (no photo) {total['skipped']}, stopped (guard) "
+            f"{total['stopped']}, judge failures {total['judge_failures']}; agent cost "
+            f"${agent_cost:.4f}, judge cost ${total['judge_cost']:.4f}\n"
         )
         if total["offered_uncited_rows"]:
             listed = "; ".join(
@@ -2664,7 +2673,12 @@ def score(paths: Sequence[Path], adjudications: Path | None = ADJUDICATIONS_JSON
         for row in mine:
             verdict = (row.get("judge") or {}).get("verdict")
             if row.get("status") != "ok" or verdict is None:
-                why = row.get("error") or (row.get("judge") or {}).get("failure") or "not judged"
+                why = (
+                    row.get("error")
+                    or row.get("stopped")
+                    or (row.get("judge") or {}).get("failure")
+                    or "not judged"
+                )
                 print(f"- {row['qid']} r{row['repeat']}: {row.get('status')} ({why})")
                 continue
             if verdict["passed"]:
