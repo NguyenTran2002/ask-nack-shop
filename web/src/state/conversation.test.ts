@@ -245,6 +245,38 @@ describe("the reducer", () => {
     expect(c).toEqual(sent);
   });
 
+  test("a stopped turn keeps the server's notice and locks the conversation; its state token is kept; reset clears the lock", () => {
+    const MESSAGE = "This chat has been stopped because the last message tried to change how NACK works. Start a new chat to keep shopping.";
+    const c = play(sent, "t1", [
+      { type: "stopped", message: MESSAGE },
+      { type: "state", state: "LOCKED.SIG" },
+      { type: "done", cost_usd: 0.0002, trace_id: "x" },
+    ]);
+    expect(c.locked).toBe(true);
+    expect(c.state).toBe("LOCKED.SIG");
+    expect(c.turns[0]).toMatchObject({ status: "done", stopped: MESSAGE, answer: "", error: null });
+    const fresh = reduce(c, { type: "reset" });
+    expect(fresh.locked).toBe(false);
+    expect(fresh).toEqual(initialConversation);
+  });
+
+  test("a stopped turn is locked at once, before its state and done events", () => {
+    const c = play(sent, "t1", [{ type: "stopped", message: "Stopped." }]);
+    expect(c.locked).toBe(true);
+    expect(c.turns[0].status).toBe("working");
+  });
+
+  test("a stopped turn whose stream is then cut off is an ordinary failure: the lock and notice are put back", () => {
+    const c = reduce(play(sent, "t1", [{ type: "stopped", message: "Stopped." }]), { type: "end", id: "t1" });
+    expect(c.locked).toBe(false);
+    expect(c.turns[0]).toMatchObject({ status: "error", stopped: null });
+  });
+
+  test("a conversation is not locked unless the server said so", () => {
+    expect(initialConversation.locked).toBe(false);
+    expect(play(sent, "t1", evs(helmetTurn())).locked).toBe(false);
+  });
+
   test("retry clears the failed turn and sets it working again", () => {
     const failed = play(sent, "t1", [
       { type: "step", label: "A" },
@@ -253,7 +285,7 @@ describe("the reducer", () => {
       { type: "error", code: "internal", message: "x" },
     ]);
     const c = reduce(failed, { type: "retry", id: "t1" });
-    expect(c.turns[0]).toMatchObject({ status: "working", steps: [], answer: "", citations: [], cards: [], suggestPartners: null, error: null, text: HELMET_Q });
+    expect(c.turns[0]).toMatchObject({ status: "working", steps: [], answer: "", citations: [], cards: [], suggestPartners: null, error: null, stopped: null, text: HELMET_Q });
   });
 
   test("a state event's record is kept on its turn as received; a state without one, or a retry, leaves none (F77)", () => {

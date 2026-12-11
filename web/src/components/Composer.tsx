@@ -24,6 +24,8 @@ export interface ComposerProps {
   partnersReady: boolean;
   /** Added by Task 7: a photo the shopper attached is still being prepared, so Enter waits for it. */
   preparing: boolean;
+  /** The server stopped this conversation: nothing can be sent, typed or attached until a new chat. */
+  locked?: boolean;
 }
 
 const MAX_CHARS = 2000;
@@ -52,9 +54,10 @@ export function Composer(p: ComposerProps) {
   const noteId = useId();
 
   const { replay } = p;
-  /** A control waits while a turn is working, and in a replay unless it is the step the recording plays next (or a pill
+  /** A control waits while a turn is working, once the conversation is stopped, and in a replay unless it is the step the recording plays next (or a pill
    *  that would only reopen its sheet). */
-  const waits = (kind: MessageKind) => p.busy || (replay !== null && replay.next !== kind && !replay.reopens?.includes(kind));
+  const locked = p.locked === true;
+  const waits = (kind: MessageKind) => p.busy || locked || (replay !== null && replay.next !== kind && !replay.reopens?.includes(kind));
   const typedWaits = waits("text") || p.preparing;
   const partnersWaits = waits("partners");
   const checkoutWaits = waits("checkout");
@@ -75,8 +78,8 @@ export function Composer(p: ComposerProps) {
     >
       {p.photoError && <p className="c-error" role="alert">{p.photoError}</p>}
       {/* A replay's photo is the recording's: it can't be swapped or taken off. */}
-      <button type="button" className="c-photo" aria-label="Add a photo" aria-disabled={replay !== null || undefined}
-        onClick={() => replay === null && fileRef.current?.click()}>
+      <button type="button" className="c-photo" aria-label="Add a photo" disabled={locked} aria-disabled={replay !== null || locked || undefined}
+        onClick={() => replay === null && !locked && fileRef.current?.click()}>
         <CameraIcon />
       </button>
       <input
@@ -122,6 +125,8 @@ export function Composer(p: ComposerProps) {
         autoComplete="off"
         enterKeyHint="send"
         readOnly={replay !== null}
+        disabled={locked}
+        aria-disabled={locked || undefined}
         data-instruction={(replay !== null && replay.next !== "text") || undefined}
         value={replay ? replay.hint : p.draft}
         onChange={(e) => p.onDraft(e.target.value)}

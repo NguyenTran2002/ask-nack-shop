@@ -115,8 +115,9 @@ export function useSession(opts: SessionOptions = {}): Session {
     };
     const inUse = (preview: string) => conv().turns.some((t) => t.photo?.preview === preview) || photoCell.ref.current?.preview === preview;
 
-    /** Both stages in which the composer works; also false while a turn is running. */
-    const canRun = () => (stageCell.ref.current === "start" || stageCell.ref.current === "chat") && !isBusy(conv());
+    /** Both stages in which the composer works; also false while a turn is running, and once the server stopped the
+     *  conversation (only a new chat goes on). */
+    const canRun = () => (stageCell.ref.current === "start" || stageCell.ref.current === "chat") && !isBusy(conv()) && !conv().locked;
     const inChat = () => stageCell.ref.current === "start" || stageCell.ref.current === "chat";
 
     /**

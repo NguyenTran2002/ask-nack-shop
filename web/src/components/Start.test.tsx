@@ -29,6 +29,16 @@ describe("Start", () => {
     expect(onExample).toHaveBeenCalledWith(EXAMPLES[1]);
   });
 
+  test("a locked start page disables its example slips", async () => {
+    const onExample = vi.fn();
+    render(<Start examples={EXAMPLES} onExample={onExample} locked />);
+    const slips = screen.getAllByRole("button") as HTMLButtonElement[];
+    expect(slips.length).toBeGreaterThan(0);
+    for (const slip of slips) expect(slip.disabled).toBe(true);
+    await userEvent.setup().click(slips[0]);
+    expect(onExample).not.toHaveBeenCalled();
+  });
+
   test("the photo example shows its thumbnail", () => {
     render(<Start examples={EXAMPLES} onExample={vi.fn()} />);
     const [photoSlip, plain] = slips();

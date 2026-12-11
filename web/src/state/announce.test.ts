@@ -12,6 +12,13 @@ const reportEvent = eventOf(partnersTurn(), "partner_report");
 const cart = (cartEvent as { cart: Cart }).cart;
 
 describe("news", () => {
+  test("a stopped conversation says the server's notice, not that NACK answered", () => {
+    const working = sent(initialConversation, "t1");
+    const stopped = ["stopped", "state", "done"].reduce((c, type) => reduce(c, { type: "event", id: "t1", event:
+      type === "stopped" ? { type: "stopped", message: "Stopped for now." } : type === "state" ? { type: "state", state: "S" } : { type: "done", cost_usd: 0 } }), working);
+    expect(news(hear(working, null), stopped, null)).toEqual(["Stopped for now."]);
+  });
+
   test("each change NACK makes to the sheet is news once; the shopper switching tabs is not", () => {
     const working = sent(initialConversation, "t1");
     const opened = reduce(working, { type: "event", id: "t1", event: cartEvent });

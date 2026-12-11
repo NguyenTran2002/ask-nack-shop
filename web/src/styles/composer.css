@@ -7,6 +7,8 @@
 .composer input[type="text"] { flex: 1; min-width: 0; background: none; border: 0; outline: none; font: 400 16px/1 var(--serif);
   color: var(--ink); padding: 0 6px; }
 .composer input[type="text"]::placeholder { color: var(--ink3); }
+/* A stopped conversation (the server's `stopped` event): the box rests, dimmed like the photo button and the pills. */
+.composer input[type="text"]:disabled { opacity: .5; cursor: default; }
 /* A replay's hint (Task 14): read-only, so no caret; which pill to press next, or the end, in the quiet ink of an
    instruction rather than as the shopper's words. */
 .composer input[readonly] { caret-color: transparent; }

@@ -20,8 +20,8 @@ const PRICES: Step = {
 function turn(over: Partial<Turn> = {}): Turn {
   return {
     id: "t1", kind: "text", text: "A skateboard helmet under $40?", steps: [], answer: "", citations: [], cards: [],
-    suggestPartners: null, status: "working", error: null,
-    before: { state: null, partnersOn: false, report: null, reportTurnId: null, cart: null, cartTurnId: null },
+    suggestPartners: null, status: "working", error: null, stopped: null,
+    before: { state: null, partnersOn: false, locked: false, report: null, reportTurnId: null, cart: null, cartTurnId: null },
     ...over,
   };
 }

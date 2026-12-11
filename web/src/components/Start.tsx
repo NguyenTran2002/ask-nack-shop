@@ -7,12 +7,12 @@ import type { Example } from "../state/examples";
 import "../styles/start.css";
 import { BrandDot } from "./BrandDot";
 
-export interface StartProps { examples: Example[]; onExample: (ex: Example) => void }
+export interface StartProps { examples: Example[]; onExample: (ex: Example) => void; locked?: boolean }
 
 /** The mockup's deckle seeds for its three slips (`17 + i * 37`, its first three torn pieces). */
 const slipSeed = (i: number) => 17 + i * 37;
 
-export function Start({ examples, onExample }: StartProps) {
+export function Start({ examples, onExample, locked = false }: StartProps) {
   return (
     <section className="start" aria-label="Start a conversation">
       <h1 className="start-word" aria-label="Flow">Flow<BrandDot /></h1>
@@ -21,7 +21,7 @@ export function Start({ examples, onExample }: StartProps) {
       <ul className="examples">
         {examples.map((ex, i) => (
           <li key={ex.text}>
-            <Paper as="button" type="button" seed={slipSeed(i)} onClick={() => onExample(ex)}>
+            <Paper as="button" type="button" seed={slipSeed(i)} disabled={locked} onClick={() => onExample(ex)}>
               {ex.photo && <Thumb src={`${import.meta.env.BASE_URL}${ex.photo}`} />}
               {ex.text}
             </Paper>

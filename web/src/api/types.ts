@@ -61,4 +61,7 @@ export type ApiEvent =
   // `record`: the turn's signed record (F77), when it ran tools; the client stores it with the turn, as received.
   | { type: "state"; state: string; record?: string | null }
   | { type: "done"; cost_usd: number; trace_id?: string | null }
+  // The server's security screen ended the conversation: `message` is the fixed notice, shown as the turn's note. A
+  // `state` event (the locked token) and `done` follow; there is no `text`.
+  | { type: "stopped"; message: string }
   | { type: "error"; message: string; code: UiErrorCode };

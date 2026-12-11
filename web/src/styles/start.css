@@ -12,6 +12,9 @@
 .examples { margin-top: 16px; display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
 .examples button { padding: 10px 16px; font: 500 14px/1 var(--serif); color: var(--ink); transition: translate .6s var(--soak); }
 .examples button:hover { translate: 0 -2px; }
+/* A stopped conversation: the slips rest (a new chat brings them back). */
+.examples button:disabled { opacity: .5; cursor: default; }
+.examples button:disabled:hover { translate: none; }
 .examples li:nth-child(1) button { transform: rotate(-.7deg); }
 .examples li:nth-child(3) button { transform: rotate(.5deg); }
 

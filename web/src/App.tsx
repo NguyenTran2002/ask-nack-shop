@@ -134,7 +134,7 @@ export default function App({ transport, initial, scripted = false, recordings =
       <div className="desk" aria-hidden="true" />
       <Header visible={chatting} />
       {(scripted || (session.replay !== null && isScripted(session.replay.recording))) && <DemoStamp />}
-      {shown === "start" && <Start examples={EXAMPLES} onExample={example} />}
+      {shown === "start" && <Start examples={EXAMPLES} onExample={example} locked={conv.locked} />}
       {chatting && (
         <Thread
           turns={conv.turns}
@@ -167,6 +167,7 @@ export default function App({ transport, initial, scripted = false, recordings =
           inputRef={inputRef}
           partnersReady={partnersReady}
           preparing={session.preparing}
+          locked={conv.locked}
         />
       )}
       <Sheet

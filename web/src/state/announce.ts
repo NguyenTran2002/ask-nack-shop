@@ -28,7 +28,7 @@ export function news(before: Heard, conv: Conversation, order: Order | null): st
   if (conv.sheetNews > before.sheetNews) said.push(conv.sheet.tab === "partners" ? PARTNERS_OPEN : CART_UPDATED);
   for (const turn of conv.turns) {
     if (before.turns.get(turn.id) === turn.status) continue;
-    if (turn.status === "done") said.push(ANSWERED);
+    if (turn.status === "done") said.push(turn.stopped ?? ANSWERED); // a stopped conversation says its notice instead
     else if (turn.status === "error" && turn.error) said.push(errorWords(turn.error.code, turn.error.message));
   }
   if (order !== null && !before.ordered) said.push(ORDER_PLACED);

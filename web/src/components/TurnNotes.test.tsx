@@ -12,8 +12,8 @@ import { TurnView, type TurnViewProps } from "./TurnView";
 function turn(over: Partial<Turn> = {}): Turn {
   return {
     id: "t1", kind: "text", text: "A skateboard helmet under $40?", steps: [], answer: "Two helmets fit under $40.", citations: [], cards: [],
-    suggestPartners: null, status: "done", error: null,
-    before: { state: null, partnersOn: false, report: null, reportTurnId: null, cart: null, cartTurnId: null },
+    suggestPartners: null, status: "done", error: null, stopped: null,
+    before: { state: null, partnersOn: false, locked: false, report: null, reportTurnId: null, cart: null, cartTurnId: null },
     ...over,
   };
 }
@@ -57,6 +57,32 @@ describe("SuggestNote", () => {
   test("no suggestion while NACK is still answering", () => {
     render(view(turn({ status: "working", suggestPartners: "Partners may have these helmets new." })));
     expect(screen.queryByRole("button", { name: "Search partners" })).toBeNull();
+  });
+});
+
+const STOPPED = "This chat has been stopped because the last message tried to change how NACK works. Start a new chat to keep shopping.";
+
+describe("StoppedNote", () => {
+  test("a stopped turn shows the server's message under NACK's label, with Start new chat as its only action", async () => {
+    const onRestart = vi.fn();
+    render(view(turn({ answer: "", stopped: STOPPED }), { onRestart }));
+    expect(words().textContent).toBe(STOPPED);
+    const failure = words().closest(".failure") as HTMLElement;
+    expect(failure.querySelector(".who")!.textContent).toBe("NACK");
+    expect(failure.querySelector(".note")).toBeTruthy(); // the error note's own look
+    const buttons = within(failure).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Start new chat"]);
+    expect(screen.queryByRole("button", { name: /Retry|Edit message|Start over/ })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // It takes the focus the disabled message box leaves behind.
+    expect(document.activeElement).toBe(buttons[0]);
+    await userEvent.setup().click(buttons[0]);
+    expect(onRestart).toHaveBeenCalledTimes(1);
+  });
+
+  test("a turn that was not stopped shows no such note", () => {
+    render(view(turn()));
+    expect(screen.queryByRole("button", { name: "Start new chat" })).toBeNull();
   });
 });
 

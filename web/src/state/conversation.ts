@@ -28,7 +28,7 @@ export interface Step {
  *  with the report and cart, since the API may send `state` before failing, and the next request's token must be the one
  *  signed with the cart the sheet shows (the API's cart_add adds to an existing line, so a stale token doubles it). */
 export interface TurnBefore {
-  state: string | null; partnersOn: boolean;
+  state: string | null; partnersOn: boolean; locked: boolean;
   report: SignedPartnerReport | null; reportTurnId: string | null; cart: Cart | null; cartTurnId: string | null;
 }
 export interface Turn {
@@ -36,6 +36,8 @@ export interface Turn {
   steps: Step[]; answer: string; citations: string[]; cards: ProductCard[];
   suggestPartners: string | null; status: "working" | "done" | "error";
   error: { code: UiErrorCode; message: string } | null;
+  /** The server stopped the conversation at this turn: the fixed notice it sent, shown in place of an answer. */
+  stopped: string | null;
   /** The turn's signed record from its `state` event (F77), kept as received and sent back with its answer; cleared once
    *  an order is placed. */
   record?: string;
@@ -44,6 +46,9 @@ export interface Turn {
 }
 export interface Conversation {
   turns: Turn[]; state: string | null; partnersOn: boolean;
+  /** The server stopped this conversation (a `stopped` event): the composer and the examples are off, and the only way
+   *  on is a new chat (`reset`). Set with the turn's `stopped` notice; put back with the token if the turn then fails. */
+  locked: boolean;
   report: SignedPartnerReport | null; reportTurnId: string | null;
   cart: Cart | null; cartTurnId: string | null;
   sheet: { open: boolean; tab: SheetTab };
@@ -63,28 +68,28 @@ export type Action =
   | { type: "reset" };
 
 export const initialConversation: Conversation = {
-  turns: [], state: null, partnersOn: false,
+  turns: [], state: null, partnersOn: false, locked: false,
   report: null, reportTurnId: null, cart: null, cartTurnId: null,
   sheet: { open: false, tab: "partners" }, sheetBy: "shopper", sheetNews: 0,
 };
 
 const snapshot = (c: Conversation): TurnBefore => ({
-  state: c.state, partnersOn: c.partnersOn, report: c.report, reportTurnId: c.reportTurnId, cart: c.cart, cartTurnId: c.cartTurnId,
+  state: c.state, partnersOn: c.partnersOn, locked: c.locked, report: c.report, reportTurnId: c.reportTurnId, cart: c.cart, cartTurnId: c.cartTurnId,
 });
 
-const blank = (): Pick<Turn, "steps" | "answer" | "citations" | "cards" | "suggestPartners" | "status" | "error" | "record"> =>
-  ({ steps: [], answer: "", citations: [], cards: [], suggestPartners: null, status: "working", error: null, record: undefined });
+const blank = (): Pick<Turn, "steps" | "answer" | "citations" | "cards" | "suggestPartners" | "status" | "error" | "stopped" | "record"> =>
+  ({ steps: [], answer: "", citations: [], cards: [], suggestPartners: null, status: "working", error: null, stopped: null, record: undefined });
 
 function change(conv: Conversation, id: string, fn: (turn: Turn) => Turn): Conversation {
   return { ...conv, turns: conv.turns.map((t) => (t.id === id ? fn(t) : t)) };
 }
 
-/** End a turn in error: put back the token and partners flag it may have set (it is the latest turn: one works at a
+/** End a turn in error: put back the token, partners flag and lock it may have set (it is the latest turn: one works at a
  *  time), and the report or cart if it changed them, and close a sheet tab that is now empty. */
 function fail(conv: Conversation, turn: Turn, error: { code: UiErrorCode; message: string }): Conversation {
-  let next = change(conv, turn.id, (t) => ({ ...t, status: "error", error }));
+  let next = change(conv, turn.id, (t) => ({ ...t, status: "error", error, stopped: null }));
   const b = turn.before;
-  if (conv.turns.at(-1)?.id === turn.id) next = { ...next, state: b.state, partnersOn: b.partnersOn };
+  if (conv.turns.at(-1)?.id === turn.id) next = { ...next, state: b.state, partnersOn: b.partnersOn, locked: b.locked };
   if (next.reportTurnId === turn.id) next = { ...next, report: b.report, reportTurnId: b.reportTurnId };
   if (next.cartTurnId === turn.id) next = { ...next, cart: b.cart, cartTurnId: b.cartTurnId };
   const empty = next.sheet.tab === "partners" ? next.report === null : next.cart === null;
@@ -180,6 +185,8 @@ function applyEvent(conv: Conversation, turn: Turn, event: ApiEvent): Conversati
     }
     case "done":
       return change(conv, turn.id, (t) => ({ ...t, status: "done", steps: t.steps.map((s) => ({ ...s, done: true })) }));
+    case "stopped":
+      return { ...change(conv, turn.id, (t) => ({ ...t, stopped: event.message })), locked: true };
     case "error":
       return fail(conv, turn, { code: event.code, message: event.message });
     default:

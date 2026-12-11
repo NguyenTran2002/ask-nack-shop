@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { DetailContext, type DetailTarget } from "../state/detail";
@@ -39,6 +39,32 @@ describe("Composer", () => {
     await user.click(pill("Checkout"));
     expect(props.onPartners).not.toHaveBeenCalled();
     expect(props.onCheckout).not.toHaveBeenCalled();
+  });
+
+  test("a stopped conversation locks the box, the photo button and the pills, and Enter sends nothing", async () => {
+    const { props, user, box } = setup({ draft: "One more thing", locked: true, showCheckout: true });
+    expect(box().disabled).toBe(true);
+    expect(box().getAttribute("aria-disabled")).toBe("true");
+    const photo = screen.getByRole("button", { name: "Add a photo" }) as HTMLButtonElement;
+    expect(photo.disabled).toBe(true);
+    expect(photo.getAttribute("aria-disabled")).toBe("true");
+    for (const name of ["Partners", "Checkout"]) expect(pill(name).getAttribute("aria-disabled")).toBe("true");
+    await user.type(box(), "{Enter}");
+    fireEvent.submit(box().closest("form")!); // a submit by any other route is refused too
+    await user.click(photo);
+    await user.click(pill("Partners"));
+    await user.click(pill("Checkout"));
+    expect(props.onSend).not.toHaveBeenCalled();
+    expect(props.onPartners).not.toHaveBeenCalled();
+    expect(props.onCheckout).not.toHaveBeenCalled();
+    expect(props.onDraft).not.toHaveBeenCalled();
+  });
+
+  test("an unlocked composer is enabled", () => {
+    const { box } = setup();
+    expect(box().disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Add a photo" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(box().hasAttribute("aria-disabled")).toBe(false);
   });
 
   test("Enter does nothing while a photo is being prepared", async () => {

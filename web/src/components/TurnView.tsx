@@ -1,6 +1,6 @@
 // One question and NACK's reply to it: the shopper's slip (or the stamp of a pressed button), the working line and the
 // bench of tool visuals while NACK works, then the folded steps, the answer, its products as paper tags, NACK's partner
-// suggestion, or the note of a turn that failed.
+// suggestion, the note of a turn that failed, or of a conversation the server stopped.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { visibleCards } from "../format";
 import { isCalm, useCalm } from "../hooks/useCalm";
@@ -13,6 +13,7 @@ import { ErrorNote } from "./ErrorNote";
 import { PressedStamp } from "./PressedStamp";
 import { ProductTag } from "./ProductTag";
 import { ShopperSlip } from "./ShopperSlip";
+import { StoppedNote } from "./StoppedNote";
 import { Steps } from "./Steps";
 import { SuggestNote } from "./SuggestNote";
 import type { ThreadProps } from "./Thread";
@@ -143,6 +144,7 @@ export function TurnView({
         <Reply turn={turn} suggestion={suggestion} onSearchPartners={onSearchPartners} reveal={latest ? reveal : undefined}
           delay={fold.folded ? FOLD_ANSWER_MS : 0} />
       )}
+      {turn.stopped !== null && <StoppedNote message={turn.stopped} onStartNew={onRestart} />}
       {turn.error && (
         <ErrorNote
           code={turn.error.code}
