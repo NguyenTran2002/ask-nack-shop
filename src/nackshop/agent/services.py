@@ -17,7 +17,7 @@ import os
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import openai
 from pydantic import SecretStr
@@ -56,6 +56,9 @@ from nackshop.retrieval.search import AtlasRetriever, Floors
 # floors, off until re-measured for the current document fields).
 SEARCH_FLOORS = Floors(sorted_within=0.05)
 
+if TYPE_CHECKING:  # `intake` imports `prompts`, which imports this module: the cycle is broken here
+    from nackshop.agent.intake import FirstReader
+
 log = logging.getLogger(__name__)
 
 # Every `MongoClient` on cluster A (the ledger, the traces): tz-aware datetimes (MongoLedger's
@@ -91,6 +94,8 @@ class Services:
     live_catalogs: tuple[Catalog, ...] = CATALOGS  # the catalogs `retriever` can search
     # The product photos the model sees after a tool step (`nackshop.agent.photos`); None: none
     product_photos: ProductPhotos | None = None
+    # The first read of a typed turn (`nackshop.agent.intake`); None: off, the turn runs as before
+    first_reader: "FirstReader | None" = None
 
     @property
     def partners_wired(self) -> bool:
@@ -140,6 +145,8 @@ def build_services(settings: Settings, *, ledger: Ledger | None = None) -> Servi
     query client), in place of `adsp32027_live`; no Mongo connection is opened for it (an eval run
     that must not touch the live ledger). Cluster A is still opened for the project catalog when
     Atlas answers. None: `MongoLedger` on cluster A, or in memory without `MONGO_URI_PROJECT`."""
+    from nackshop.agent.intake import FirstReader  # a module-level import is a cycle
+
     key = settings.openrouter_api_key
     if key is None:
         log.warning("OPENROUTER_API_KEY is not set: model calls will fail")
@@ -190,6 +197,7 @@ def build_services(settings: Settings, *, ledger: Ledger | None = None) -> Servi
         colors=_build_colors(settings),
         live_catalogs=live_catalogs,
         product_photos=ProductPhotos.from_settings(settings) if settings.product_photos else None,
+        first_reader=FirstReader() if settings.intake_guard else None,
     )
 
 

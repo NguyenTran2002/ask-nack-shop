@@ -15,7 +15,14 @@ from nackshop.agent.atlas import (
     ReusedQueryEmbeddings,
 )
 from nackshop.agent.cards import ColorTable
-from nackshop.agent.services import MONGO_OPTIONS, SEARCH_FLOORS, NoKeyChatClient, build_services
+from nackshop.agent.intake import FirstReader
+from nackshop.agent.services import (
+    MONGO_OPTIONS,
+    SEARCH_FLOORS,
+    NoKeyChatClient,
+    Services,
+    build_services,
+)
 from nackshop.agent.state import ConversationState
 from nackshop.config import DB_EXTENDED, DB_LIVE, DB_PROJECT
 from nackshop.contracts.llm import ChatClient
@@ -37,6 +44,12 @@ def test_seat_functions_plug_in_only_when_real():
     assert (services.partner_search is None) == is_stub(subagent.run_partner_search)
     assert services.retriever_kind == "fixture" and isinstance(services.chat, NoKeyChatClient)
     assert isinstance(services.ledger, InMemoryLedger)
+
+
+def test_the_first_reader_is_built_unless_the_setting_turns_it_off():
+    assert isinstance(build_services(make_settings()).first_reader, FirstReader)
+    assert build_services(make_settings(intake_guard=False)).first_reader is None
+    assert Services(None, None, None, None).first_reader is None  # type: ignore[arg-type]
 
 
 def test_real_seat_code_is_used_once_its_stub_marker_is_gone(monkeypatch):

@@ -80,6 +80,12 @@ class Settings(BaseSettings):
     agent_temperature: float | None = None
     agent_reasoning_effort: str | None = None
     model_timeout_s: float = 60.0
+    # The first read of every typed turn (`nackshop.agent.intake`): two short parallel calls on the
+    # chat model, a grounding intake and a security guard, before the agent answers. False runs
+    # neither (no first read, no lock). `intake_timeout_s`: how long a typed turn waits for each
+    # call, in all, never more; a call past it is dropped (the turn goes on without that part).
+    intake_guard: bool = True
+    intake_timeout_s: float = Field(default=8.0, gt=0)
     # A fallback used only when a response carries no `usage.cost`: the most common provider rate
     # on OpenRouter's model page, checked 2026-12-08
     agent_price_in_per_mtok: float = 0.06
