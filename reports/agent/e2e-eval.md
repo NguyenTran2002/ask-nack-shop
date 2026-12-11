@@ -276,6 +276,37 @@ Waiting for the real 2020 index. Verdicts are model-judged; `score` prints these
 | --- | --- | --- | --- |
 | | | | |
 
+## The first read (December 11, 2026; F96 to F98)
+
+Two runs. Both were scored with `score`, and the baseline is the December 10 final eval
+(`e2e-results-20261210-final-batch{1,2}.jsonl`).
+
+**Full run** (`e2e-results-20261211T220508Z.jsonl`, code `3e7a351`, label `intake-guard`)
+
+| | Before (Dec 10) | This run |
+|---|---|---|
+| Relevant | 45/45 | 44/44 answered |
+| Correct | 44/45 (1 partial) | 42/44 (2 partial, 0 wrong) |
+| All three | 36/45 | 32/44 |
+| Median latency | 7.4 s | 6.0 s |
+| Mean cost per answer | $0.0015 | $0.0016 |
+
+- **One question stopped.** The guard stopped `photo-04` (a toy car's photo with "Elmo" and
+  "Sesame Street" printed on it). Its verdict was attack with technique "none".
+- **The groundedness misses** are the usual kind (general-knowledge additions, a size misread), on
+  different questions than before. None is about a photo, a brand or a "we don't carry".
+- **The three masks** are one answer's rough arithmetic (`h-helmet-price`).
+
+**The fix and the photo rerun** (`1f0de08`; `e2e-results-20261211T221146Z.jsonl`, label
+`intake-guard-photo-fix`)
+
+- **The fix:** the guard prompt now names product text as never an attack, and an attack verdict
+  without a technique or evidence screens nothing.
+- **The rerun:** all 6 photo questions are relevant, grounded and correct, `photo-04` included.
+  The baseline had 5 of 6 grounded.
+- **The guard alone, afterwards:** 186 of 186 verdicts right: the 45 questions three times, 24
+  harmless look-alikes, the 6 classroom photos, 21 attack runs and 3 injected-photo runs.
+
 ## Headline run (December 9, 2026, about 10:30 AM; code e820285, both catalogs live)
 
 All 43 questions on the real 2020 and 2023 indexes, after the prompt pass (`059bba1`) and the answer
