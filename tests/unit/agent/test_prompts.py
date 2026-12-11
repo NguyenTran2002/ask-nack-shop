@@ -434,11 +434,38 @@ def test_a_photo_match_is_led_with_never_denied():
     # Dec 9 (the lead's session): "Do you carry this?" with a photo of a product we carry opened
     # with "We don't have that exact unicorn" in 2 of 3 runs.
     text = one_line(PHOTOS_SECTION)
-    assert "That is never a denial: when a top match looks like the photo, lead with it" in text
+    assert (
+        "A close match is still never a denial: when a top match looks like the photo, lead with "
+        'it as the closest we carry ("the closest we carry is the …, at …"), name what matches '
+        "and what differs, and at most add that the photo can't confirm the exact model." in text
+    )
+    # Dec 11: "this looks like the …, which we carry at …" produced overclaims ("that looks like
+    # the Ferrari Double Kick Skateboard we carry"), so neither opener is modelled.
+    assert "this looks like the" not in text and "Say a product looks like" not in text
+    assert (
+        "Say a product is the closest match we carry, or that it looks similar, and name what "
+        "matches or differs; never say it is the same product." in text
+    )
     assert "at most add that the photo can't confirm the exact model" in text
     assert (
-        "Say we don't have that one only when the closest matches visibly differ from the photo."
-        in text
+        "Say we don't have that kind of item only when the closest matches visibly differ from "
+        "the photo." in text
+    )
+    assert "Say we don't have that one" not in text
+
+
+def test_a_photo_without_a_readable_name_gets_the_closest_matches_never_a_yes():
+    # Dec 11: the old rule said "we carry it" on a look-alike and, with no brand readable, left the
+    # model to choose between a yes and a denial. The new one offers the closest matches and says
+    # what matches and what differs, and never claims the exact item.
+    text = one_line(PHOTOS_SECTION)
+    assert (
+        'Never answer yes to "do you have this one", and never call a match "just like", '
+        '"exactly" or "the same as" the photo.' in text
+    )
+    assert (
+        "When no brand or model is readable, describe the item in general words and offer the top "
+        "matches as the closest we carry, saying what matches and what differs." in text
     )
 
 

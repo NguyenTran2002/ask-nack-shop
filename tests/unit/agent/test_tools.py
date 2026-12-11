@@ -200,6 +200,76 @@ def test_an_extended_range_that_isnt_live_is_a_clear_tool_error():
         assert out.refused is None and out.citable == {}
 
 
+def run_recording_searches(*calls: ToolCall, step: int = 1):
+    """The calls run as one step after a project-2020 search (the order rule lets the extended
+    range follow); the outcomes, and the filters' catalogs of each search request the retriever
+    saw (the first search's own is left out)."""
+    kit = make_kit()
+    seen: list[list[str]] = []
+    inner = kit.services.retriever
+
+    class Recorder:
+        def search(self, request):
+            seen.append(list(request.filters.catalogs))
+            return inner.search(request)
+
+    kit.services.retriever = Recorder()
+    turn, evidence = ctx(kit), TurnEvidence(shopper_texts=[], partner_reports=[])
+    [first] = run_tool_calls([_search(["project-2020"])], turn, evidence, 0)
+    evidence.add(first, 0)
+    seen.clear()
+    return run_tool_calls(list(calls), turn, evidence, step), seen
+
+
+@pytest.mark.parametrize("catalogs", ['["extended-2023"]', ["extended-2023"]])
+def test_search_top_level_catalogs_moves_into_filters(catalogs):
+    misplaced = call("search", text="laptop", catalogs=catalogs, filters={})
+    [out], seen = run_recording_searches(misplaced)
+    assert not out.is_error, out.content
+    assert seen == [["extended-2023"]]
+
+
+def test_search_top_level_catalogs_never_overrides_filters():
+    misplaced = call(
+        "search",
+        text="laptop",
+        catalogs='["extended-2023"]',
+        filters={"catalogs": ["project-2020"]},
+    )
+    [out], seen = run_recording_searches(misplaced)
+    assert not out.is_error, out.content
+    assert seen == [["project-2020"]]
+
+
+@pytest.mark.parametrize("catalogs", ["[]", []])
+def test_search_top_level_empty_catalogs_dropped(catalogs):
+    misplaced = call("search", text="laptop", catalogs=catalogs, filters={})
+    [out], seen = run_recording_searches(misplaced)
+    assert not out.is_error, out.content
+    assert seen == [["project-2020"]]  # the filters' default
+
+
+@pytest.mark.parametrize("catalogs", ["extended", '"extended-2023"', 3])
+def test_search_unparseable_top_level_catalogs_is_still_an_invalid_call(catalogs):
+    misplaced = call("search", text="laptop", catalogs=catalogs, filters={})
+    [out], seen = run_recording_searches(misplaced)
+    assert out.is_error and "Invalid arguments for search" in out.content
+    assert "catalogs" in out.content and seen == []
+
+
+def test_facets_top_level_catalogs_moves_into_filters():
+    from nackshop.agent.tools import forgive_misplaced_catalogs
+
+    args = {"field": "brand", "catalogs": '["extended-2023"]', "filters": {"max_price": 50}}
+    assert forgive_misplaced_catalogs("facets", args) == {
+        "field": "brand",
+        "filters": {"max_price": 50, "catalogs": ["extended-2023"]},
+    }
+    assert "catalogs" in args  # the model's own arguments are not changed
+    other = {"ids": ["B000000000"], "catalogs": ["extended-2023"]}
+    assert forgive_misplaced_catalogs("get_products", other) is other
+
+
 def test_a_query_embedding_goes_on_the_turns_meter_within_the_tool_budget():
     """The search job runs inside a tool scope: the turn's meter and the tool's deadline."""
     timeouts: list[float] = []

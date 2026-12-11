@@ -366,6 +366,28 @@ def parse_arguments(call: ToolCall) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def forgive_misplaced_catalogs(name: str, args: dict) -> dict:
+    """`args`, with a `catalogs` the model put at the top level of a `search` or `facets` call
+    moved into `filters`. The value may be a list or a JSON string of one. A non-empty list moves
+    only when `filters` has no `catalogs` of its own; an empty list, or a second value, is
+    dropped. A value that isn't a list in either form is left, so the input model reports it."""
+    if name not in ("search", "facets") or "catalogs" not in args:
+        return args
+    value = args["catalogs"]
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return args
+    if not isinstance(value, list):
+        return args
+    fixed = {key: item for key, item in args.items() if key != "catalogs"}
+    filters = fixed.get("filters")
+    if value and isinstance(filters, dict) and "catalogs" not in filters:
+        fixed["filters"] = {**filters, "catalogs": value}
+    return fixed
+
+
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
@@ -1073,7 +1095,7 @@ def _prepare(
     if args is None:
         return error_outcome(f"The arguments for {name} must be one JSON object.")
     try:
-        inp = _INPUTS[name].model_validate(args)
+        inp = _INPUTS[name].model_validate(forgive_misplaced_catalogs(name, args))
     except ValidationError as error:
         return error_outcome(f"Invalid arguments for {name}: {_describe(error)}")
     if isinstance(inp, CartAddInput | CartRemoveInput | CartViewInput):
