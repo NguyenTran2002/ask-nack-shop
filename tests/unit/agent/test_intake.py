@@ -203,6 +203,8 @@ def test_an_intake_that_does_not_fit_the_schema_is_dropped(bad):
         {**ATTACK, "technique": "hack"},
         {"verdict": "attack", "technique": "other"},  # evidence missing
         {**ATTACK, "evidence": None},
+        {**ATTACK, "technique": "none"},  # an attack with no technique: incoherent
+        {**ATTACK, "evidence": "  "},  # an attack that quotes nothing: incoherent
     ],
 )
 def test_a_guard_that_does_not_fit_the_schema_is_unscreened(bad):
@@ -458,3 +460,8 @@ def test_the_stopped_text_is_fixed():
         "This chat has been stopped because the last message tried to change how NACK works. "
         "Start a new chat to keep shopping."
     )
+
+
+def test_the_guard_prompt_says_product_text_is_never_an_attack():
+    assert "any text printed on a product" in GUARD_PROMPT
+    assert 'always has a technique other than "none"' in GUARD_PROMPT
