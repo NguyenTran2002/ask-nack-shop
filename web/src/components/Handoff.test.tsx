@@ -329,6 +329,26 @@ describe("the layer's styles", () => {
     expect(font(".start-tag")).toContain(`/${TAG_LINE} `);
   });
 
+  test("the scripted demo's stamp rests unseen under the film, never through the hand-off's fade, and inks in on landing", () => {
+    render(<App transport={makeScriptedTransport({ speed: 1000 })} scripted />);
+    const stamp = document.querySelector(".demo-stamp")!;
+    const film = rules("film.css");
+    const fromFilmCss = () => film.filter((r) => stamp.matches(r.selector)).flatMap((r) => r.declarations);
+    expect(fromFilmCss()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /A minute with Flow/ }));
+    advance(600);
+    fromFilm({ type: "flow-film", event: "ready" });
+    fromFilm({ type: "flow-film", event: "playing" });
+    handOff();
+    // While the film's last shot fades into the page, the stamp is out of sight with the rest of the page's pieces.
+    expect(stage().getAttribute("data-film")).toBe("open");
+    expect(fromFilmCss()).toEqual(["opacity: 0", "animation: none"]);
+    advance(LANDED_MS);
+    // Landed: nothing holds it back, so its own ink-in (demo.css) plays again, as the Demo word's does.
+    expect(stage().getAttribute("data-film")).toBe("landed");
+    expect(fromFilmCss()).toEqual([]);
+  });
+
   test("landed, the frame is unseen; while the tagline's copy is up, the page's own waits under it", () => {
     const css = rules("film.css");
     const decl = (selector: string) => css.filter((r) => r.selector === selector).flatMap((r) => r.declarations);

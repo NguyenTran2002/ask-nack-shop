@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { EXAMPLES } from "../state/examples";
+import { rules } from "../test/cascade";
 import { Start } from "./Start";
 
 afterEach(cleanup);
@@ -77,6 +78,20 @@ describe("Start", () => {
   test("no film prop, no line", () => {
     render(<Start examples={EXAMPLES} onExample={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /A minute with Flow/ })).toBeNull();
+  });
+
+  test("the film line is a tap target about 36 px tall, in the place the note takes", () => {
+    const decl = (selector: string, prop: string) => {
+      const d = rules("start.css").filter((r) => r.selector === selector).flatMap((r) => r.declarations)
+        .filter((x) => x.startsWith(`${prop}:`)).at(-1)!;
+      return d.slice(prop.length + 1).trim();
+    };
+    const px = (v: string) => parseFloat(v);
+    const [padY] = decl(".start-film", "padding").split(/\s+/).map(px);
+    const mark = px(decl(".start-film-play", "height"));
+    expect(mark + 2 * padY).toBeGreaterThanOrEqual(36);
+    // The padding comes out of the margin: the line's words start where they did, and where the note's do.
+    expect(px(decl(".start-film", "margin-top")) + padY).toBe(px(decl(".start-film-note", "margin-top")));
   });
 
   test("the phone note and the failure note are text, not buttons", () => {

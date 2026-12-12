@@ -29,9 +29,10 @@
 /* The film's line under the slips, where the film is offered: the hint line's voice a size up, a play mark in a verdigris
    ring, then "· sound on" in the quiet ink, so the music is never a surprise. It keeps to one line in any window. In its
    place, a note in the quiet ink says where the film plays, or that it couldn't load; on a phone it may take two lines,
-   balanced. */
-.start-film { display: inline-flex; align-items: center; gap: 9px; margin-top: 26px; font: 400 14px/1 var(--sans);
-  color: var(--ink2); white-space: nowrap; transition: color .3s; }
+   balanced. The line's padding makes it a tap target about 36 px tall (its play mark is 20 px); its top margin is less
+   by as much, so the line stays where it was. */
+.start-film { display: inline-flex; align-items: center; gap: 9px; margin-top: 18px; padding: 8px 0;
+  font: 400 14px/1 var(--sans); color: var(--ink2); white-space: nowrap; transition: color .3s; }
 .start-film-play { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
   padding-left: 1px; border: 1px solid var(--accent); border-radius: 50%; color: var(--accent); font-size: 8px;
   transition: background .3s; }

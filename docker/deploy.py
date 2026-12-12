@@ -591,7 +591,8 @@ class Deploy:
         print(f"Flow: {LOCAL_URL}{film_link}  Scripted demo: {LOCAL_URL}?api=scripted")
         print(f"  It calls {api_url}, which answers the origins in its CORS_ORIGINS only.")
         print("  Ctrl-C stops it.")
-        run = ("run", "--rm", "-p", f"{LOCAL_PORT}:8080", LOCAL_IMAGE)
+        # This machine only: published on the loopback address, not on every network it is on.
+        run = ("run", "--rm", "-p", f"127.0.0.1:{LOCAL_PORT}:8080", LOCAL_IMAGE)
         try:
             self.docker(*run)
         except KeyboardInterrupt:

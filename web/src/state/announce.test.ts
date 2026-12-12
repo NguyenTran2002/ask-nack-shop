@@ -43,6 +43,13 @@ describe("news", () => {
     expect(news(hear(working, null), spent, null)).toEqual(["Something went wrong while answering."]);
   });
 
+  test("a note of the page's own is news once, when it appears; its going away is not", () => {
+    const note = "The film couldn’t load just now.";
+    expect(news(hear(initialConversation, null), initialConversation, null, note)).toEqual([note]);
+    expect(news(hear(initialConversation, null, note), initialConversation, null, note)).toEqual([]);
+    expect(news(hear(initialConversation, null, note), initialConversation, null, null)).toEqual([]);
+  });
+
   test("what was there before (a dev scene, a fresh conversation after a reset) is not news; the order is, once", () => {
     const done = reduce(sent(initialConversation, "t1"), { type: "event", id: "t1", event: { type: "done", cost_usd: 0 } });
     expect(news(hear(done, null), done, null)).toEqual([]);

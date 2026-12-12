@@ -150,9 +150,10 @@ connector and Cloud NAT, which cost money; it wasn't chosen.
 - [ ] **4.4 The web UI:** `make deploy-web`. It builds the web image with that API URL baked in and
       deploys `flow-web`. It then compares the URLs Cloud Run serves the web service on, before and
       after the deploy.
-  - Only if they differ, it updates the API's `CORS_ORIGINS` (to `deploy.env`'s entries plus every one of those URLs), which makes a new API
-    revision with the same image. Otherwise it prints `CORS unchanged: the API is not touched` and leaves the API
-    alone: a web-only change normally leaves it alone.
+  - Only if they differ, it updates the API's `CORS_ORIGINS` (to `deploy.env`'s entries plus
+    every one of those URLs), which makes a new API revision with the same image. Otherwise it
+    prints `CORS unchanged: the API is not touched` and leaves the API alone: a web-only change
+    normally leaves it alone.
   - `make deploy-web CORS=1` forces the update. Use it after changing `CORS_ORIGINS` in
     `deploy.env` (or run `make deploy-api`, which always applies it).
   - It prints the web URL.
@@ -166,12 +167,13 @@ connector and Cloud NAT, which cost money; it wasn't chosen.
     an `ad` segment, which ad blockers hide). It records the film's tag in `film/BUILT-FROM.txt`,
     adds the build to the image as `film/`, and sets `VITE_FILM=1`.
   - It needs that folder with its `node_modules` (`npm ci` in it). Without them the deploy says so
-    loudly and builds Flow without the film: no `/film/`, and no line on the Start page. A film at
-    any tag other than the one `docker/film.py` names is built anyway, with a warning.
+    loudly and builds Flow without the film: no line on the Start page, and `/film/` goes to
+    Flow's front page. The film's checkout should be at its lock tag, `ad-lock-2026-12-11-flow`
+    (named in `docker/film.py`); a film at any other tag is built anyway, with a warning.
   - **Try the exact image first:** `make web-local` (`DRY_RUN=1` previews) builds the same image
-    with docker, film included, and runs it at http://localhost:8088/ until Ctrl-C. The film's
-    direct link there is http://localhost:8088/?film. It needs docker and gcloud (the latter only to
-    look up the API's address).
+    with docker, film included, and runs it at http://localhost:8088/ until Ctrl-C, reachable from
+    this machine only. The film's direct link there is http://localhost:8088/?film. It needs docker
+    and gcloud (the latter only to look up the API's address).
   - **Chat from localhost needs `?api=scripted`** (http://localhost:8088/?api=scripted). The page
     calls the live API, which answers only Flow's own origins (`CORS_ORIGINS`), so a real question
     from localhost is refused. The scripted demo needs no API.
@@ -248,8 +250,8 @@ back the API therefore also restores that revision's settings and CORS origins.
       (the same for `flow-web`).
 - [ ] **Trap: a pinned service ignores new deploys.** While traffic is pinned to a named revision,
       every new revision gets none of it: a `make deploy-api`, and also the CORS update at the end
-      of a `make deploy-web` that makes one, so the serving API keeps its old origins. `deploy.py` still prints the
-      URLs as if the new revision were live.
+      of a `make deploy-web` that makes one, so the serving API keeps its old origins. `deploy.py`
+      still prints the URLs as if the new revision were live.
 - [ ] **After the fix is deployed, unpin:**
       `gcloud run services update-traffic flow-api --to-latest --region=us-central1 --project=PROJECT`
       (the same for `flow-web`). Check with

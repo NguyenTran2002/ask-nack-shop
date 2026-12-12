@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "../App";
 import { makeScriptedTransport } from "../demo/scripted";
 import { FILM_URL, type Box } from "../film/film";
-import { FilmLayer, type FilmLayerProps } from "./FilmLayer";
+import { BEAT_MS } from "../state/announce";
+import { FILM_BACKSTOP_MS, FILM_READY_MS, FilmLayer, type FilmLayerProps } from "./FilmLayer";
 
 const LINE = /A minute with Flow/;
 const PHONE_NOTE = "A minute with Flow plays on a laptop, desktop or iPad.";
@@ -26,6 +27,16 @@ function fromFilm(data: unknown, init: Partial<MessageEventInit> = {}) {
   fireEvent(window, new MessageEvent("message", { data, origin: location.origin, source: frame()!.contentWindow, ...init }));
 }
 
+/** The page hidden (another tab in front) or shown again, as the browser tells it. */
+let pageHidden = false;
+function showPage(visible: boolean) {
+  pageHidden = !visible;
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+}
+
+/** The page's polite live region (App). */
+const announcer = () => document.querySelector(".announcer")!;
+
 /** What the film is told: its frame's postMessage, caught. */
 function told() {
   return vi.spyOn(frame()!.contentWindow!, "postMessage").mockImplementation(() => {});
@@ -47,10 +58,13 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("VITE_FILM", "1");
   screenOf(1440, 900);
+  pageHidden = false;
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => pageHidden });
 });
 
 afterEach(() => {
   cleanup();
+  delete (document as { hidden?: boolean }).hidden;
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -154,6 +168,10 @@ describe("the film's layer in the page", () => {
     expect(screen.queryByRole("button", { name: LINE })).toBeNull();
     // The line is gone, so focus goes to the message box.
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message NACK" }));
+    // The page's live region says the note, once the layer has gone.
+    expect(announcer().textContent).toBe("");
+    advance(BEAT_MS);
+    expect(announcer().textContent).toBe(FAILED);
     view.unmount();
 
     // An error from the film, here after it said it was ready.
@@ -167,6 +185,44 @@ describe("the film's layer in the page", () => {
     expect(screen.getByText(FAILED)).toBeTruthy();
     expect(screen.queryByRole("button", { name: LINE })).toBeNull();
     view.unmount();
+  });
+
+  test("the failure note is said once by the page's live region, after the layer has gone", () => {
+    openFromLine();
+    fromFilm({ type: "flow-film", event: "error", reason: "WebGL is not available" });
+    // Not while the dialog is still fading out over the page: a region outside it may go unheard.
+    advance(BEAT_MS);
+    expect(screen.getByRole("dialog", { name: "A minute with Flow" })).toBeTruthy();
+    expect(announcer().textContent).toBe("");
+    advance(400 - BEAT_MS);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    advance(BEAT_MS);
+    expect(announcer().textContent).toBe(FAILED);
+    // Once: the page going on (a draft typed, time passing) never says it again.
+    const empties = vi.fn();
+    new MutationObserver(empties).observe(announcer(), { childList: true, characterData: true, subtree: true });
+    fireEvent.change(screen.getByRole("textbox", { name: "Message NACK" }), { target: { value: "a helmet" } });
+    advance(5_000);
+    expect(announcer().textContent).toBe(FAILED);
+    expect(empties).not.toHaveBeenCalled();
+  });
+
+  test("a film that plays but never hands off closes as Escape does, with no failure note", () => {
+    openFromLine();
+    fromFilm({ type: "flow-film", event: "ready" });
+    advance(5_000);
+    fromFilm({ type: "flow-film", event: "playing" });
+    const film = told();
+    advance(FILM_BACKSTOP_MS - 1);
+    expect(screen.getByRole("dialog", { name: "A minute with Flow" })).toBeTruthy();
+    expect(film).not.toHaveBeenCalled();
+    advance(1);
+    expect(film).toHaveBeenCalledWith({ type: "flow-film", command: "close" }, location.origin);
+    advance(400);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(FAILED)).toBeNull();
+    expect(document.activeElement).toBe(line());
+    expect(stage().hasAttribute("data-film")).toBe(false);
   });
 
   test("a film that says it is ready is given all the time it needs", () => {
@@ -315,6 +371,73 @@ describe("FilmLayer", () => {
     expect(film).toHaveBeenCalledWith({ type: "flow-film", command: "close" }, location.origin);
     expect(props.onClosed).toHaveBeenCalledTimes(1);
     expect(props.onFailed).not.toHaveBeenCalled();
+  });
+
+  test("the 30 s wait for ready counts only while the page is visible", () => {
+    // Opened, then the tab hidden after 10 s: a hidden page stops the film's frames, so no wait runs out there.
+    let props = layerProps();
+    let view = render(<FilmLayer {...props} />);
+    advance(10_000);
+    showPage(false);
+    advance(60_000);
+    expect(props.onFailed).not.toHaveBeenCalled();
+    expect(props.onClosed).not.toHaveBeenCalled();
+    // Shown again: a full 30 s afresh (not the 20 s that were left).
+    showPage(true);
+    advance(FILM_READY_MS - 1);
+    expect(props.onFailed).not.toHaveBeenCalled();
+    advance(1);
+    expect(props.onFailed).toHaveBeenCalledTimes(1);
+    advance(400);
+    expect(props.onClosed).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    // Opened in a hidden tab (the direct link in the background): no wait until the page shows; a ready ends it.
+    props = layerProps();
+    showPage(false);
+    view = render(<FilmLayer {...props} direct />);
+    advance(120_000);
+    showPage(true);
+    advance(FILM_READY_MS - 1);
+    fromFilm({ type: "flow-film", event: "ready" });
+    showPage(false);
+    showPage(true); // shown again after ready: nothing to wait for
+    advance(FILM_READY_MS * 3);
+    expect(props.onFailed).not.toHaveBeenCalled();
+    expect(props.onClosed).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  test("the wait for the hand-off starts at playing and ends with the hand-off or a close", () => {
+    // A hand-off in time: no close later.
+    let props = layerProps();
+    let view = render(<FilmLayer {...props} />);
+    fromFilm({ type: "flow-film", event: "ready" });
+    fromFilm({ type: "flow-film", event: "playing" });
+    advance(54_000);
+    fromFilm({ type: "flow-film", event: "handoff", word: WORD, tag: TAG });
+    advance(FILM_BACKSTOP_MS * 2);
+    expect(props.onClosed).not.toHaveBeenCalled();
+    expect(props.onFailed).not.toHaveBeenCalled();
+    view.unmount();
+
+    // Closed by the visitor: it is not closed a second time.
+    props = layerProps();
+    view = render(<FilmLayer {...props} />);
+    fromFilm({ type: "flow-film", event: "playing" });
+    fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
+    advance(FILM_BACKSTOP_MS * 2);
+    expect(props.onClosed).toHaveBeenCalledTimes(1);
+    expect(props.onFailed).not.toHaveBeenCalled();
+    view.unmount();
+
+    // Unmounted (App took the layer away): nothing fires later.
+    props = layerProps();
+    view = render(<FilmLayer {...props} />);
+    fromFilm({ type: "flow-film", event: "playing" });
+    view.unmount();
+    advance(FILM_BACKSTOP_MS * 2);
+    expect(props.onClosed).not.toHaveBeenCalled();
   });
 
   test("it tells when it has faded in, unless the direct link opened it", () => {

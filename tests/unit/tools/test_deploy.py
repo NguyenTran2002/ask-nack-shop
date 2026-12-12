@@ -597,7 +597,7 @@ def test_a_dry_run_local_prints_the_docker_commands(fake, f44, film, tmp_path, c
     assert "-t flow-web:local" in build
     assert "VITE_API_URL=https://flow-api-" in build  # quoted: the number is a placeholder
     assert "--build-arg VITE_FILM=1" in build
-    assert "docker run --rm -p 8088:8080 flow-web:local" in out
+    assert "docker run --rm -p 127.0.0.1:8088:8080 flow-web:local" in out  # this machine only
     assert "gcloud projects describe" in out  # the API's URL needs the project number, only that
     assert "gcloud run" not in out and "gcloud builds" not in out
     assert no_sentinel(out, err)
@@ -626,7 +626,7 @@ def test_local_builds_the_film_into_the_image_and_runs_it(fake, film, tmp_path, 
     assert f"VITE_API_URL={API_URL}" in build
     assert "VITE_FILM=1" in build
     assert build[-1] == str(tmp_path)
-    assert run == ["docker", "run", "--rm", "-p", "8088:8080", "flow-web:local"]
+    assert run == ["docker", "run", "--rm", "-p", "127.0.0.1:8088:8080", "flow-web:local"]
     [context] = fake.contexts
     assert context is not None and context.name == "film"
     out, err = capsys.readouterr()

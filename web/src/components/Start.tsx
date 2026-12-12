@@ -17,6 +17,9 @@ export interface StartProps {
   onFilm?: () => void;
 }
 
+/** The film's failure note, also said aloud once by the page's live region (App). */
+export const FILM_FAILED = "The film couldn’t load just now.";
+
 /** The mockup's deckle seeds for its three slips (`17 + i * 37`, its first three torn pieces). */
 const slipSeed = (i: number) => 17 + i * 37;
 
@@ -53,7 +56,7 @@ function FilmLine({ film, onFilm }: Pick<StartProps, "film" | "onFilm">) {
     );
   }
   if (film === "note") return <p className="start-film-note">A minute with Flow plays on a laptop, desktop or iPad.</p>;
-  if (film === "failed") return <p className="start-film-note">The film couldn’t load just now.</p>;
+  if (film === "failed") return <p className="start-film-note">{FILM_FAILED}</p>;
   return null;
 }
 

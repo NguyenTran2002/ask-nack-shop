@@ -1,15 +1,17 @@
 /* The page under the film (App.tsx sets `data-film` on the stage). `open`: a layer covers the page and the film plays in
-   it, so the Start page's pieces, the composer and the Demo word rest unseen, with no animation. When the attribute
-   goes, each piece's animation changes from `none` back to its own, so the page's usual ink-in (start.css, demo.css)
-   plays again, as on any visit. `landed`: the film's last shot has become the Start page, its wordmark and tagline
-   already in place, so those two show at once while the rest inks in as usual.
+   it, so the Start page's pieces, the composer, the Demo word and the scripted demo's stamp rest unseen, with no
+   animation. When the attribute goes, each piece's animation changes from `none` back to its own, so the page's usual
+   ink-in (start.css, demo.css) plays again, as on any visit. `landed`: the film's last shot has become the Start page,
+   its wordmark and tagline already in place, so those two show at once while the rest inks in as usual.
 
    `main.stage` outranks Start's own rules, the composer's rise (`.stage[data-stage="start"] .composer`) and the slips'
    delays included, whichever sheet loads first. Motion off (motion.css) runs the ink-in in a millisecond, as everywhere
    on the stage. */
 
-/* The slips settle on their list items and the Demo word inks in on its entry, so those stop their animation too. */
-main.stage[data-film="open"] :is(.start > *, .composer, .demo) { opacity: 0; animation: none; }
+/* The slips settle on their list items and the Demo word inks in on its entry, so those stop their animation too. The
+   scripted demo's stamp (`?api=scripted`) rests unseen with them, so it never shows through the hand-off's fade, and
+   inks in again with the page. */
+main.stage[data-film="open"] :is(.start > *, .composer, .demo, .demo-stamp) { opacity: 0; animation: none; }
 main.stage[data-film="open"] :is(.examples li, .demo-entry) { animation: none; }
 
 /* The hand-off left Flow's own wordmark and tagline where the film's were: no ink-in for them. While the tagline's copy

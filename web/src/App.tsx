@@ -15,7 +15,7 @@ import { FILM_KEEP_MS, Handoff } from "./components/Handoff";
 import { Header } from "./components/Header";
 import { DetailModal } from "./components/ProductDetail";
 import { Sheet } from "./components/Sheet";
-import { Start } from "./components/Start";
+import { FILM_FAILED, Start } from "./components/Start";
 import { Thread } from "./components/Thread";
 import { isScripted, PHOTOS_TO_TRY, RECORDINGS, type PhotoToTry } from "./demo";
 import { replayPrompt } from "./demo/replay";
@@ -209,8 +209,9 @@ export default function App({ transport, initial, scripted = false, recordings =
   }, [conversing, restart, filmCovers]);
 
   // The page's own voice: what happened (NACK answered, a failure, a sheet NACK opened or changed, which takes no focus,
-  // the order), said once each in a polite live region that is there on every stage (state/announce.ts).
-  const announced = useAnnouncements(conv, order);
+  // the order), said once each in a polite live region that is there on every stage (state/announce.ts). The film's
+  // failure note too, once its layer has gone: a region outside an open dialog may go unheard.
+  const announced = useAnnouncements(conv, order, filmNote === "failed" && filmLayer === null ? FILM_FAILED : null);
 
   // The message box has focus on the Start page: on first load and whenever the page returns to it (unless the film
   // opened over it from the direct link: the film has focus then).

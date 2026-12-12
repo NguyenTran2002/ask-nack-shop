@@ -89,7 +89,12 @@ export function Handoff({ word, tag, targets, frame, reduced, onLanded }: Handof
     }
 
     const wordEl = wordRef.current, sayEl = sayRef.current, tagEl = tagRef.current, tailEl = tailRef.current;
-    if (!wordEl || !sayEl || !tagEl || !tailEl) return stop;
+    // Nothing to travel with (never expected): the page lands at once, so the visitor is never left under the film.
+    if (!wordEl || !sayEl || !tagEl || !tailEl) {
+      setStage("gone");
+      land();
+      return stop;
+    }
     const to = latest.current.targets();
 
     // The tagline's copy, over the page's own.

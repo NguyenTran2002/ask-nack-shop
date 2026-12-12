@@ -7,8 +7,11 @@
 // so, so App lets the page sink under it only then. Escape, the close mark and the film's own close request (Escape
 // inside the film) all close it: the film is told to fade its sound, the layer fades out (400 ms) from the opacity it
 // has (a close during the fade-in starts from where the fade-in had got to, not from full dark), then App is told.
-// A film that never says it is ready within 30 s, or that reports an error, closes it the same way, and App is told it
-// failed. Messages count only from this layer's own frame, on this origin, in the film's contract (film/film.ts).
+// A film that never says it is ready within 30 s of the page being visible (a hidden tab stops the film's frames, so the
+// wait starts afresh whenever the page shows again), or that reports an error, closes it the same way, and App is told
+// it failed. A film that plays but never hands the page back closes it as Escape does, a few seconds after its end: it
+// did play, so that is no failure. Messages count only from this layer's own frame, on this origin, in the film's
+// contract (film/film.ts).
 //
 // At the film's end card it hands the page back: `onHandoff` gets the boxes of the film's wordmark and tagline and a way
 // to answer the film, and whatever `handoff` draws lies above the film. A close then goes at once, with no fade, so App
@@ -22,8 +25,10 @@ import { CloseIcon } from "./Icons";
 export const FILM_IN_MS = 600;
 /** Its fade-out on a close mid-film, while the film fades its sound (300 ms). */
 export const FILM_OUT_MS = 400;
-/** How long the film has to say it is ready before it counts as failed. */
+/** How long the film has to say it is ready before it counts as failed, counted while the page is visible. */
 export const FILM_READY_MS = 30_000;
+/** From the film's `playing`, how long it has to hand the page back: its end (60 s) and a few seconds more. */
+export const FILM_BACKSTOP_MS = 66_000;
 
 type Command = "took" | "close";
 /** `in`, fading in; `open`; `handoff`, the film handing the page back; `out`, fading out after a close. */
@@ -58,9 +63,11 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
   const layerRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const timers = useRef<{ shown?: number; ready?: number; out?: number }>({});
+  const timers = useRef<{ shown?: number; ready?: number; backstop?: number; out?: number }>({});
   // What the listeners read: the latest callbacks, and where the layer stands.
   const latest = useRef(callbacks);
+  /** The film has said something: it has loaded. */
+  const heard = useRef(false);
   const leaving = useRef(false);
   const handingOff = useRef(false);
   const landedNow = useRef(landed);
@@ -85,6 +92,7 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
     const t = timers.current;
     window.clearTimeout(t.shown);
     window.clearTimeout(t.ready);
+    window.clearTimeout(t.backstop);
     post("close");
     if (failed) latest.current.onFailed();
     if (handingOff.current) {
@@ -102,7 +110,9 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
     if (!landedNow.current) frameRef.current?.focus({ preventScroll: true });
   }, []);
 
-  // The fade-in's end, and the wait for the film to say it is ready. Idempotent under StrictMode (setup, cleanup, setup).
+  // The fade-in's end, and the wait for the film to say it is ready: 30 s of the page being visible. A hidden tab stops
+  // the film's frames, so the film can't get ready there: the wait stops while the page is hidden, and starts afresh,
+  // in full, when it shows again. Idempotent under StrictMode (setup, cleanup, setup).
   useEffect(() => {
     const t = timers.current;
     if (leaving.current || landedNow.current) return;
@@ -112,10 +122,18 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
         latest.current.onShown?.();
       }, FILM_IN_MS);
     }
-    t.ready = window.setTimeout(() => close(true), FILM_READY_MS);
+    const wait = () => {
+      window.clearTimeout(t.ready);
+      if (document.hidden || heard.current || leaving.current || landedNow.current) return;
+      t.ready = window.setTimeout(() => close(true), FILM_READY_MS);
+    };
+    wait();
+    document.addEventListener("visibilitychange", wait);
     return () => {
+      document.removeEventListener("visibilitychange", wait);
       window.clearTimeout(t.shown);
       window.clearTimeout(t.ready);
+      window.clearTimeout(t.backstop);
       window.clearTimeout(t.out);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -128,8 +146,17 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
       if (!win || e.source !== win || e.origin !== window.location.origin) return;
       const ev = parseFilmEvent(e.data);
       if (!ev) return;
-      window.clearTimeout(timers.current.ready); // a word from the film: it has loaded
+      const t = timers.current;
+      heard.current = true; // a word from the film: it has loaded
+      window.clearTimeout(t.ready);
       switch (ev.event) {
+        case "playing":
+          // It has until a little after its end to hand the page back; if it never does, the layer closes as Escape
+          // closes it, not as a failure (the film did play).
+          if (handingOff.current || leaving.current || landedNow.current) return;
+          window.clearTimeout(t.backstop);
+          t.backstop = window.setTimeout(() => close(false), FILM_BACKSTOP_MS);
+          return;
         case "close":
           close(false);
           return;
@@ -138,6 +165,7 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
           return;
         case "handoff":
           if (handingOff.current || leaving.current || landedNow.current) return;
+          window.clearTimeout(t.backstop);
           handingOff.current = true;
           setPhase("handoff");
           latest.current.onHandoff({ word: ev.word, tag: ev.tag }, post);
@@ -146,7 +174,7 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
           latest.current.onDone?.();
           return;
         default:
-          return; // ready, playing
+          return; // ready
       }
     };
     window.addEventListener("message", onMessage);
