@@ -1,0 +1,249 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 718" width="1000" height="718" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Flow and NACK: system architecture</title>
+  <desc id="arch-desc">Offline, the 2020 dataset is cleaned into 10,001 project records, 75,000 products are selected from the 2023 metadata and converted to extended records, and a local Gemma model judges a color from each of 84,953 main photos. A document builder renders nine fields per product; voyage-multimodal-3.5 embeds a document vector and a photo vector per product at 512 dimensions, 8-bit, loaded into two MongoDB Atlas clusters. At run time the shopper's words or photo go to the React web app, which streams each turn over SSE from a stateless FastAPI service on Cloud Run, sending the history and a signed state. Two parallel calls on the same model run first: a security screen, which stops and locks the chat on an attack, and a grounding intake, whose note goes to the main agent. The main agent, Qwen 4 35B-A3B via OpenRouter with zero data retention, at most 20 steps and 240 seconds, calls the store tools over Atlas and the cart tools. The shopper's Partners press starts a partner subagent, which the agent can then also call through ask_partners; it searches Shopify's Global Catalog over MCP and converts currencies at Frankfurter rates. Code checks the answer before it returns through the API. A cost ledger, summed for the spend caps, records every paid call.</desc>
+  <defs>
+    <style>
+      .arch-t { font: 700 16px "Zen Kaku Gothic New", "Hiragino Sans", "Helvetica Neue", Arial, sans-serif; fill: #1F1E1B; }
+      .arch-t2 { font: 700 15px "Zen Kaku Gothic New", "Hiragino Sans", "Helvetica Neue", Arial, sans-serif; fill: #1F1E1B; }
+      .arch-s { font: 400 13.5px "Zen Kaku Gothic New", "Hiragino Sans", "Helvetica Neue", Arial, sans-serif; fill: #56544D; }
+      .arch-l { font: 400 13px "Zen Kaku Gothic New", "Hiragino Sans", "Helvetica Neue", Arial, sans-serif; fill: #56544D; }
+      .arch-m { font: 400 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace; fill: #1F1E1B; }
+      .arch-x { font: 700 14px "Zen Kaku Gothic New", "Hiragino Sans", "Helvetica Neue", Arial, sans-serif; fill: #1F1E1B; }
+      .arch-band { font: 700 13px "Zen Kaku Gothic New", "Hiragino Sans", "Helvetica Neue", Arial, sans-serif; fill: #2F6A5B; letter-spacing: 2.6px; }
+      .arch-acc { fill: #2F6A5B; }
+      .arch-quiet { fill: #706D65; }
+      .arch-box { fill: #FFFFFF; stroke: #1F1E1B; stroke-width: 1.1; }
+      .arch-key { fill: #EDF3F1; stroke: #2F6A5B; stroke-width: 1.9; }
+      .arch-ext { fill: #F4F2EB; stroke: #706D65; stroke-width: 0.9; }
+      .arch-stop { fill: #FFFFFF; stroke: #706D65; stroke-width: 1.1; }
+      .arch-pill { fill: #FFFFFF; stroke: #1F1E1B; stroke-width: 0.8; }
+      .arch-ln { fill: none; stroke: #1F1E1B; stroke-width: 1.2; }
+      .arch-ln-acc { fill: none; stroke: #2F6A5B; stroke-width: 1.5; }
+      .arch-ln-quiet { fill: none; stroke: #706D65; stroke-width: 1.1; }
+      .arch-ln-thin { fill: none; stroke: #706D65; stroke-width: 0.8; }
+      .arch-dash { stroke-dasharray: 5 4; }
+    </style>
+    <marker id="arch-a" viewBox="0 0 10 10" refX="9.2" refY="5" markerWidth="8.5" markerHeight="8.5" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M0,1 L10,5 L0,9 Z" fill="#1F1E1B"/>
+    </marker>
+    <marker id="arch-a-acc" viewBox="0 0 10 10" refX="9.2" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M0,1 L10,5 L0,9 Z" fill="#2F6A5B"/>
+    </marker>
+    <marker id="arch-a-quiet" viewBox="0 0 10 10" refX="9.2" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M0,1 L10,5 L0,9 Z" fill="#706D65"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1000" height="718" fill="#FFFFFF"/>
+
+  <!-- ============ Bands ============ -->
+  <rect x="10" y="10" width="980" height="252" rx="10" fill="#F6F4EE"/>
+  <rect x="10" y="272" width="980" height="436" rx="10" fill="#FBFAF7" stroke="rgba(31,30,27,.12)" stroke-width="1"/>
+  <text class="arch-band" transform="translate(33 136) rotate(-90)" text-anchor="middle">OFFLINE</text>
+  <text class="arch-band" transform="translate(33 490) rotate(-90)" text-anchor="middle">RUN TIME</text>
+
+  <!-- ============ OFFLINE ============ -->
+  <!-- Main photos also go straight to the embedder (one photo vector per product) -->
+  <path class="arch-ln" d="M131 50 V32 H903 V76" marker-end="url(#arch-a)"/>
+  <text class="arch-l" x="517" y="26" text-anchor="middle">main photos, for the photo vectors</text>
+
+  <!-- Row A: photos and the color pass -->
+  <rect class="arch-box" x="56" y="50" width="150" height="46" rx="6"/>
+  <text class="arch-t" x="131" y="70" text-anchor="middle">Main photos</text>
+  <text class="arch-s" x="131" y="87" text-anchor="middle">84,953, one per product</text>
+  <rect class="arch-box" x="236" y="50" width="254" height="46" rx="6"/>
+  <text class="arch-t" x="363" y="70" text-anchor="middle">Color pass</text>
+  <text class="arch-s" x="363" y="87" text-anchor="middle">Gemma 4 26B-A4B, local GPU</text>
+  <rect class="arch-box" x="516" y="50" width="140" height="46" rx="6"/>
+  <text class="arch-t" x="586" y="70" text-anchor="middle">Color table</text>
+  <text class="arch-s" x="586" y="87" text-anchor="middle">model-judged</text>
+  <path class="arch-ln" d="M206 73 H236" marker-end="url(#arch-a)"/>
+  <path class="arch-ln" d="M490 73 H516" marker-end="url(#arch-a)"/>
+
+  <!-- Row B: the 2020 project catalog -->
+  <rect class="arch-box" x="56" y="108" width="150" height="46" rx="6"/>
+  <text class="arch-t" x="131" y="128" text-anchor="middle">2020 dataset</text>
+  <text class="arch-s" x="131" y="145" text-anchor="middle">pinned file</text>
+  <rect class="arch-box" x="236" y="108" width="254" height="46" rx="6"/>
+  <text class="arch-t" x="363" y="128" text-anchor="middle">Clean</text>
+  <text class="arch-s" x="363" y="145" text-anchor="middle">mechanical only</text>
+  <rect class="arch-box" x="516" y="108" width="140" height="46" rx="6"/>
+  <text class="arch-t" x="586" y="128" text-anchor="middle">Project records</text>
+  <text class="arch-s" x="586" y="145" text-anchor="middle">10,001 products</text>
+  <path class="arch-ln" d="M206 131 H236" marker-end="url(#arch-a)"/>
+  <path class="arch-ln" d="M490 131 H516" marker-end="url(#arch-a)"/>
+
+  <!-- Row C: the 2023 extended range -->
+  <rect class="arch-box" x="56" y="166" width="150" height="46" rx="6"/>
+  <text class="arch-t" x="131" y="186" text-anchor="middle">2023 metadata</text>
+  <text class="arch-s" x="131" y="203" text-anchor="middle">pinned revision</text>
+  <rect class="arch-box" x="236" y="166" width="136" height="46" rx="6"/>
+  <text class="arch-t" x="304" y="186" text-anchor="middle">Select 75,000</text>
+  <text class="arch-s" x="304" y="203" text-anchor="middle">by a fixed rule</text>
+  <rect class="arch-box" x="398" y="166" width="92" height="46" rx="6"/>
+  <text class="arch-t" x="444" y="186" text-anchor="middle">Convert</text>
+  <text class="arch-s" x="444" y="203" text-anchor="middle">to records</text>
+  <rect class="arch-box" x="516" y="166" width="140" height="46" rx="6"/>
+  <text class="arch-t" x="586" y="186" text-anchor="middle">Extended records</text>
+  <text class="arch-s" x="586" y="203" text-anchor="middle">75,000 products</text>
+  <path class="arch-ln" d="M206 189 H236" marker-end="url(#arch-a)"/>
+  <path class="arch-ln" d="M372 189 H398" marker-end="url(#arch-a)"/>
+  <path class="arch-ln" d="M490 189 H516" marker-end="url(#arch-a)"/>
+
+  <!-- Records and colors converge on the document builder -->
+  <path class="arch-ln" d="M656 73 H672 V189 H656 M656 131 H672"/>
+  <path class="arch-ln" d="M672 131 H690" marker-end="url(#arch-a)"/>
+  <rect class="arch-box" x="690" y="96" width="106" height="70" rx="6"/>
+  <text class="arch-t" x="743" y="118" text-anchor="middle">Document</text>
+  <text class="arch-t" x="743" y="136" text-anchor="middle">builder</text>
+  <text class="arch-s" x="743" y="155" text-anchor="middle">nine fields</text>
+  <path class="arch-ln" d="M796 131 H828" marker-end="url(#arch-a)"/>
+
+  <!-- Embedder -->
+  <rect class="arch-box" x="828" y="76" width="150" height="110" rx="6"/>
+  <text class="arch-t" x="903" y="98" text-anchor="middle">Embed</text>
+  <text class="arch-s" x="903" y="116" text-anchor="middle">voyage-multimodal-3.5</text>
+  <text class="arch-s" x="903" y="133" text-anchor="middle">512 dims, 8-bit</text>
+  <text class="arch-s" x="903" y="150" text-anchor="middle">a document vector and</text>
+  <text class="arch-s" x="903" y="167" text-anchor="middle">a photo vector each</text>
+
+  <!-- Load into Atlas -->
+  <path class="arch-ln" d="M903 186 V206 M812 206 H926"/>
+  <path class="arch-ln" d="M812 206 V222" marker-end="url(#arch-a)"/>
+  <path class="arch-ln" d="M926 206 V222" marker-end="url(#arch-a)"/>
+  <text class="arch-s" x="748" y="231" text-anchor="end">load into MongoDB Atlas,</text>
+  <text class="arch-s" x="748" y="248" text-anchor="end">build the indexes</text>
+
+  <!-- Atlas clusters, on the boundary between the bands -->
+  <g>
+    <path class="arch-box" d="M760 232 V306 A52 9 0 0 0 864 306 V232"/>
+    <ellipse class="arch-box" cx="812" cy="232" rx="52" ry="9"/>
+    <text class="arch-t2" x="812" y="263" text-anchor="middle">Cluster A</text>
+    <text class="arch-s" x="812" y="280" text-anchor="middle">2020 catalog</text>
+    <text class="arch-s" x="812" y="296" text-anchor="middle">+ live data</text>
+    <path class="arch-box" d="M874 232 V306 A52 9 0 0 0 978 306 V232"/>
+    <ellipse class="arch-box" cx="926" cy="232" rx="52" ry="9"/>
+    <text class="arch-t2" x="926" y="263" text-anchor="middle">Cluster B</text>
+    <text class="arch-s" x="926" y="280" text-anchor="middle">2023 range</text>
+  </g>
+
+  <!-- ============ RUN TIME ============ -->
+  <!-- Shopper and web app -->
+  <rect class="arch-box" x="56" y="288" width="140" height="46" rx="6"/>
+  <text class="arch-t" x="126" y="308" text-anchor="middle">Shopper</text>
+  <text class="arch-s" x="126" y="325" text-anchor="middle">words or a photo</text>
+  <path class="arch-ln" d="M126 334 V372" marker-end="url(#arch-a)"/>
+
+  <rect class="arch-box" x="56" y="372" width="140" height="96" rx="6"/>
+  <text class="arch-t" x="126" y="393" text-anchor="middle">Web app (React)</text>
+  <text class="arch-s" x="126" y="411" text-anchor="middle">streams steps, cards,</text>
+  <text class="arch-s" x="126" y="427" text-anchor="middle">the partner sheet</text>
+  <text class="arch-s" x="126" y="443" text-anchor="middle">and the cart</text>
+
+  <!-- Web app <-> API: server-sent events; each turn sends the history and the signed state -->
+  <path class="arch-ln" d="M196 420 H284" marker-start="url(#arch-a)" marker-end="url(#arch-a)"/>
+  <text class="arch-l" x="240" y="412" text-anchor="middle">SSE</text>
+  <text class="arch-l" x="240" y="437" text-anchor="middle">history +</text>
+  <text class="arch-l" x="240" y="451" text-anchor="middle">signed state</text>
+
+  <rect class="arch-box" x="284" y="372" width="102" height="96" rx="6"/>
+  <text class="arch-t" x="335" y="393" text-anchor="middle">API</text>
+  <text class="arch-s" x="335" y="411" text-anchor="middle">FastAPI</text>
+  <text class="arch-s" x="335" y="427" text-anchor="middle">stateless</text>
+  <text class="arch-s" x="335" y="443" text-anchor="middle">Cloud Run</text>
+
+  <!-- First read: two parallel calls on the same model (F96, F97) -->
+  <path class="arch-ln" d="M386 420 H424" marker-end="url(#arch-a)"/>
+  <rect class="arch-box" x="424" y="372" width="130" height="96" rx="6"/>
+  <path class="arch-ln" d="M424 420 H554" style="stroke-width:1"/>
+  <text class="arch-t" x="489" y="392" text-anchor="middle">Security screen</text>
+  <text class="arch-s" x="489" y="409" text-anchor="middle">is it an attack?</text>
+  <text class="arch-t" x="489" y="441" text-anchor="middle">Grounding intake</text>
+  <text class="arch-s" x="489" y="458" text-anchor="middle">words and photo</text>
+  <text class="arch-l" x="489" y="486" text-anchor="middle">First read: two parallel</text>
+  <text class="arch-l" x="489" y="500" text-anchor="middle">calls, same model</text>
+
+  <!-- Attack: the chat stops, locked by the signed state -->
+  <path class="arch-ln-quiet" d="M489 372 V334" marker-end="url(#arch-a-quiet)"/>
+  <text class="arch-l arch-quiet" x="497" y="357">attack</text>
+  <rect class="arch-stop" x="424" y="288" width="130" height="46" rx="6"/>
+  <text class="arch-t" x="489" y="308" text-anchor="middle">Chat stopped</text>
+  <text class="arch-s" x="489" y="325" text-anchor="middle">signed, locked state</text>
+  <path class="arch-ln-quiet" d="M424 311 H352 V372" marker-end="url(#arch-a-quiet)"/>
+
+  <!-- Grounding note to the main agent -->
+  <path class="arch-ln" d="M554 446 H588" marker-end="url(#arch-a)"/>
+  <text class="arch-l" x="571" y="439" text-anchor="middle">note</text>
+
+  <!-- Main agent -->
+  <rect class="arch-key" x="588" y="366" width="140" height="108" rx="6"/>
+  <text class="arch-t arch-acc" x="658" y="387" text-anchor="middle">Main agent</text>
+  <text class="arch-s" x="658" y="405" text-anchor="middle">Qwen 4 35B-A3B</text>
+  <text class="arch-s" x="658" y="421" text-anchor="middle">via OpenRouter,</text>
+  <text class="arch-s" x="658" y="437" text-anchor="middle">zero data retention</text>
+  <text class="arch-s" x="658" y="453" text-anchor="middle">at most 20 steps,</text>
+  <text class="arch-s" x="658" y="468" text-anchor="middle">240 s a turn</text>
+
+  <!-- Store tools over Atlas -->
+  <path class="arch-ln" d="M812 315 V340" marker-start="url(#arch-a)" marker-end="url(#arch-a)"/>
+  <path class="arch-ln" d="M926 315 V340" marker-start="url(#arch-a)" marker-end="url(#arch-a)"/>
+  <rect class="arch-box" x="756" y="340" width="226" height="112" rx="6"/>
+  <text class="arch-t" x="770" y="361">Store tools</text>
+  <text class="arch-m" x="770" y="380">search</text>
+  <text class="arch-m" x="872" y="380">facets</text>
+  <text class="arch-m" x="770" y="396">get_products</text>
+  <text class="arch-m" x="872" y="396">price_stats</text>
+  <text class="arch-m" x="770" y="412">calculate</text>
+  <text class="arch-m" x="872" y="412">convert_units</text>
+  <text class="arch-l" x="770" y="430">price_stats: the comparables judge</text>
+  <text class="arch-l" x="770" y="445">labels, code computes</text>
+  <path class="arch-ln" d="M728 392 H756" marker-start="url(#arch-a)" marker-end="url(#arch-a)"/>
+
+  <!-- Cart tools -->
+  <rect class="arch-box" x="756" y="462" width="226" height="58" rx="6"/>
+  <text class="arch-t" x="770" y="481">Cart tools</text>
+  <text class="arch-m" x="770" y="498">cart_add · cart_remove</text>
+  <text class="arch-m" x="770" y="513">cart_view</text>
+  <path class="arch-ln" d="M728 467 H756" marker-start="url(#arch-a)" marker-end="url(#arch-a)"/>
+
+  <!-- Agent to the answer checks, checks back to the API -->
+  <path class="arch-ln-acc" d="M604 474 V578 H560" marker-end="url(#arch-a-acc)"/>
+  <rect class="arch-key" x="310" y="522" width="250" height="104" rx="6"/>
+  <text class="arch-t arch-acc" x="324" y="543">Answer checks (code)</text>
+  <text class="arch-s" x="324" y="562">cited products come from tool results</text>
+  <text class="arch-s" x="324" y="579">every price and number matches</text>
+  <text class="arch-s" x="324" y="596">a record or a tool result</text>
+  <text class="arch-s" x="324" y="615">one repair round, else flagged</text>
+  <path class="arch-ln-acc" d="M352 522 V468" marker-end="url(#arch-a-acc)"/>
+  <text class="arch-l" x="360" y="500">answer</text>
+
+  <!-- Cost ledger -->
+  <path class="arch-ln-thin" d="M294 468 V552 H196" marker-end="url(#arch-a-quiet)"/>
+  <rect class="arch-box" x="56" y="520" width="140" height="64" rx="6"/>
+  <text class="arch-t" x="126" y="540" text-anchor="middle">Cost ledger</text>
+  <text class="arch-s" x="126" y="557" text-anchor="middle">every paid call,</text>
+  <text class="arch-s" x="126" y="573" text-anchor="middle">summed for the caps</text>
+
+  <!-- Partner subagent: started by the Partners press, then also through ask_partners -->
+  <path class="arch-ln arch-dash" d="M690 474 V532" marker-end="url(#arch-a)"/>
+  <rect class="arch-box" x="620" y="532" width="362" height="114" rx="6"/>
+  <text class="arch-t" x="634" y="553">Partner subagent</text>
+  <text class="arch-s" x="634" y="570">runs when the shopper presses Partners,</text>
+  <text class="arch-s" x="634" y="586">then also through <tspan class="arch-m">ask_partners</tspan></text>
+  <text class="arch-s" x="634" y="602"><tspan class="arch-m">compare_offers</tspan>: comparables judge + code statistics</text>
+  <rect class="arch-pill" x="634" y="612" width="116" height="23" rx="11.5"/>
+  <text class="arch-m" x="692" y="627.5" text-anchor="middle">search_catalog</text>
+  <rect class="arch-pill" x="758" y="612" width="96" height="23" rx="11.5"/>
+  <text class="arch-m" x="806" y="627.5" text-anchor="middle">get_product</text>
+  <rect class="arch-pill" x="862" y="612" width="116" height="23" rx="11.5"/>
+  <text class="arch-m" x="920" y="627.5" text-anchor="middle">compare_offers</text>
+
+  <!-- Outside services -->
+  <path class="arch-ln" d="M692 635 V664" marker-end="url(#arch-a)"/>
+  <path class="arch-ln" d="M806 635 V664" marker-end="url(#arch-a)"/>
+  <path class="arch-ln" d="M920 635 V664" marker-end="url(#arch-a)"/>
+  <rect class="arch-ext" x="634" y="664" width="220" height="32" rx="6"/>
+  <text class="arch-x" x="744" y="685" text-anchor="middle">Shopify Global Catalog (MCP)</text>
+  <rect class="arch-ext" x="862" y="664" width="116" height="32" rx="6"/>
+  <text class="arch-x" x="920" y="685" text-anchor="middle">Frankfurter rates</text>
+</svg>

@@ -11,6 +11,8 @@ the source of the products only.
 **Live site:** <https://nguyennhattran.com/flow/> (it scales to zero when idle, so the first load
 can take a few seconds).
 
+**Write-up:** [`docs/write-up/write-up.pdf`](docs/write-up/write-up.pdf) (source: [`write-up.md`](docs/write-up/write-up.md)).
+
 ## Course and team
 
 ADSP 32027, Generative AI: Principles & Applications (University of Chicago), Final Project. The
@@ -27,7 +29,7 @@ Team NACK Inc.:
 
 ## How it works
 
-Every decision is in [`ARCHITECTURE.md`](ARCHITECTURE.md) (decision log F1 to F98, Section 13).
+Every decision is in [`ARCHITECTURE.md`](ARCHITECTURE.md) (decision log F1 to F100, Section 13).
 
 - **An agent loop with tools.** One main agent answers each question, calling store tools
   (`search`, `facets`, `get_products`, `price_stats`, `calculate`, `convert_units`) and checking
@@ -55,7 +57,7 @@ Every decision is in [`ARCHITECTURE.md`](ARCHITECTURE.md) (decision log F1 to F9
 | `tests/`, `fixtures/` | Offline tests and the small fixture catalogs they use |
 | `manifests/` | Product lists for both catalogs, color tables, and the scripts that built them |
 | `reports/` | Each area's evaluations and reports: `agent`, `catalogs`, `partners`, `retrieval` |
-| `docs/` | Deploy guide, the course brief, design specs and plans |
+| `docs/` | Deploy guide, the course brief, design specs and plans, the write-up |
 | `docker/` | Dockerfiles and the Cloud Run deploy script |
 | `tools/` | Helper scripts: raw-data and image download, local checks |
 | `handoffs/` | Notes between the lead and team members during the build |
@@ -112,11 +114,12 @@ See `ARCHITECTURE.md` Section 4.2 and decision F27.
 
 ## Documentation map
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): the design, contracts and decision log (F1 to F98).
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): the design, contracts and decision log (F1 to F100).
 - [`docs/`](docs/): the [deploy guide](docs/deploy.md), and specs and plans under
   [`docs/superpowers/`](docs/superpowers/).
 - [`reports/`](reports/): each area's evaluations: retrieval, catalogs, partners, and the agent's
   end-to-end evaluation. Results are reported there, not here.
+- [`docs/write-up/`](docs/write-up/): the project write-up (PDF and its Markdown source).
 
 ## For teammates
 
