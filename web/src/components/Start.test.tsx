@@ -29,14 +29,20 @@ describe("Start", () => {
     expect(onExample).toHaveBeenCalledWith(EXAMPLES[1]);
   });
 
-  test("a locked start page disables its example slips", async () => {
+  test("a locked start page disables its example slips, not the film line", async () => {
     const onExample = vi.fn();
-    render(<Start examples={EXAMPLES} onExample={onExample} locked />);
-    const slips = screen.getAllByRole("button") as HTMLButtonElement[];
-    expect(slips.length).toBeGreaterThan(0);
-    for (const slip of slips) expect(slip.disabled).toBe(true);
-    await userEvent.setup().click(slips[0]);
+    const onFilm = vi.fn();
+    render(<Start examples={EXAMPLES} onExample={onExample} locked film="line" onFilm={onFilm} />);
+    const examples = slips() as HTMLButtonElement[];
+    expect(examples.length).toBeGreaterThan(0);
+    for (const slip of examples) expect(slip.disabled).toBe(true);
+    const user = userEvent.setup();
+    await user.click(examples[0]);
     expect(onExample).not.toHaveBeenCalled();
+    const line = screen.getByRole("button", { name: /A minute with Flow/ }) as HTMLButtonElement;
+    expect(line.disabled).toBe(false);
+    await user.click(line);
+    expect(onFilm).toHaveBeenCalledTimes(1);
   });
 
   test("the photo example shows its thumbnail", () => {
@@ -53,5 +59,31 @@ describe("Start", () => {
     fireEvent.error(slips()[0].querySelector("img")!);
     expect(slips()[0].querySelector("img")).toBeNull();
     expect(slips()[0].textContent).toBe("Do you carry this?");
+  });
+
+  test("the film line is a button named for the film, after the examples", async () => {
+    const onFilm = vi.fn();
+    render(<Start examples={EXAMPLES} onExample={vi.fn()} film="line" onFilm={onFilm} />);
+    const line = screen.getByRole("button", { name: /A minute with Flow/ });
+    expect(line.textContent).toContain("· sound on");
+    // After the examples, and not one of the slips.
+    const list = screen.getByRole("list");
+    expect(list.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(list.contains(line)).toBe(false);
+    await userEvent.setup().click(line);
+    expect(onFilm).toHaveBeenCalledTimes(1);
+  });
+
+  test("no film prop, no line", () => {
+    render(<Start examples={EXAMPLES} onExample={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /A minute with Flow/ })).toBeNull();
+  });
+
+  test("the phone note and the failure note are text, not buttons", () => {
+    const { rerender } = render(<Start examples={EXAMPLES} onExample={vi.fn()} film="note" />);
+    expect(screen.getByText("A minute with Flow plays on a laptop, desktop or iPad.")).toBeTruthy();
+    rerender(<Start examples={EXAMPLES} onExample={vi.fn()} film="failed" />);
+    expect(screen.getByText("The film couldn't load just now.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /A minute with Flow/ })).toBeNull();
   });
 });

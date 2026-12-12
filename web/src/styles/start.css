@@ -26,8 +26,22 @@
 .start-thumb { flex: none; width: 30px; height: 30px; object-fit: cover; background: var(--mount);
   border: 3px solid var(--mount); transform: rotate(-2.5deg); box-shadow: 0 1px 2px rgba(var(--sh), .2); }
 
+/* The film's line under the slips, where the film is offered: the hint line's voice a size up, a play mark in a verdigris
+   ring, then "· sound on" in the quiet ink, so the music is never a surprise. It keeps to one line in any window. In its
+   place, a note in the quiet ink says where the film plays, or that it couldn't load; on a phone it may take two lines,
+   balanced. */
+.start-film { display: inline-flex; align-items: center; gap: 9px; margin-top: 26px; font: 400 14px/1 var(--sans);
+  color: var(--ink2); white-space: nowrap; transition: color .3s; }
+.start-film-play { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+  padding-left: 1px; border: 1px solid var(--accent); border-radius: 50%; color: var(--accent); font-size: 8px;
+  transition: background .3s; }
+.start-film-sound { color: var(--ink3); }
+.start-film:hover { color: var(--ink); }
+.start-film:hover .start-film-play { background: var(--accent-2); }
+.start-film-note { margin-top: 26px; font: 400 14px/1.4 var(--sans); color: var(--ink3); text-wrap: balance; }
+
 /* The ink-in, every time the page appears: the wordmark, tagline and hint soak in, the slips settle onto the
-   page one after another, and the composer rises into place. */
+   page one after another, the film's line soaks in after them, and the composer rises into place. */
 .start .start-word { animation: soak 1s var(--soak) .05s both; }
 .start .start-tag { animation: soak 1s var(--soak) .18s both; }
 .start .start-hint { animation: soak .8s var(--soak) .32s both; }
@@ -35,4 +49,5 @@
 .start .examples li:nth-child(1) { animation-delay: .42s; }
 .start .examples li:nth-child(2) { animation-delay: .5s; }
 .start .examples li:nth-child(3) { animation-delay: .58s; }
+.start :is(.start-film, .start-film-note) { animation: soak .8s var(--soak) .66s both; }
 .stage[data-stage="start"] .composer { animation: rise .8s var(--soak) .3s both; }
