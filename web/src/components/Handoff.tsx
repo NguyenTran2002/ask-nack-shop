@@ -132,19 +132,25 @@ export function Handoff({ word, tag, targets, frame, reduced, onLanded }: Handof
     // At rest, the wordmark is laid out at the size and place the travel brought it to (the page's own), with no transform.
     const size = to.word.height / WORD_LINE; // the film's size times the travel's scale
     const atRest: CSSProperties = { left: to.word.left, top: to.word.top, fontSize: size, fontWeight: word.fontWeight, lineHeight: `${to.word.height}px` };
+    // The clock. Once gone, nothing of the hand-off comes back (a stage never leaves `gone`).
     const timers = [
       window.setTimeout(() => {
         sayEl.style.willChange = "";
         setRest(atRest);
       }, TRAVEL_MS),
-      window.setTimeout(() => { setStage("landed"); land(); }, LANDED_MS),
+      window.setTimeout(() => { setStage((st) => (st === "gone" ? st : "landed")); land(); }, LANDED_MS),
       window.setTimeout(() => setStage("gone"), GROWN_MS),
     ];
-    // The places have moved: land now, in this frame.
-    const onResize = () => flushSync(() => { setStage("gone"); land(); });
+    const stopClock = () => timers.forEach((t) => window.clearTimeout(t));
+    // The places have moved: land now, in this frame, and stop the clock (the Handoff stays mounted on the landed page).
+    const onResize = () => {
+      stopClock();
+      window.removeEventListener("resize", onResize);
+      flushSync(() => { setStage("gone"); land(); });
+    };
     window.addEventListener("resize", onResize);
     return () => {
-      timers.forEach((t) => window.clearTimeout(t));
+      stopClock();
       window.removeEventListener("resize", onResize);
       stop();
     };

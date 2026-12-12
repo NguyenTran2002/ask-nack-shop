@@ -190,8 +190,12 @@ describe("the hand-off", () => {
       expect(layer()!.getAttribute("data-phase"), path).toBe("landed"); // the frame is out of sight (film.css)
       expect(fade.cancel, path).toHaveBeenCalled();
       expect(document.activeElement, path).toBe(box());
-      // Nothing is left to land later.
-      advance(LANDED_MS);
+      // Nothing is left to land later, and nothing comes back over the page.
+      for (let t = 500; t <= GROWN_MS + 500; t += 100) {
+        advance(100);
+        expect(overlay(), `${path} at ${t} ms`).toHaveLength(0);
+      }
+      expect(stage().getAttribute("data-film"), path).toBe("landed");
       expect(document.activeElement, path).toBe(box());
       view.unmount();
       played = [];
@@ -208,6 +212,13 @@ describe("the hand-off", () => {
     expect(overlay()).toHaveLength(0);
     expect(document.activeElement).toBe(box());
     expect(animationsOf(frame())[0].cancel).toHaveBeenCalled();
+    // The hand-off's own clock is stopped too: nothing comes back over the page when it would have landed or grown.
+    for (let t = 1000; t <= GROWN_MS + 500; t += 100) {
+      advance(100);
+      expect(overlay(), `at ${t} ms`).toHaveLength(0);
+    }
+    expect(stage().getAttribute("data-film")).toBe("landed");
+    expect(document.activeElement).toBe(box());
   });
 
   test("a resize while the tagline's last letters soak in gives the page its own tagline at once", () => {
@@ -218,6 +229,8 @@ describe("the hand-off", () => {
     fireEvent(window, new Event("resize"));
     expect(overlay()).toHaveLength(0);
     expect(stage().getAttribute("data-film")).toBe("landed");
+    advance(GROWN_MS);
+    expect(overlay()).toHaveLength(0);
   });
 
   test("done unmounts the iframe; without done it goes 10 s after landing", () => {
