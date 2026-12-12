@@ -201,3 +201,31 @@ lays it out at the film's size and scales it down so it stays sharp); how the di
 the film's page or in nginx) without loading the film twice or breaking the gateway's prefix; the loading and
 error copy; how the deploy
 stages the film's build; how the film learns Flow's origin for its messages; the component and file names.
+
+## Amendment: the lights-down entrance (December 12, approved by Nguyen)
+
+Nguyen watched the local build: the hand-off at the end is right, but the way in was not (two clicks, then a black wait
+behind "Loading…"). The entrance now matches the exit. This section replaces the title screen, the second click and the
+iPad turn-sideways screen described above; everything else stands.
+
+- **One click.** The click on the film line starts a sound engine (a Web Audio context, plus
+  `navigator.audioSession.type = "playback"` where it exists) in Flow's own page, silently, and lends it to the film,
+  which plays through it. Nothing is heard until the film's first frame. Flow closes the engine when the layer is gone.
+- **The page lifts off.** On the click the Start page's pieces leave in reverse order of their entrance (the ask box and
+  the slips first, the wordmark last), as ink lifting off (Flow's `fade-ink` keyframes and `--lift` easing).
+- **The lights go down.** At the same time the light on the page dims over about 2.5 s: Flow's warm paper, a cool dusk,
+  then the film's night (black at the end), as if a lamp were turned down, edges first. The film loads underneath.
+- **The film rises.** When the dim has reached black and the film has said `ready`, Flow shows the frame (its own first
+  picture is black too) and sends the new `play` command; the film starts at its 0 s, fading up from black into 3 a.m.,
+  with its music.
+- **A long load.** If the film is not ready when the dim ends, the dark holds; after about 1.5 s Flow's verdigris dot
+  breathes faintly in the middle until the film starts. The 30 s limit (counted while the page is visible) stands.
+- **Closing during the dim or the hold** (close mark, Escape) brings the lights back up and the page inks back in.
+- **Less motion:** a plain 0.6 s fade to dark, no lift-off stagger.
+- **The direct link** has no click to start sound with, so it opens dark with one quiet line, "A minute with Flow ·
+  click to start · sound on"; that click starts the engine and the film (or the hold, if it is still loading).
+- **A browser that still refuses the lent engine** (rare): the film shows one quiet "Click to start" line on the dark
+  and starts on that click.
+- **iPads** (Nguyen: a niche case; no special work): they get the same entrance; no turn-sideways screen.
+- The talk build of the film is unchanged. The film's Flow mode drops its title screen and play mark, waits for `play`,
+  and uses the lent engine when it is usable.
