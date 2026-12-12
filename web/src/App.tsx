@@ -1,8 +1,9 @@
 // The page: one stage, with the pieces each stage shows. All state and actions come from useSession. Over it all, the
 // product detail view (ProductDetail.tsx), which anything showing a product opens through the detail context, and the
 // film's layer (FilmLayer.tsx), which the Start page's film line or the direct link (`?film`) opens; while either is
-// open, the rest of the page is inert and still.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// open, the rest of the page is inert and still. At the film's end the layer hands the page back (Handoff.tsx).
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Transport } from "./api/client";
 import { liveDetails, type DetailSource } from "./api/detail";
 import { Composer } from "./components/Composer";
@@ -10,6 +11,7 @@ import { Confirmation } from "./components/Confirmation";
 import { DemoMenu } from "./components/DemoMenu";
 import { DemoStamp } from "./components/DemoStamp";
 import { FilmLayer } from "./components/FilmLayer";
+import { FILM_KEEP_MS, Handoff } from "./components/Handoff";
 import { Header } from "./components/Header";
 import { DetailModal } from "./components/ProductDetail";
 import { Sheet } from "./components/Sheet";
@@ -18,7 +20,9 @@ import { Thread } from "./components/Thread";
 import { isScripted, PHOTOS_TO_TRY, RECORDINGS, type PhotoToTry } from "./demo";
 import { replayPrompt } from "./demo/replay";
 import type { Recording } from "./demo/types";
-import { filmBuilt, filmRequested, screenFits, withoutFilm } from "./film/film";
+import { filmBuilt, filmRequested, screenFits, withoutFilm, type Box } from "./film/film";
+import { REDUCED_FADE_MS } from "./film/handoff";
+import { isCalm } from "./hooks/useCalm";
 import { useKeyboardModality } from "./hooks/useKeyboardModality";
 import { installPress } from "./motion/press";
 import { useAnnouncements } from "./state/announce";
@@ -34,6 +38,11 @@ import "./styles/narrow.css"; // narrow windows (under 760 px): after every comp
 /** Where the film stands (FilmLayer.tsx): closed; its layer open over the page; handing the page back at its end; or
  *  landed, its last shot become the Start page. */
 type FilmState = "closed" | "open" | "handoff" | "landed";
+
+/** The film's layer, which outlives the page's film state: mounted from an open until a close, or, once the page has
+ *  landed, until the film is done (its last chord has rung out), `FILM_KEEP_MS` at most. `id` makes each open a fresh
+ *  layer. */
+interface FilmLayerState { id: number; landed: boolean }
 
 /** For tests and main.tsx: `transport`, a fake or the scripted API (`?api=scripted`, any build); `initial`, a fixed screen
  *  (dev's `?scene=`); `scripted`, the transport plays scripted turns, so the page wears the "Scripted demo" stamp;
@@ -73,10 +82,15 @@ export default function App({ transport, initial, scripted = false, recordings =
     return { open: asked && screenFits(), note: asked && !screenFits() };
   });
   const [filmState, setFilmState] = useState<FilmState>(filmAtLoad.open ? "open" : "closed");
+  const [filmLayer, setFilmLayer] = useState<FilmLayerState | null>(filmAtLoad.open ? { id: 0, landed: false } : null);
+  const [filmEnd, setFilmEnd] = useState<{ word: Box; tag: Box; reduced: boolean } | null>(null);
   const [filmNote, setFilmNote] = useState<"note" | "failed" | null>(filmAtLoad.note ? "note" : null);
   const [filmDirect, setFilmDirect] = useState(filmAtLoad.open);
   const [filmSunk, setFilmSunk] = useState(filmAtLoad.open);
-  const [filmDone, setFilmDone] = useState(false);
+  const filmNow = useRef(filmState);
+  useLayoutEffect(() => {
+    filmNow.current = filmState;
+  });
   const filmCovers = filmState === "open" || filmState === "handoff";
   const filmLine = filmNote === "failed" ? "failed" : filmBuilt() && screenFits() ? "line" : filmNote ?? undefined;
   const dataFilm = filmState === "landed" ? "landed" : filmCovers && filmSunk ? "open" : undefined;
@@ -90,21 +104,71 @@ export default function App({ transport, initial, scripted = false, recordings =
   const openFilm = useCallback(() => {
     setFilmDirect(false);
     setFilmSunk(false);
-    setFilmDone(false);
+    setFilmEnd(null);
+    setFilmLayer((l) => ({ id: (l?.id ?? 0) + 1, landed: false }));
     setFilmState("open");
   }, []);
   const filmShown = useCallback(() => setFilmSunk(true), []);
-  const filmFailed = useCallback(() => setFilmNote("failed"), []);
-  const filmHandoff = useCallback(() => setFilmState("handoff"), []);
-  const filmEnded = useCallback(() => setFilmDone(true), []);
+  // A failure while the page is being handed back changes nothing: the film has played.
+  const filmFailed = useCallback(() => {
+    if (filmNow.current !== "handoff") setFilmNote("failed");
+  }, []);
+
+  // The hand-off (Handoff.tsx). Flow's own wordmark and tagline go on the page over the film's first, then the film is
+  // told to drop its own (flushSync: they are drawn before the film hears). With reduced motion, or with no Start page
+  // under the film to land on, nothing travels: the page lands at once and the film's last shot cross-fades into it,
+  // its words with it, so the film is told only once the fade is over. (So too if the film's boxes are empty.)
+  const filmHandoff = useCallback((e: { word: Box; tag: Box }, post: (c: "took" | "close") => void) => {
+    const drawn = (b: Box) => b.w > 0 && b.h > 0 && b.fontSize > 0;
+    const reduced = isCalm() || !stageRef.current?.querySelector(".start .start-word") || !drawn(e.word) || !drawn(e.tag);
+    flushSync(() => {
+      setFilmEnd({ word: e.word, tag: e.tag, reduced });
+      setFilmState("handoff");
+    });
+    if (reduced) window.setTimeout(() => post("took"), REDUCED_FADE_MS);
+    else post("took");
+  }, []);
+  const filmTargets = useCallback(() => {
+    const at = (sel: string) => stageRef.current?.querySelector(`.start ${sel}`)?.getBoundingClientRect() ?? new DOMRect();
+    return { word: at(".start-word"), tag: at(".start-tag") };
+  }, []);
+  // Landed: the Start page is the visitor's, the cursor in its ask box (in the commit that lifts the page's inertness and
+  // takes the travelling wordmark away). The layer stays, out of the way, for the film's last chord.
+  const filmLanding = useRef(false);
+  const filmLanded = useCallback(() => {
+    filmLanding.current = true;
+    setFilmState("landed");
+    setFilmLayer((l) => l && { ...l, landed: true });
+  }, []);
+  useLayoutEffect(() => {
+    if (filmState !== "landed" || !filmLanding.current) return;
+    filmLanding.current = false;
+    inputRef.current?.focus({ preventScroll: true });
+  }, [filmState]);
+  // The film is done (its music has ended): the layer goes, once the page has landed; before that it is not the end yet.
+  const filmEnded = useCallback(() => setFilmLayer((l) => (l?.landed ? null : l)), []);
+  const filmKept = filmLayer?.landed ? filmLayer.id : null;
+  useEffect(() => {
+    if (filmKept === null) return;
+    const t = window.setTimeout(() => setFilmLayer((l) => (l?.id === filmKept ? null : l)), FILM_KEEP_MS);
+    return () => window.clearTimeout(t);
+  }, [filmKept]);
+
   // Closed: the page comes back with its usual entrance, and focus goes back to the film line (or, after a failure,
-  // which takes the line away, to the message box) once the page is no longer inert.
+  // which takes the line away, to the message box) once the page is no longer inert. A close during the hand-off lands
+  // the page at once instead, with nothing left travelling over it.
   const filmBack = useRef(false);
   const filmClosed = useCallback(() => {
+    if (filmNow.current === "handoff") {
+      setFilmEnd(null);
+      filmLanded();
+      return;
+    }
     filmBack.current = true;
     setFilmSunk(false);
     setFilmState("closed");
-  }, []);
+    setFilmLayer(null);
+  }, [filmLanded]);
   useEffect(() => {
     if (filmState !== "closed" || !filmBack.current) return;
     filmBack.current = false;
@@ -112,7 +176,7 @@ export default function App({ transport, initial, scripted = false, recordings =
     (line ?? inputRef.current)?.focus({ preventScroll: true });
   }, [filmState]);
   // The landed state belongs to the Start page the film landed on: once the stage leaves it, a later fresh Start page
-  // inks in in full.
+  // inks in in full (the layer may stay a moment longer, unseen, for the last chord).
   useEffect(() => {
     if (filmState === "landed" && shown !== "start") setFilmState("closed");
   }, [filmState, shown]);
@@ -260,16 +324,21 @@ export default function App({ transport, initial, scripted = false, recordings =
       </div>
       <DetailModal target={detail} report={conv.report} source={details} onClose={closeDetail} fallbackFocus={inputRef} />
       </DetailContext>
-      {filmState !== "closed" && !(filmState === "landed" && filmDone) && (
+      {filmLayer && (
         <FilmLayer
+          key={filmLayer.id}
           direct={filmDirect}
           onShown={filmShown}
           onClosed={filmClosed}
           onFailed={filmFailed}
           onHandoff={filmHandoff}
           onDone={filmEnded}
-          done={filmDone}
-          landed={filmState === "landed"}
+          done={false /* the whole layer goes instead (filmEnded) */}
+          landed={filmLayer.landed}
+          handoff={filmEnd && (filmState === "handoff" || filmState === "landed") ? (frame) => (
+            <Handoff word={filmEnd.word} tag={filmEnd.tag} targets={filmTargets} frame={frame} reduced={filmEnd.reduced}
+              onLanded={filmLanded} />
+          ) : undefined}
         />
       )}
       <p className="announcer visually-hidden" aria-live="polite" aria-atomic="true">{announced}</p>

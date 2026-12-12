@@ -5,7 +5,8 @@
 //
 // It fades in over the page (600 ms; at once when the direct link opened it, as there is no page to fade from) and says
 // so, so App lets the page sink under it only then. Escape, the close mark and the film's own close request (Escape
-// inside the film) all close it: the film is told to fade its sound, the layer fades out (400 ms), then App is told.
+// inside the film) all close it: the film is told to fade its sound, the layer fades out (400 ms) from the opacity it
+// has (a close during the fade-in starts from where the fade-in had got to, not from full dark), then App is told.
 // A film that never says it is ready within 30 s, or that reports an error, closes it the same way, and App is told it
 // failed. Messages count only from this layer's own frame, on this origin, in the film's contract (film/film.ts).
 //
@@ -52,6 +53,9 @@ export interface FilmLayerProps {
 export function FilmLayer({ handoff, done, direct = false, landed = false, ...callbacks }: FilmLayerProps) {
   const [phase, setPhase] = useState<Phase>(direct ? "open" : "in");
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  /** The opacity the fade-out starts from: the layer's own at the close. */
+  const [outFrom, setOutFrom] = useState<number | null>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const timers = useRef<{ shown?: number; ready?: number; out?: number }>({});
@@ -87,6 +91,8 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
       latest.current.onClosed();
       return;
     }
+    const now = layerRef.current ? parseFloat(getComputedStyle(layerRef.current).opacity) : NaN;
+    setOutFrom(Number.isFinite(now) ? now : null);
     setPhase("out");
     t.out = window.setTimeout(() => latest.current.onClosed(), FILM_OUT_MS);
   }, [post]);
@@ -178,8 +184,10 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
   const live = !landed;
   return (
     <div
+      ref={layerRef}
       className="film-layer"
       data-phase={landed ? "landed" : phase}
+      style={phase === "out" && outFrom !== null ? { opacity: outFrom } : undefined}
       role={live ? "dialog" : undefined}
       aria-modal={live || undefined}
       aria-label={live ? "A minute with Flow" : undefined}

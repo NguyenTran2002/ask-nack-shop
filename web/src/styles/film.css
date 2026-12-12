@@ -12,20 +12,26 @@
 main.stage[data-film="open"] :is(.start > *, .composer, .demo) { opacity: 0; animation: none; }
 main.stage[data-film="open"] :is(.examples li, .demo-entry) { animation: none; }
 
-/* The hand-off left Flow's own wordmark and tagline where the film's were: no ink-in for them. */
+/* The hand-off left Flow's own wordmark and tagline where the film's were: no ink-in for them. While the tagline's copy
+   (Handoff.tsx) is still growing its first letters over the page's own, the page's own waits unseen under it. */
 main.stage[data-film="landed"] :is(.start-word, .start-tag) { opacity: 1; animation: none; }
+main.stage[data-film="landed"]:has(.handoff-tag) .start .start-tag { opacity: 0; }
 
 /* The film's layer (FilmLayer.tsx): a full-window surface in the film's own dark over the whole stage, the film's frame
    filling it, Flow's close mark in its top-right corner. It fades in over the page in 0.6 s, so the page sinks into the
    dark (App sets `data-film="open"` only once it has); on the direct link it is there from the first frame. A close
-   mid-film fades it out in 0.4 s while the film fades its sound. During the hand-off its own dark goes (the film's last
-   shot fills the frame), so the frame can fade into the page under it; landed, it is out of the way altogether. Motion
-   off (motion.css): it comes and goes at once. */
+   mid-film fades it out in 0.4 s while the film fades its sound, from the opacity it had (FilmLayer.tsx pins it on the
+   layer, and `clear` has no `from`), so a close during the fade-in never jumps to full dark first. During the hand-off
+   its own dark goes (the film's last shot fills the frame), so the frame can fade into the page under it, and the
+   close mark fades with the frame; landed, it is out of the way altogether, the frame unseen while it keeps the film's
+   last chord. Motion off (motion.css): it comes and goes at once. */
 .film-layer { position: fixed; inset: 0; z-index: 40; background: #0d0d0f; }
 .film-layer[data-phase="in"] { animation: appear .6s ease-in-out both; }
 .film-layer[data-phase="out"] { animation: clear .4s ease-in-out forwards; }
 .film-layer:is([data-phase="handoff"], [data-phase="landed"]) { background: none; }
+.film-layer[data-phase="handoff"] .film-close { animation: clear 1.7s ease-in-out forwards; }
 .film-layer[data-phase="landed"] { pointer-events: none; }
+.film-layer[data-phase="landed"] .film-frame { opacity: 0; }
 .film-frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; }
 .film-frame:focus { outline: none; } /* focus is the film's own: its title screen says what a key does */
 
@@ -37,3 +43,13 @@ main.stage[data-film="landed"] :is(.start-word, .start-tag) { opacity: 1; animat
 
 /* Where Shift+Tab out of the film lands, to pass focus on to the close mark: focusable, never seen. */
 .film-guard { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+
+/* The hand-off (Handoff.tsx), drawn in the layer over the film's frame: the wordmark and "Simply ask" laid out in the
+   Start page's own typography (`.start-word`, `.start-tag`) at the film's size, scaled from their top-left corners as
+   they travel; and the tagline's copy, laid exactly over the page's own (`.start-tag`), each letter of its prefix a
+   span of its own that soaks in from a little to its right. "Simply ask" starts in the film's ink and ends in the
+   tagline's. Never a target of the pointer; the page's own take its place when it lands. */
+.film-layer :is(.handoff-word, .handoff-say, .handoff-tag) { position: absolute; margin: 0; white-space: pre; pointer-events: none; }
+.film-layer :is(.handoff-word, .handoff-say) { display: inline-block; transform-origin: 0 0; }
+.film-layer .handoff-say { color: var(--ink); }
+.film-layer .handoff-letter { position: relative; }
