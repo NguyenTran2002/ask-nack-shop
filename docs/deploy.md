@@ -8,7 +8,8 @@ Flow is two Cloud Run services in one GCP project (ARCHITECTURE.md Section 8):
 - **The API** (`docker/api.Dockerfile`): FastAPI on uvicorn, one process, non-root. It streams
   server-sent events and reaches Atlas, Voyage, OpenRouter and Shopify.
 - **The web UI** (`docker/web.Dockerfile`, `docker/nginx.conf`): the Vite build, served by nginx,
-  non-root. The API's URL is baked in at build time, so the API always deploys first.
+  non-root. The API's URL is baked in at build time, so the API always deploys first. Its image
+  also carries Flow's one-minute film at `/film/` (step 4.4a).
 
 `docker/deploy.py` does the work, through `make deploy-check`, `make deploy-api` and
 `make deploy-web`:
@@ -100,8 +101,10 @@ Two things to check against current Google Cloud documentation:
 - [ ] **Keep `RETRIEVER=atlas`** (F44). `make deploy-check` refuses any other value.
 - [ ] **Optional:**
   - `PARTNER_PROFILE_URL` turns partner search on (step 4.6).
-  - `CORS_ORIGINS` adds browser origins, such as a custom domain. The web service's own URLs are
-    added by `deploy.py`.
+  - `CORS_ORIGINS` lists browser origins the API accepts besides the web service's own URLs, such
+    as a custom domain. `make deploy-api` always applies it. A web deploy applies it only when the
+    web service's addresses changed (step 4.4), so after editing it, run `make deploy-api`, or
+    `make deploy-web CORS=1` when only the web side is deploying.
   - Any other setting in `nackshop.config` may be added to override its default. `deploy-check`
     lists overrides; leave the spend caps (step 5) at their defaults unless you mean to change them.
 - [ ] **`make deploy-check`.** It checks names, that the values it needs are present, placeholders,
@@ -145,8 +148,33 @@ connector and Cloud NAT, which cost money; it wasn't chosen.
 - [ ] **4.3 Its health:** `curl -s https://flow-api-PROJECT_NUMBER.us-central1.run.app/api/health`
       (the deploy prints the URL). Step 5 says what it must show.
 - [ ] **4.4 The web UI:** `make deploy-web`. It builds the web image with that API URL baked in and
-      deploys `flow-web`. It then updates the API's `CORS_ORIGINS` to every URL Cloud Run serves the
-      web on, which makes a new API revision with the same image. It prints the web URL.
+      deploys `flow-web`. It then compares the URLs Cloud Run serves the web service on, before and
+      after the deploy.
+  - Only if they differ, it updates the API's `CORS_ORIGINS` (to `deploy.env`'s entries plus every one of those URLs), which makes a new API
+    revision with the same image. Otherwise it prints `CORS unchanged: the API is not touched` and leaves the API
+    alone: a web-only change normally leaves it alone.
+  - `make deploy-web CORS=1` forces the update. Use it after changing `CORS_ORIGINS` in
+    `deploy.env` (or run `make deploy-api`, which always applies it).
+  - It prints the web URL.
+- [ ] **4.4a The film:** the web image also serves Flow's one-minute film, "A minute with Flow", at
+      `/film/`, and the Start page offers it on laptops, desktops and iPads (ARCHITECTURE.md Section
+      8, F101).
+  - The film is a separate, private project, kept out of this repo. The deploy builds it with Vite
+    from the sibling folder `../presentation` (override with `FLOW_FILM_REPO`), run with
+    `VITE_FILM_HOST=flow` and relative URLs, into a temporary folder outside both repositories. It
+    checks the result (its page and music are there, no path starts at the site's root, no path has
+    an `ad` segment, which ad blockers hide). It records the film's tag in `film/BUILT-FROM.txt`,
+    adds the build to the image as `film/`, and sets `VITE_FILM=1`.
+  - It needs that folder with its `node_modules` (`npm ci` in it). Without them the deploy says so
+    loudly and builds Flow without the film: no `/film/`, and no line on the Start page. A film at
+    any tag other than the one `docker/film.py` names is built anyway, with a warning.
+  - **Try the exact image first:** `make web-local` (`DRY_RUN=1` previews) builds the same image
+    with docker, film included, and runs it at http://localhost:8088/ until Ctrl-C. The film's
+    direct link there is http://localhost:8088/?film. It needs docker and gcloud (the latter only to
+    look up the API's address).
+  - **Chat from localhost needs `?api=scripted`** (http://localhost:8088/?api=scripted). The page
+    calls the live API, which answers only Flow's own origins (`CORS_ORIGINS`), so a real question
+    from localhost is refused. The scripted demo needs no API.
 - [ ] **4.5 Order on later deploys:** the API first, whenever both change. A web-only change needs
       only `make deploy-web`; an API-only change needs only `make deploy-api`.
 - [ ] **4.6 Optional, partner search** (ARCHITECTURE.md 7.4).
@@ -220,7 +248,7 @@ back the API therefore also restores that revision's settings and CORS origins.
       (the same for `flow-web`).
 - [ ] **Trap: a pinned service ignores new deploys.** While traffic is pinned to a named revision,
       every new revision gets none of it: a `make deploy-api`, and also the CORS update at the end
-      of `make deploy-web`, so the serving API keeps its old origins. `deploy.py` still prints the
+      of a `make deploy-web` that makes one, so the serving API keeps its old origins. `deploy.py` still prints the
       URLs as if the new revision were live.
 - [ ] **After the fix is deployed, unpin:**
       `gcloud run services update-traffic flow-api --to-latest --region=us-central1 --project=PROJECT`

@@ -29,7 +29,7 @@ Team NACK Inc.:
 
 ## How it works
 
-Every decision is in [`ARCHITECTURE.md`](ARCHITECTURE.md) (decision log F1 to F100, Section 13).
+Every decision is in [`ARCHITECTURE.md`](ARCHITECTURE.md) (decision log F1 to F101, Section 13).
 
 - **An agent loop with tools.** One main agent answers each question, calling store tools
   (`search`, `facets`, `get_products`, `price_stats`, `calculate`, `convert_units`) and checking
@@ -44,6 +44,10 @@ Every decision is in [`ARCHITECTURE.md`](ARCHITECTURE.md) (decision log F1 to F1
   merchants through Shopify's Global Catalog and returns normalized offers. Section 7.4, 7.5.
 - **A simulated cart.** The checkout is a simulation: the agent fills a cart from the
   conversation; no payment is taken. Section 8 and decision F31.
+- **A minute with Flow.** On laptops, desktops and iPads, the Start page offers "A minute with
+  Flow", Flow's one-minute film, played live in the page; at its end the film hands over to the
+  normal Start page. The film's source is a separate, private project, so this repo holds only
+  Flow's side of it. Section 8, F101.
 - **A first read and a security screen.** Each typed message gets two short parallel calls
   before the main agent runs: a grounding note about the photo and request, and a screen for
   attempts to manipulate the assistant. An attack ends the chat. Section 8, 9; F96, F97.
@@ -114,7 +118,7 @@ See `ARCHITECTURE.md` Section 4.2 and decision F27.
 
 ## Documentation map
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): the design, contracts and decision log (F1 to F100).
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): the design, contracts and decision log (F1 to F101).
 - [`docs/`](docs/): the [deploy guide](docs/deploy.md), and specs and plans under
   [`docs/superpowers/`](docs/superpowers/).
 - [`reports/`](reports/): each area's evaluations: retrieval, catalogs, partners, and the agent's
