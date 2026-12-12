@@ -1,6 +1,7 @@
 // The page: one stage, with the pieces each stage shows. All state and actions come from useSession. Over it all, the
-// product detail view (ProductDetail.tsx), which anything showing a product opens through the detail context; while it
-// is open, the rest of the page is inert and still.
+// product detail view (ProductDetail.tsx), which anything showing a product opens through the detail context, and the
+// film's layer (FilmLayer.tsx), which the Start page's film line or the direct link (`?film`) opens; while either is
+// open, the rest of the page is inert and still.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Transport } from "./api/client";
 import { liveDetails, type DetailSource } from "./api/detail";
@@ -8,6 +9,7 @@ import { Composer } from "./components/Composer";
 import { Confirmation } from "./components/Confirmation";
 import { DemoMenu } from "./components/DemoMenu";
 import { DemoStamp } from "./components/DemoStamp";
+import { FilmLayer } from "./components/FilmLayer";
 import { Header } from "./components/Header";
 import { DetailModal } from "./components/ProductDetail";
 import { Sheet } from "./components/Sheet";
@@ -16,6 +18,7 @@ import { Thread } from "./components/Thread";
 import { isScripted, PHOTOS_TO_TRY, RECORDINGS, type PhotoToTry } from "./demo";
 import { replayPrompt } from "./demo/replay";
 import type { Recording } from "./demo/types";
+import { filmBuilt, filmRequested, screenFits, withoutFilm } from "./film/film";
 import { useKeyboardModality } from "./hooks/useKeyboardModality";
 import { installPress } from "./motion/press";
 import { useAnnouncements } from "./state/announce";
@@ -25,7 +28,12 @@ import { EXAMPLES, type Example } from "./state/examples";
 import type { Stage } from "./state/stage";
 import { useSession, type Scene } from "./state/useSession";
 import "./styles/takeover.css"; // the stage's take-over after Place order (the conversation lifts off the page)
+import "./styles/film.css"; // the film's layer, and the page under it
 import "./styles/narrow.css"; // narrow windows (under 760 px): after every component's sheet, so its rules win
+
+/** Where the film stands (FilmLayer.tsx): closed; its layer open over the page; handing the page back at its end; or
+ *  landed, its last shot become the Start page. */
+type FilmState = "closed" | "open" | "handoff" | "landed";
 
 /** For tests and main.tsx: `transport`, a fake or the scripted API (`?api=scripted`, any build); `initial`, a fixed screen
  *  (dev's `?scene=`); `scripted`, the transport plays scripted turns, so the page wears the "Scripted demo" stamp;
@@ -36,6 +44,7 @@ export default function App({ transport, initial, scripted = false, recordings =
   transport?: Transport; initial?: Scene; scripted?: boolean; recordings?: Recording[]; details?: DetailSource;
   detail?: DetailTarget | null;
 }) {
+  const stageRef = useRef<HTMLElement>(null);
   const session = useSession({ transport, initial });
   useKeyboardModality(); // the message box's ring shows for keyboard users (composer.css)
   useEffect(() => installPress(), []); // a ring of ink opens where a piece is pressed (motion.css, motion/press.ts)
@@ -54,6 +63,60 @@ export default function App({ transport, initial, scripted = false, recordings =
   const chatting = shown === "chat" || shown === "clearing";
   const sheetOpen = conv.sheet.open;
 
+  // The film. `open` and `handoff`: its layer covers the page, which is inert; `landed`: its last shot has become this
+  // Start page (the hand-off), which keeps its wordmark and tagline in place while it shows. The page sinks under the
+  // layer (`data-film="open"`, film.css) once the layer has faded in, or at once on the direct link. The link opens it
+  // on load where the film can play, and leaves the address without `film`; on a phone the Start page says where it
+  // plays instead. After a failure the page says the film couldn't load, for the rest of the visit.
+  const [filmAtLoad] = useState(() => {
+    const asked = filmBuilt() && filmRequested(window.location.search);
+    return { open: asked && screenFits(), note: asked && !screenFits() };
+  });
+  const [filmState, setFilmState] = useState<FilmState>(filmAtLoad.open ? "open" : "closed");
+  const [filmNote, setFilmNote] = useState<"note" | "failed" | null>(filmAtLoad.note ? "note" : null);
+  const [filmDirect, setFilmDirect] = useState(filmAtLoad.open);
+  const [filmSunk, setFilmSunk] = useState(filmAtLoad.open);
+  const [filmDone, setFilmDone] = useState(false);
+  const filmCovers = filmState === "open" || filmState === "handoff";
+  const filmLine = filmNote === "failed" ? "failed" : filmBuilt() && screenFits() ? "line" : filmNote ?? undefined;
+  const dataFilm = filmState === "landed" ? "landed" : filmCovers && filmSunk ? "open" : undefined;
+
+  useEffect(() => {
+    if (!filmAtLoad.open) return;
+    const { pathname, search, hash } = window.location;
+    if (filmRequested(search)) window.history.replaceState(window.history.state, "", pathname + withoutFilm(search) + hash);
+  }, [filmAtLoad]);
+
+  const openFilm = useCallback(() => {
+    setFilmDirect(false);
+    setFilmSunk(false);
+    setFilmDone(false);
+    setFilmState("open");
+  }, []);
+  const filmShown = useCallback(() => setFilmSunk(true), []);
+  const filmFailed = useCallback(() => setFilmNote("failed"), []);
+  const filmHandoff = useCallback(() => setFilmState("handoff"), []);
+  const filmEnded = useCallback(() => setFilmDone(true), []);
+  // Closed: the page comes back with its usual entrance, and focus goes back to the film line (or, after a failure,
+  // which takes the line away, to the message box) once the page is no longer inert.
+  const filmBack = useRef(false);
+  const filmClosed = useCallback(() => {
+    filmBack.current = true;
+    setFilmSunk(false);
+    setFilmState("closed");
+  }, []);
+  useEffect(() => {
+    if (filmState !== "closed" || !filmBack.current) return;
+    filmBack.current = false;
+    const line = stageRef.current?.querySelector<HTMLElement>("button.start-film");
+    (line ?? inputRef.current)?.focus({ preventScroll: true });
+  }, [filmState]);
+  // The landed state belongs to the Start page the film landed on: once the stage leaves it, a later fresh Start page
+  // inks in in full.
+  useEffect(() => {
+    if (filmState === "landed" && shown !== "start") setFilmState("closed");
+  }, [filmState, shown]);
+
   // Escape closes the sheet, whoever opened it, and puts the shopper back in the message box.
   useEffect(() => {
     if (!sheetOpen) return;
@@ -70,7 +133,7 @@ export default function App({ transport, initial, scripted = false, recordings =
   // not the key: with Option held, macOS types another character).
   const conversing = shown === "start" || shown === "chat";
   useEffect(() => {
-    if (!conversing) return;
+    if (!conversing || filmCovers) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "KeyN" || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.repeat) return;
       e.preventDefault();
@@ -79,17 +142,19 @@ export default function App({ transport, initial, scripted = false, recordings =
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [conversing, restart]);
+  }, [conversing, restart, filmCovers]);
 
   // The page's own voice: what happened (NACK answered, a failure, a sheet NACK opened or changed, which takes no focus,
   // the order), said once each in a polite live region that is there on every stage (state/announce.ts).
   const announced = useAnnouncements(conv, order);
 
-  // The message box has focus on the Start page: on first load and whenever the page returns to it.
+  // The message box has focus on the Start page: on first load and whenever the page returns to it (unless the film
+  // opened over it from the direct link: the film has focus then).
   const previous = useRef<Stage | null>(null);
   useEffect(() => {
-    if (shown === "start" && previous.current !== "start") inputRef.current?.focus();
+    if (shown === "start" && previous.current !== "start" && !filmCovers) inputRef.current?.focus();
     previous.current = shown;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
 
   const partnersReady = useMemo(() => conv.turns.some((t) => t.kind === "text" && t.status === "done"), [conv.turns]);
@@ -126,15 +191,16 @@ export default function App({ transport, initial, scripted = false, recordings =
   }, [shown]);
 
   return (
-    <main className="stage light" data-stage={shown} data-sheet={sheetOpen ? conv.sheet.tab : undefined} data-detail={detail ? "" : undefined}>
+    <main ref={stageRef} className="stage light" data-stage={shown} data-sheet={sheetOpen ? conv.sheet.tab : undefined}
+      data-detail={detail ? "" : undefined} data-film={dataFilm}>
       <DetailContext value={openDetail}>
-      {/* Everything but the detail view and the page's voice: inert while the view is open (a box of its own only for
-          inertness: `display: contents`, so the stage still lays out each piece). */}
-      <div className="stage-page" inert={detail !== null || undefined}>
+      {/* Everything but the detail view, the film's layer and the page's voice: inert while the view or the film covers
+          it (a box of its own only for inertness: `display: contents`, so the stage still lays out each piece). */}
+      <div className="stage-page" inert={detail !== null || filmCovers || undefined}>
       <div className="desk" aria-hidden="true" />
       <Header visible={chatting} />
       {(scripted || (session.replay !== null && isScripted(session.replay.recording))) && <DemoStamp />}
-      {shown === "start" && <Start examples={EXAMPLES} onExample={example} locked={conv.locked} />}
+      {shown === "start" && <Start examples={EXAMPLES} onExample={example} locked={conv.locked} film={filmLine} onFilm={openFilm} />}
       {chatting && (
         <Thread
           turns={conv.turns}
@@ -185,7 +251,8 @@ export default function App({ transport, initial, scripted = false, recordings =
       />
       {/* Through the take-over it stays for its fade, inert: nothing may start over under the order being placed. */}
       {(conversing || shown === "clearing") && (
-        <DemoMenu recordings={recordings} onPick={pick} onNew={startOver} photos={PHOTOS_TO_TRY} onPhoto={tryPhoto} active={conversing} />
+        <DemoMenu recordings={recordings} onPick={pick} onNew={startOver} photos={PHOTOS_TO_TRY} onPhoto={tryPhoto}
+          active={conversing && !filmCovers} />
       )}
       {(shown === "receipt" || shown === "returning") && order && (
         <Confirmation order={order} leaving={shown === "returning"} onContinue={session.continueChatting} />
@@ -193,6 +260,18 @@ export default function App({ transport, initial, scripted = false, recordings =
       </div>
       <DetailModal target={detail} report={conv.report} source={details} onClose={closeDetail} fallbackFocus={inputRef} />
       </DetailContext>
+      {filmState !== "closed" && !(filmState === "landed" && filmDone) && (
+        <FilmLayer
+          direct={filmDirect}
+          onShown={filmShown}
+          onClosed={filmClosed}
+          onFailed={filmFailed}
+          onHandoff={filmHandoff}
+          onDone={filmEnded}
+          done={filmDone}
+          landed={filmState === "landed"}
+        />
+      )}
       <p className="announcer visually-hidden" aria-live="polite" aria-atomic="true">{announced}</p>
     </main>
   );

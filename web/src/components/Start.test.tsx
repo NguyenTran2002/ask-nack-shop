@@ -83,7 +83,7 @@ describe("Start", () => {
     const { rerender } = render(<Start examples={EXAMPLES} onExample={vi.fn()} film="note" />);
     expect(screen.getByText("A minute with Flow plays on a laptop, desktop or iPad.")).toBeTruthy();
     rerender(<Start examples={EXAMPLES} onExample={vi.fn()} film="failed" />);
-    expect(screen.getByText("The film couldn't load just now.")).toBeTruthy();
+    expect(screen.getByText("The film couldn’t load just now.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /A minute with Flow/ })).toBeNull();
   });
 });

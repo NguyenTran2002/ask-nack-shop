@@ -53,7 +53,7 @@ function FilmLine({ film, onFilm }: Pick<StartProps, "film" | "onFilm">) {
     );
   }
   if (film === "note") return <p className="start-film-note">A minute with Flow plays on a laptop, desktop or iPad.</p>;
-  if (film === "failed") return <p className="start-film-note">The film couldn't load just now.</p>;
+  if (film === "failed") return <p className="start-film-note">The film couldn’t load just now.</p>;
   return null;
 }
 

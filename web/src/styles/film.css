@@ -14,3 +14,26 @@ main.stage[data-film="open"] :is(.examples li, .demo-entry) { animation: none; }
 
 /* The hand-off left Flow's own wordmark and tagline where the film's were: no ink-in for them. */
 main.stage[data-film="landed"] :is(.start-word, .start-tag) { opacity: 1; animation: none; }
+
+/* The film's layer (FilmLayer.tsx): a full-window surface in the film's own dark over the whole stage, the film's frame
+   filling it, Flow's close mark in its top-right corner. It fades in over the page in 0.6 s, so the page sinks into the
+   dark (App sets `data-film="open"` only once it has); on the direct link it is there from the first frame. A close
+   mid-film fades it out in 0.4 s while the film fades its sound. During the hand-off its own dark goes (the film's last
+   shot fills the frame), so the frame can fade into the page under it; landed, it is out of the way altogether. Motion
+   off (motion.css): it comes and goes at once. */
+.film-layer { position: fixed; inset: 0; z-index: 40; background: #0d0d0f; }
+.film-layer[data-phase="in"] { animation: appear .6s ease-in-out both; }
+.film-layer[data-phase="out"] { animation: clear .4s ease-in-out forwards; }
+.film-layer:is([data-phase="handoff"], [data-phase="landed"]) { background: none; }
+.film-layer[data-phase="landed"] { pointer-events: none; }
+.film-frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; }
+.film-frame:focus { outline: none; } /* focus is the film's own: its title screen says what a key does */
+
+/* The close mark: a light cross on a soft dark disc, so it reads over the film's dark and over its paper alike. */
+.film-close { position: absolute; top: 18px; right: 18px; z-index: 2; width: 40px; height: 40px; display: grid; place-items: center;
+  border-radius: 50%; color: rgba(255, 255, 255, .78); background: rgba(13, 13, 15, .38); transition: color .3s, background .3s; }
+.film-close:hover { color: #fff; background: rgba(13, 13, 15, .62); }
+.film-close svg { display: block; }
+
+/* Where Shift+Tab out of the film lands, to pass focus on to the close mark: focusable, never seen. */
+.film-guard { position: absolute; width: 1px; height: 1px; overflow: hidden; }
