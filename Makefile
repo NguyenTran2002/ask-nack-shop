@@ -1,6 +1,6 @@
 # Every Python command runs through uv. `make help` lists the targets.
 .DEFAULT_GOAL := help
-.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023 ask api web-dev web-test web-build deploy-check deploy-api deploy-web
+.PHONY: help venv lint fmt test progress up down down-clean test-atlas raw-2020 raw-2023 ask api web-dev web-test web-build web-local deploy-check deploy-api deploy-web
 
 help:  ## List targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -93,5 +93,8 @@ deploy-check:  ## Check deploy.env: names, values present, RETRIEVER=atlas; prin
 deploy-api:  ## Build and deploy the API to Cloud Run, first (a clean main == origin/main) [DRY_RUN=1]
 	@uv run python docker/deploy.py api --env-file "$(DEPLOY_ENV)" $(if $(DRY_RUN),--dry-run)
 
-deploy-web:  ## Build and deploy the web UI, then let the API accept its origin [DRY_RUN=1]
-	@uv run python docker/deploy.py web --env-file "$(DEPLOY_ENV)" $(if $(DRY_RUN),--dry-run)
+deploy-web:  ## Build and deploy the web UI with the film (../presentation); the API's CORS only if the web URLs changed [DRY_RUN=1] [CORS=1 forces it]
+	@uv run python docker/deploy.py web --env-file "$(DEPLOY_ENV)" $(if $(DRY_RUN),--dry-run) $(if $(CORS),--cors)
+
+web-local:  ## Build the web image as deploy-web would (the film included) and run it at http://localhost:8088 against the live API; Ctrl-C stops it [DRY_RUN=1]
+	@uv run python docker/deploy.py local --env-file "$(DEPLOY_ENV)" $(if $(DRY_RUN),--dry-run)

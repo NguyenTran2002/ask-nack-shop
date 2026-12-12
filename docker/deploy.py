@@ -3,11 +3,21 @@ Section 8). The lead's checklist, in order, is docs/deploy.md.
 
     uv run python docker/deploy.py check   # make deploy-check: deploy.env, names only, never values
     uv run python docker/deploy.py api     # make deploy-api: the API, first
-    uv run python docker/deploy.py web     # make deploy-web: the web UI, then the API's CORS
+    uv run python docker/deploy.py web     # make deploy-web: the web UI, with the film
+    uv run python docker/deploy.py local   # make web-local: the web image, built and run here
 
-`--env-file PATH` reads PATH instead of deploy.env. `--dry-run` (api, web) prints the gcloud
-commands instead of running them, and runs no gcloud at all: what it would look up (the project
-number, the web service's URLs) shows as a placeholder.
+`--env-file PATH` reads PATH instead of deploy.env. `--dry-run` (api, web, local) prints the
+commands instead of running them, and runs no gcloud, docker or film build at all: what it would
+look up (the project number, the web service's URLs) shows as a placeholder.
+
+The web image carries the film at /film/ (docker/film.py, imported from this script's folder,
+which Python puts first on sys.path). `web` and `local` build it from ../presentation (or
+FLOW_FILM_REPO) into a temporary folder and add it to the build as `film/`, with `VITE_FILM=1`;
+without that repository they say so and build Flow without it. `web` then updates the API's
+`CORS_ORIGINS` only if the web service's URLs changed during its deploy (`--cors` forces it), so a
+web deploy otherwise leaves the API alone. `local` builds the same image with docker and runs it
+at http://localhost:8088 until Ctrl-C; it needs gcloud only for the project number in the API's
+URL.
 
 deploy.env (git-ignored; template deploy.env.example) holds two kinds of names. The deploy's own
 (`DEPLOY_NAMES`, `RUN_SERVICE_ACCOUNT`) stay in this script. Every other name must be a setting of
@@ -26,6 +36,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -34,10 +45,19 @@ import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from io import BytesIO
+from itertools import takewhile
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv.parser import parse_stream
+from film import (
+    FilmBuildError,
+    build_film,
+    film_repo,
+    film_revision,
+    vite_command,
+    warn_unless_locked,
+)
 from pydantic import ValidationError
 from pydantic_settings import SettingsError
 
@@ -119,6 +139,12 @@ CONTEXT = (
 )
 DOCKERFILES = {"api": "docker/api.Dockerfile", "web": "docker/web.Dockerfile"}
 CLOUDBUILD = "docker/cloudbuild.yaml"
+NO_FILM = "No film: ../presentation not found; building Flow without it"
+CORS_UNCHANGED = "CORS unchanged: the API is not touched (--cors forces the update)"
+# `local`: the web image, built and run on this machine.
+LOCAL_IMAGE = "flow-web:local"
+LOCAL_PORT = 8088
+LOCAL_URL = f"http://localhost:{LOCAL_PORT}/"
 # Scale to zero, and one instance at most, so the in-memory rate limiter is exact (F33).
 SCALING = ("--min-instances=0", "--max-instances=1")
 RESOURCES = {
@@ -343,17 +369,24 @@ def tree_problems(*, fetch: bool, root: Path = ROOT, context: Sequence[str] = CO
 
 
 @contextmanager
-def build_context() -> Iterator[Path]:
-    """`git archive HEAD` of `CONTEXT`, unpacked into a temporary directory."""
+def build_context(
+    film: Path | None = None, *, root: Path = ROOT, context: Sequence[str] = CONTEXT
+) -> Iterator[Path]:
+    """`git archive HEAD` of `context`, unpacked into a temporary directory, plus `film/`: the
+    film's build, or an empty folder (the web image copies it either way)."""
     archive = subprocess.run(
-        ["git", "archive", "--format=tar", "HEAD", "--", *CONTEXT],
-        cwd=ROOT,
+        ["git", "archive", "--format=tar", "HEAD", "--", *context],
+        cwd=root,
         check=True,
         capture_output=True,
     ).stdout
     with tempfile.TemporaryDirectory(prefix="flow-build-") as tmp:
         with tarfile.open(fileobj=BytesIO(archive)) as tar:
             tar.extractall(tmp, filter="data")
+        if film is None:
+            (Path(tmp) / "film").mkdir()
+        else:
+            shutil.copytree(film, Path(tmp) / "film")
         yield Path(tmp)
 
 
@@ -436,15 +469,43 @@ class Deploy:
         extra = _split(self.values.get("CORS_ORIGINS", ""))
         return ",".join(dict.fromkeys([*extra, *self.service_urls(self.get("WEB_SERVICE"))]))
 
-    def build(self, target: str, image: str, api_url: str = "") -> None:
-        subs = f"_DOCKERFILE={DOCKERFILES[target]},_IMAGE={image},_VITE_API_URL={api_url}"
+    @contextmanager
+    def film(self) -> Iterator[Path | None]:
+        """The film built for Flow into a temporary folder, removed afterwards; None, said loudly,
+        when its repository isn't there to build it (a dry run only names the build)."""
+        repo = film_repo()
+        if repo is None:
+            sys.stdout.flush()
+            print(NO_FILM, file=sys.stderr)
+            print("  (it needs the repository, or FLOW_FILM_REPO, after npm ci)", file=sys.stderr)
+            yield None
+            return
+        if self.dry_run:
+            rev = film_revision(repo)
+            sys.stdout.flush()
+            warn_unless_locked(repo, rev)
+            build = shlex.join(vite_command(Path("<temporary folder>")))
+            print(f"  (cd {shlex.quote(str(repo))} && VITE_FILM_HOST=flow {build})  # at {rev}")
+            yield Path("<the film's build>")
+            return
+        with tempfile.TemporaryDirectory(prefix="flow-film-") as tmp:
+            out = Path(tmp) / "film"
+            rev = build_film(repo, out)
+            print(f"Film: {rev} from {repo}, built and checked; served at /film/")
+            yield out
+
+    def build(self, target: str, image: str, api_url: str = "", film: Path | None = None) -> None:
+        subs = (
+            f"_DOCKERFILE={DOCKERFILES[target]},_IMAGE={image},_VITE_API_URL={api_url},"
+            f"_VITE_FILM={'' if film is None else '1'}"
+        )
         if self.dry_run:
             ctx = "<git archive HEAD of the build paths>"
             self.gcloud(
                 "builds", "submit", ctx, f"--config={ctx}/{CLOUDBUILD}", f"--substitutions={subs}"
             )
             return
-        with build_context() as ctx:
+        with build_context(film) as ctx:
             config = f"--config={ctx / CLOUDBUILD}"
             self.gcloud("builds", "submit", str(ctx), config, f"--substitutions={subs}")
 
@@ -478,19 +539,72 @@ class Deploy:
         url = self.deterministic_url(self.get("API_SERVICE"))
         print(f"API: {url}  Check: curl -s {url}/api/health  Next: make deploy-web")
 
-    def web(self) -> None:
+    def web(self, force_cors: bool = False) -> None:
         api_url = self.deterministic_url(self.get("API_SERVICE"))
         image = self.image("web")
-        self.build("web", image, api_url)
+        # The origins the API is given (deploy.env's, plus the web service's URLs), before and
+        # after this deploy. Only the web service is described, never the API: its configuration
+        # holds the secrets. A lookup that fails stops here, before the build.
+        before = self.cors_origins()
+        with self.film() as film:
+            self.build("web", image, api_url, film)
         self.run_deploy("web", self.get("WEB_SERVICE"), image)
-        # The web service's URLs are known now: let the API accept them. `^@^` makes `@` the list
-        # separator, since the value holds commas.
-        self.gcloud(
-            "run", "services", "update", self.get("API_SERVICE"), f"--region={self.region}",
-            f"--update-env-vars=^@^CORS_ORIGINS={self.cors_origins()}",
-        )  # fmt: skip
+        after = self.cors_origins()
+        # Updating the API makes a new API revision: only when its list would change.
+        if force_cors or after != before:
+            self.update_cors(after)
+        elif self.dry_run:
+            print("  # then, only if the web service's URLs changed (--cors forces it):")
+            self.update_cors(after)
+        else:
+            print(CORS_UNCHANGED)
         web_url = self.deterministic_url(self.get("WEB_SERVICE"))
         print(f"Web: {web_url}  Scripted demo: {web_url}/?api=scripted  API: {api_url}")
+
+    def update_cors(self, origins: str) -> None:
+        """Lets the API accept `origins`. `^@^` makes `@` the list separator, since the value holds
+        commas."""
+        self.gcloud(
+            "run", "services", "update", self.get("API_SERVICE"), f"--region={self.region}",
+            f"--update-env-vars=^@^CORS_ORIGINS={origins}",
+        )  # fmt: skip
+
+    def local(self) -> None:
+        """The image `web` would deploy, film included, built with docker from the same context and
+        run here until Ctrl-C. Its page calls the live API."""
+        api_url = self.deterministic_url(self.get("API_SERVICE"))
+        with self.film() as film:
+            with_film = film is not None
+            args = (
+                "--build-arg", f"VITE_API_URL={api_url}",
+                "--build-arg", f"VITE_FILM={'1' if with_film else ''}",
+            )  # fmt: skip
+            dockerfile = DOCKERFILES["web"]
+            if self.dry_run:
+                ctx = "<git archive HEAD of the build paths>"
+                self.docker("build", "-t", LOCAL_IMAGE, f"--file={ctx}/{dockerfile}", *args, ctx)
+            else:
+                with build_context(film) as ctx:
+                    file = f"--file={ctx / dockerfile}"
+                    self.docker("build", "-t", LOCAL_IMAGE, file, *args, str(ctx))
+        film_link = f"  The film: {LOCAL_URL}?film" if with_film else ""
+        print(f"Flow: {LOCAL_URL}{film_link}  Scripted demo: {LOCAL_URL}?api=scripted")
+        print(f"  It calls {api_url}, which answers the origins in its CORS_ORIGINS only.")
+        print("  Ctrl-C stops it.")
+        run = ("run", "--rm", "-p", f"{LOCAL_PORT}:8080", LOCAL_IMAGE)
+        try:
+            self.docker(*run)
+        except KeyboardInterrupt:
+            # Ctrl-C reached docker too: it stops the container, and --rm removes it.
+            print(f"\nStopped {LOCAL_IMAGE}.")
+
+    def docker(self, *args: str) -> None:
+        """Runs docker in the foreground (a dry run prints the command)."""
+        cmd = ["docker", *args]
+        if self.dry_run:
+            print(f"  {shlex.join(cmd)}")
+            return
+        subprocess.run(cmd, cwd=ROOT, check=True)
 
 
 # --- main ---------------------------------------------------------------------------------------
@@ -498,22 +612,32 @@ class Deploy:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("target", choices=("check", "api", "web"))
+    parser.add_argument("target", choices=("check", "api", "web", "local"))
     parser.add_argument("--env-file", type=Path, default=DEPLOY_ENV)
-    parser.add_argument("--dry-run", action="store_true", help="print the gcloud commands")
+    parser.add_argument("--dry-run", action="store_true", help="print the commands, run none")
+    parser.add_argument(
+        "--cors", action="store_true", help="web: update the API's CORS_ORIGINS even if unchanged"
+    )
     args = parser.parse_args(argv)
+    if args.cors and args.target != "web":
+        parser.error("--cors goes with web only")
 
     values, problems, notes = check_env(args.env_file)
     name = args.env_file.name
     print(f"{name}: {len(values)} names set: {', '.join(sorted(values)) or 'none'}")
     for note in notes:
         print(f"  note: {note}")
-    if args.target != "check":
+    if args.target in ("api", "web"):
         problems += tree_problems(fetch=not args.dry_run)
+    elif args.target == "local":  # never published: the tree only makes notes
+        for problem in tree_problems(fetch=False):
+            print(f"  note: the image is HEAD as committed, and a deploy would refuse: {problem}")
     if problems:
         sys.stdout.flush()
         if args.target == "check":
             heading = f"{name} is not ready"
+        elif args.target == "local":
+            heading = "a real run would stop here" if args.dry_run else "not building"
         else:
             heading = "a real deploy would stop here" if args.dry_run else "not deploying"
         print(f"{heading} ({len(problems)} problems):", file=sys.stderr)
@@ -528,18 +652,23 @@ def main(argv: list[str] | None = None) -> int:
 
     deploy = Deploy(values, dry_run=args.dry_run)
     if args.dry_run:
-        print(f"Dry run: the gcloud commands `deploy.py {args.target}` would run, in order:")
+        print(f"Dry run: the commands `deploy.py {args.target}` would run, in order:")
     try:
         if args.target == "api":
             deploy.api()
+        elif args.target == "web":
+            deploy.web(force_cors=args.cors)
         else:
-            deploy.web()
+            deploy.local()
     except subprocess.CalledProcessError as error:
         # Never the whole command line: its tool's own message is above, or (a lookup's) here.
-        step = " ".join(str(part) for part in error.cmd[:3])
-        print(f"deploy: {step} failed (exit status {error.returncode})", file=sys.stderr)
+        words = takewhile(lambda part: not part.startswith("-"), map(str, error.cmd[:3]))
+        print(f"deploy: {' '.join(words)} failed (exit status {error.returncode})", file=sys.stderr)
         if error.stderr:
             print(error.stderr.rstrip(), file=sys.stderr)
+        return 1
+    except FilmBuildError as error:
+        print(f"deploy: the film: {error}", file=sys.stderr)
         return 1
     return 1 if problems else 0
 

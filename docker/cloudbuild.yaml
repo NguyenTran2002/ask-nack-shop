@@ -8,8 +8,10 @@ steps:
       - --file=${_DOCKERFILE}
       - --tag=${_IMAGE}
       - --build-arg=VITE_API_URL=${_VITE_API_URL}
+      - --build-arg=VITE_FILM=${_VITE_FILM}
       - .
 images:
   - ${_IMAGE}
 substitutions:
   _VITE_API_URL: ""
+  _VITE_FILM: ""

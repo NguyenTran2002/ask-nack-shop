@@ -5,8 +5,12 @@
 - Only a clean main equal to origin/main deploys.
 - gcloud runs with its logging off, and gets the settings only through a private temporary file.
 - A blocked or dry-run deploy runs no gcloud.
+- The web image carries the film when ../presentation can build it, and says so loudly when not.
+- A web deploy updates the API's CORS_ORIGINS only when the web service's URLs changed (or --cors).
+- `local` builds the same image with docker and runs it on this machine.
 
-No network: gcloud is a fake subprocess, and the git tests use local repositories in tmp_path.
+No network: gcloud and docker are a fake subprocess, the film's build is a fake, and the git tests
+use local repositories in tmp_path.
 """
 
 import importlib.util
@@ -23,15 +27,17 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[3] / "docker" / "deploy.py"
 
 
-def _load():
-    spec = importlib.util.spec_from_file_location("flow_deploy", SCRIPT)
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
-d = _load()
+# deploy.py imports film.py from its own folder (the script's folder is on sys.path when it runs).
+_load("film", SCRIPT.parent / "film.py")
+d = _load("flow_deploy", SCRIPT)
 
 # Every secret holds "sentinel", which must never reach any output.
 SECRETS = {
@@ -273,8 +279,9 @@ def test_a_build_path_missing_from_head_is_refused(repo):
 
 class FakeSubprocess:
     """Stands in for the subprocess module inside deploy.py: git answers a fixed commit, and each
-    gcloud call is recorded with its environment (and the env file's mode and contents while it
-    exists)."""
+    gcloud (or docker) call is recorded with its environment (and the env file's mode and contents
+    while it exists). `described` holds the answers to `run services describe`, in order (None:
+    not found); once they run out, the service is not found."""
 
     CalledProcessError = subprocess.CalledProcessError
     CompletedProcess = subprocess.CompletedProcess
@@ -284,6 +291,8 @@ class FakeSubprocess:
         self.env_files: list[tuple[Path, int, dict]] = []
         self.deploy_fails = deploy_fails
         self.describe_error = describe_error or "ERROR: Service [flow-web] could not be found."
+        self.described: list[str | None] = []
+        self.contexts: list[Path | None] = []  # the film each build context was made with
 
     def run(self, cmd, **kwargs):
         cmd = [str(part) for part in cmd]
@@ -301,29 +310,67 @@ class FakeSubprocess:
         if cmd[1:3] == ["projects", "describe"]:
             done.stdout = f"{PROJECT_NUMBER}\n"
         elif cmd[1:4] == ["run", "services", "describe"]:
-            done.returncode, done.stderr = 1, self.describe_error
+            answer = self.described.pop(0) if self.described else None
+            if answer is None:
+                done.returncode, done.stderr = 1, self.describe_error
+            else:
+                done.stdout = answer
         return done
+
+    def gcloud(self, *words: str) -> list[list[str]]:
+        """The recorded gcloud calls that start with `words`."""
+        n = len(words)
+        calls = [cmd for cmd, _ in self.calls if cmd[0] == "gcloud"]
+        return [cmd for cmd in calls if tuple(cmd[1 : n + 1]) == words]
 
 
 @pytest.fixture
 def fake(monkeypatch, tmp_path) -> FakeSubprocess:
+    """gcloud and docker faked; no film unless a test gives one (the real ../presentation is never
+    built here)."""
     fake = FakeSubprocess()
     monkeypatch.setattr(d, "subprocess", fake)
 
     @contextmanager
-    def context():
+    def context(film=None):
+        fake.contexts.append(film)
         yield tmp_path
 
     monkeypatch.setattr(d, "build_context", context)
     monkeypatch.setattr(d, "tree_problems", lambda **_: [])
+    monkeypatch.setattr(d, "film_repo", lambda *_: None)
     return fake
+
+
+@pytest.fixture
+def film(monkeypatch, tmp_path) -> Path:
+    """A film repository (../presentation) that builds: the fake build writes an index.html."""
+    repo = tmp_path / "presentation"
+    repo.mkdir()
+
+    def build_film(source: Path, out: Path) -> str:
+        assert source == repo
+        out.mkdir(parents=True)
+        (out / "index.html").write_text("<!doctype html>")
+        return "ad-lock-2026-12-11-flow"
+
+    monkeypatch.setattr(d, "film_repo", lambda *_: repo)
+    monkeypatch.setattr(d, "build_film", build_film)
+    return repo
+
+
+def web_service(*urls: str) -> str:
+    """The web service as `run services describe --format=json` shows it."""
+    annotations = {"run.googleapis.com/urls": json.dumps(list(urls))}
+    return json.dumps({"metadata": {"annotations": annotations}, "status": {"url": urls[0]}})
 
 
 def test_every_gcloud_call_runs_with_its_logging_off(fake):
     deploy = d.Deploy(GOOD, dry_run=False)
     deploy.api()
-    deploy.web()
+    deploy.web(force_cors=True)  # every step, the API's CORS update included
 
+    assert fake.gcloud("run", "services", "update")
     assert len(fake.calls) >= 6
     for cmd, env in fake.calls:
         assert cmd[0] == "gcloud"
@@ -394,3 +441,194 @@ def test_a_signal_exits_through_the_cleanup():
     with pytest.raises(SystemExit) as raised:
         d._exit_on_signal(15, None)
     assert raised.value.code == 143
+
+
+# --- 6. The film in the web image ----------------------------------------------------------------
+
+NO_FILM = "No film: ../presentation not found; building Flow without it"
+
+
+def substitutions(out: str) -> str:
+    [line] = [line for line in out.splitlines() if "--substitutions=" in line]
+    return line.split("--substitutions=", 1)[1].split()[0].strip("'")
+
+
+def test_a_dry_run_web_with_the_film_sets_the_flag(fake, f44, film, tmp_path, capsys):
+    assert d.main(["web", "--dry-run", "--env-file", str(write_env(tmp_path, GOOD))]) == 0
+
+    assert fake.calls == []
+    out, err = capsys.readouterr()
+    assert substitutions(out).endswith(",_VITE_FILM=1")
+    assert "VITE_FILM_HOST=flow" in out  # the film's build is named
+    assert NO_FILM not in out + err
+    assert no_sentinel(out, err)
+
+
+def test_a_dry_run_web_without_the_film_says_so_and_builds_flow_alone(fake, f44, tmp_path, capsys):
+    assert d.main(["web", "--dry-run", "--env-file", str(write_env(tmp_path, GOOD))]) == 0
+
+    assert fake.calls == []
+    out, err = capsys.readouterr()
+    assert substitutions(out).endswith(",_VITE_FILM=")
+    assert NO_FILM in err
+    assert no_sentinel(out, err)
+
+
+def test_a_web_deploy_uploads_the_film_with_flow(fake, film):
+    d.Deploy(GOOD, dry_run=False).web()
+
+    [context] = fake.contexts
+    assert context is not None and context.name == "film"
+    [submit] = fake.gcloud("builds", "submit")
+    assert any(arg.endswith(",_VITE_FILM=1") for arg in submit)
+    assert not context.exists()  # the staging folder is gone after the upload
+
+
+def test_an_api_build_never_carries_the_film(fake, film):
+    d.Deploy(GOOD, dry_run=False).api()
+
+    assert fake.contexts == [None]
+    [submit] = fake.gcloud("builds", "submit")
+    assert any(arg.endswith(",_VITE_FILM=") for arg in submit)
+
+
+def test_a_failed_film_build_stops_the_deploy(fake, f44, film, monkeypatch, tmp_path, capsys):
+    def broken(source: Path, out: Path) -> str:
+        raise d.FilmBuildError("vite build failed (exit status 1)")
+
+    monkeypatch.setattr(d, "build_film", broken)
+
+    assert d.main(["web", "--env-file", str(write_env(tmp_path, GOOD))]) == 1
+    assert "the film: vite build failed (exit status 1)" in capsys.readouterr().err
+    assert not fake.gcloud("builds", "submit")
+    assert not fake.gcloud("run", "deploy")
+
+
+def test_the_build_context_holds_the_film(repo, tmp_path):
+    film = tmp_path / "film-build"
+    (film / "assets").mkdir(parents=True)
+    (film / "index.html").write_text("<!doctype html>")
+    (film / "assets" / "a.js").write_text("const a=1")
+
+    with d.build_context(film, root=repo, context=("app.txt",)) as ctx:
+        assert (ctx / "app.txt").read_text() == "v1"
+        assert (ctx / "film" / "index.html").read_text() == "<!doctype html>"
+        assert (ctx / "film" / "assets" / "a.js").is_file()
+
+
+def test_the_build_context_without_a_film_has_an_empty_film_folder(repo):
+    with d.build_context(None, root=repo, context=("app.txt",)) as ctx:
+        assert (ctx / "film").is_dir()
+        assert list((ctx / "film").iterdir()) == []
+
+
+# --- 7. A web deploy leaves the API alone unless the web service's URLs changed -------------------
+
+CORS_UNCHANGED = "CORS unchanged: the API is not touched (--cors forces the update)"
+OTHER_URL = "https://flow-web-abc123-uc.a.run.app"
+
+
+def test_web_leaves_the_api_alone_when_the_urls_are_the_same(fake, capsys):
+    fake.described = [web_service(WEB_URL, OTHER_URL), web_service(WEB_URL, OTHER_URL)]
+
+    d.Deploy(GOOD, dry_run=False).web()
+
+    assert fake.gcloud("run", "deploy")
+    assert fake.gcloud("run", "services", "update") == []
+    out, err = capsys.readouterr()
+    assert CORS_UNCHANGED in out
+    assert no_sentinel(out, err)
+
+
+def test_web_updates_the_api_when_the_urls_changed(fake, capsys):
+    fake.described = [None, web_service(WEB_URL, OTHER_URL)]  # deployed for the first time
+
+    d.Deploy(GOOD, dry_run=False).web()
+
+    [update] = fake.gcloud("run", "services", "update")
+    assert update[4] == "flow-api"
+    origins = f"https://shop.example.invalid,{WEB_URL},{OTHER_URL}"  # the URLs sorted
+    assert f"--update-env-vars=^@^CORS_ORIGINS={origins}" in update
+    assert CORS_UNCHANGED not in capsys.readouterr().out
+
+
+def test_web_with_cors_updates_the_api_anyway(fake, f44, tmp_path, capsys):
+    fake.described = [web_service(WEB_URL), web_service(WEB_URL)]
+
+    assert d.main(["web", "--cors", "--env-file", str(write_env(tmp_path, GOOD))]) == 0
+
+    [update] = fake.gcloud("run", "services", "update")
+    assert f"--update-env-vars=^@^CORS_ORIGINS=https://shop.example.invalid,{WEB_URL}" in update
+    out, err = capsys.readouterr()
+    assert CORS_UNCHANGED not in out
+    assert no_sentinel(out, err)
+
+
+def test_web_reads_the_urls_before_and_after_its_own_deploy(fake):
+    d.Deploy(GOOD, dry_run=False).web()
+
+    steps = [cmd[1:3] for cmd, _ in fake.calls if cmd[1:3] != ["projects", "describe"]]
+    assert steps == [
+        ["run", "services"],  # describe: the URLs before
+        ["builds", "submit"],
+        ["run", "deploy"],
+        ["run", "services"],  # describe: the URLs after
+    ]
+    assert all(cmd[4] == "flow-web" for cmd in fake.gcloud("run", "services", "describe"))
+
+
+def test_cors_is_only_for_web(fake, f44, tmp_path):
+    with pytest.raises(SystemExit):
+        d.main(["api", "--cors", "--env-file", str(write_env(tmp_path, GOOD))])
+    assert fake.calls == []
+
+
+# --- 8. local: the same image, built and run on this machine -------------------------------------
+
+API_URL = f"https://flow-api-{PROJECT_NUMBER}.us-central1.run.app"
+
+
+def test_a_dry_run_local_prints_the_docker_commands(fake, f44, film, tmp_path, capsys):
+    assert d.main(["local", "--dry-run", "--env-file", str(write_env(tmp_path, GOOD))]) == 0
+
+    assert fake.calls == []
+    out, err = capsys.readouterr()
+    [build] = [line.strip() for line in out.splitlines() if line.strip().startswith("docker build")]
+    assert "-t flow-web:local" in build
+    assert "VITE_API_URL=https://flow-api-" in build  # quoted: the number is a placeholder
+    assert "--build-arg VITE_FILM=1" in build
+    assert "docker run --rm -p 8088:8080 flow-web:local" in out
+    assert "gcloud projects describe" in out  # the API's URL needs the project number, only that
+    assert "gcloud run" not in out and "gcloud builds" not in out
+    assert no_sentinel(out, err)
+
+
+def test_a_dry_run_local_without_the_film_says_so(fake, f44, tmp_path, capsys):
+    assert d.main(["local", "--dry-run", "--env-file", str(write_env(tmp_path, GOOD))]) == 0
+
+    out, err = capsys.readouterr()
+    [build] = [line.strip() for line in out.splitlines() if line.strip().startswith("docker build")]
+    assert "--build-arg VITE_FILM=" in build and "VITE_FILM=1" not in build
+    assert NO_FILM in err
+    assert "?film" not in out  # no film link without the film
+
+
+def test_local_builds_the_film_into_the_image_and_runs_it(fake, film, tmp_path, capsys):
+    d.Deploy(GOOD, dry_run=False).local()
+
+    gcloud = [cmd for cmd, _ in fake.calls if cmd[0] == "gcloud"]
+    assert [cmd[1:3] for cmd in gcloud] == [["projects", "describe"]]
+    docker = [cmd for cmd, _ in fake.calls if cmd[0] == "docker"]
+    assert [cmd[1] for cmd in docker] == ["build", "run"]
+    build, run = docker
+    assert build[2:4] == ["-t", "flow-web:local"]
+    assert f"--file={tmp_path / 'docker' / 'web.Dockerfile'}" in build
+    assert f"VITE_API_URL={API_URL}" in build
+    assert "VITE_FILM=1" in build
+    assert build[-1] == str(tmp_path)
+    assert run == ["docker", "run", "--rm", "-p", "8088:8080", "flow-web:local"]
+    [context] = fake.contexts
+    assert context is not None and context.name == "film"
+    out, err = capsys.readouterr()
+    assert "http://localhost:8088/?film" in out
+    assert no_sentinel(out, err)
