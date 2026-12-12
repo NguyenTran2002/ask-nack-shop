@@ -350,9 +350,11 @@ describe("the layer's styles", () => {
     expect(layer()!.getAttribute("data-phase")).toBe("up");
     expect(dusk.getAttribute("data-phase")).toBe("up");
     expect(dusk.getAttribute("data-up")).toBe("lift");
-    // Each sheet lifts from where it is; the black, not yet fallen, has nothing to lift.
+    // Each sheet lifts from where it is. The black, not yet fallen (still in its delay), is pinned where it is, so its
+    // own animation can't carry on falling while the lights come up and then vanish with the dusk.
     const lifted = played.filter((p) => dusk.contains(p.el)).map((p) => [p.el.className, p.keyframes]);
     expect(lifted).toEqual([
+      ["dusk-black", [{ opacity: 0 }, { opacity: 0 }]],
       ["dusk-night", [{ opacity: 0.1 }, { opacity: 0 }]],
       ["dusk-cool", [{ opacity: 0.5 }, { opacity: 0 }]],
       ["dusk-edge", [{ opacity: 0.8 }, { opacity: 0 }]],

@@ -750,6 +750,34 @@ describe("the lights-down entrance", () => {
     expect(plays(film)).toHaveLength(1);
   });
 
+  test("the direct link opens dark from its first frame, with reduced motion too", () => {
+    const css = rules("film.css");
+    // The rules that set the black sheet's animation, in the cascade's order: by specificity, then source order.
+    const winner = (el: Element) => {
+      const spec = (sel: string) => {
+        const ids = (sel.match(/#/g) ?? []).length;
+        const classes = (sel.match(/\.[\w-]+|\[[^\]]+\]|:(?!:|not|is|where)[\w-]+/g) ?? []).length;
+        const types = (sel.replace(/\[[^\]]+\]|\([^)]*\)/g, "").match(/(^|[\s>+~])[a-z]+/g) ?? []).length;
+        return ids * 1e6 + classes * 1e3 + types;
+      };
+      const set = css.map((r, i) => ({ r, i }))
+        .filter(({ r }) => !r.selector.includes("::") && el.matches(r.selector) && r.declarations.some((d) => /^animation\s*:/.test(d)));
+      set.sort((a, b) => spec(a.r.selector) - spec(b.r.selector) || a.i - b.i);
+      return set.at(-1)!.r.declarations.find((d) => /^animation\s*:/.test(d));
+    };
+    for (const calm of [false, true]) {
+      setReducedMotion(calm);
+      window.history.replaceState(null, "", "/?film");
+      const view = mountApp();
+      const dusk = document.querySelector(".film-dusk")!;
+      expect(dusk.hasAttribute("data-direct")).toBe(true);
+      expect(dusk.hasAttribute("data-calm")).toBe(calm);
+      expect(winner(dusk.querySelector(".dusk-black")!), `calm ${calm}`).toBe("animation: none");
+      view.unmount();
+      stopFilmAudio();
+    }
+  });
+
   test("the Start page lifts off in the reverse of its entrance, 60 ms apart, the wordmark last", () => {
     render(<App transport={makeScriptedTransport({ speed: 1000 })} scripted />);
     fireEvent.click(line());

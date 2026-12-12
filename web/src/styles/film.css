@@ -62,6 +62,7 @@ main.stage[data-film="landed"]:has(.handoff-tag) .start .start-tag { opacity: 0;
 .film-dusk[data-calm] .dusk-black { animation: appear .6s ease-in-out both; }
 :root:not(.still) main.stage .film-dusk[data-calm] .dusk-black { animation-duration: .6s !important; }
 .film-dusk[data-direct] > * { animation: none; }
+.film-dusk[data-direct][data-calm] .dusk-black { animation: none; } /* dark from the first frame with less motion too */
 .film-dusk[data-phase="up"][data-up="fade"] { animation: clear .6s ease-in-out forwards; }
 .film-dusk[data-phase="up"][data-up="fade"] > * { animation-play-state: paused; }
 :root:not(.still) main.stage .film-dusk[data-calm][data-phase="up"][data-up="fade"] { animation-duration: .6s !important; }

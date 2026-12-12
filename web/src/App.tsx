@@ -157,7 +157,8 @@ export default function App({ transport, initial, scripted = false, recordings =
   // The film is done (its music has ended): the layer goes, once the page has landed; before that it is not the end yet.
   const filmEnded = useCallback(() => setFilmLayer((l) => (l?.landed ? null : l)), []);
   // The layer has gone (closed, or its frame kept for the last chord no longer): the film's engine goes with it, or
-  // sounds the film scheduled on it would play on.
+  // sounds the film scheduled on it would play on. No cleanup on unmount: StrictMode's development remount would run it
+  // and close the engine the direct link lent before its frame existed (the page itself never unmounts).
   useEffect(() => {
     if (filmLayer === null) stopFilmAudio();
   }, [filmLayer]);

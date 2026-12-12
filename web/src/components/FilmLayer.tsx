@@ -69,15 +69,16 @@ const LIFT_CALM: readonly (readonly [string, number, number])[] = [["dusk-black"
 const LIFT_EASE = "cubic-bezier(.3, 0, .3, 1)";
 
 /** Lifts the dusk's sheets, each from its opacity now, by the Web Animations API (which outranks their own animations,
- *  and holds each where it is until its turn). False where the browser lacks it: the dusk then clears as one (film.css). */
+ *  and holds each where it is until its turn). Every sheet is taken over, one not yet fallen too (still in its own
+ *  delay, at 0): held at 0, so it can't go on falling while the lights come up and then vanish with the dusk. False where
+ *  the browser lacks the API: the dusk then clears as one (film.css). */
 function liftDusk(dusk: HTMLElement | null, calm: boolean): boolean {
   if (!dusk || typeof dusk.animate !== "function") return false;
   for (const [sheet, delay, duration] of calm ? LIFT_CALM : LIFT) {
     const el = dusk.querySelector<HTMLElement>(`.${sheet}`);
     if (!el) continue;
     const now = parseFloat(getComputedStyle(el).opacity);
-    const from = Number.isFinite(now) ? now : 1;
-    if (from <= 0) continue; // not fallen yet: nothing to lift
+    const from = Number.isFinite(now) ? Math.max(now, 0) : 1;
     el.animate([{ opacity: from }, { opacity: 0 }], { delay, duration, easing: LIFT_EASE, fill: "both" });
   }
   return true;
