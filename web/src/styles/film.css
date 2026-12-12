@@ -1,8 +1,9 @@
-/* The page under the film (App.tsx sets `data-film` on the stage). `open`: a layer covers the page and the film plays in
-   it, so the Start page's pieces, the composer, the Demo word and the scripted demo's stamp rest unseen, with no
-   animation. When the attribute goes, each piece's animation changes from `none` back to its own, so the page's usual
-   ink-in (start.css, demo.css) plays again, as on any visit. `landed`: the film's last shot has become the Start page,
-   its wordmark and tagline already in place, so those two show at once while the rest inks in as usual.
+/* The page under the film (App.tsx sets `data-film` on the stage). `dim`: on the click, the lights go down, and the Start
+   page's pieces lift off as they do (below). `open`: the lights are down and the film plays over the page, so the Start
+   page's pieces, the composer, the Demo word and the scripted demo's stamp rest unseen, with no animation. When the
+   attribute goes, each piece's animation changes back to its own, so the page's usual ink-in (start.css, demo.css)
+   plays again, as on any visit. `landed`: the film's last shot has become the Start page, its wordmark and tagline
+   already in place, so those two show at once while the rest inks in as usual.
 
    `main.stage` outranks Start's own rules, the composer's rise (`.stage[data-stage="start"] .composer`) and the slips'
    delays included, whichever sheet loads first. Motion off (motion.css) runs the ink-in in a millisecond, as everywhere
@@ -14,37 +15,115 @@
 main.stage[data-film="open"] :is(.start > *, .composer, .demo, .demo-stamp) { opacity: 0; animation: none; }
 main.stage[data-film="open"] :is(.examples li, .demo-entry) { animation: none; }
 
+/* The lift-off, as the lights go down: the Start page's pieces leave in the reverse of their entrance (start.css), as ink
+   lifting off the paper (`fade-ink`, `--lift`), each in 0.6 s, 60 ms apart: the film line just clicked, the ask box,
+   the Demo word and the stamp first, then the slips from the last, the hint, the tagline, and the wordmark last, gone
+   by about 1 s while the light goes on falling. Each keeps its end (`forwards`) until `open` takes over, or, after a
+   close before the film rose, until the page inks in again. With less motion nothing lifts off: the page fades to black
+   as it stands. */
+:root:not(.rm, .still) main.stage[data-film="dim"] :is(.start-film, .start-film-note, .composer, .demo, .demo-stamp) {
+  animation: fade-ink .6s var(--lift) forwards; }
+:root:not(.rm, .still) main.stage[data-film="dim"] .examples li:nth-child(3) { animation: fade-ink .6s var(--lift) .06s forwards; }
+:root:not(.rm, .still) main.stage[data-film="dim"] .examples li:nth-child(2) { animation: fade-ink .6s var(--lift) .12s forwards; }
+:root:not(.rm, .still) main.stage[data-film="dim"] .examples li:nth-child(1) { animation: fade-ink .6s var(--lift) .18s forwards; }
+:root:not(.rm, .still) main.stage[data-film="dim"] .start-hint { animation: fade-ink .6s var(--lift) .24s forwards; }
+:root:not(.rm, .still) main.stage[data-film="dim"] .start-tag { animation: fade-ink .6s var(--lift) .3s forwards; }
+:root:not(.rm, .still) main.stage[data-film="dim"] .start-word { animation: fade-ink .6s var(--lift) .36s forwards; }
+@media (prefers-reduced-motion: reduce) {
+  main.stage[data-film="dim"] :is(.start > *, .examples li, .composer, .demo, .demo-stamp) { animation: none !important; }
+}
+
 /* The hand-off left Flow's own wordmark and tagline where the film's were: no ink-in for them. While the tagline's copy
    (Handoff.tsx) is still growing its first letters over the page's own, the page's own waits unseen under it. */
 main.stage[data-film="landed"] :is(.start-word, .start-tag) { opacity: 1; animation: none; }
 main.stage[data-film="landed"]:has(.handoff-tag) .start .start-tag { opacity: 0; }
 
-/* The film's layer (FilmLayer.tsx): a full-window surface in the film's own dark over the whole stage, the film's frame
-   filling it, Flow's close mark in its top-right corner. It fades in over the page in 0.6 s, so the page sinks into the
-   dark (App sets `data-film="open"` only once it has); on the direct link it is there from the first frame. A close
-   mid-film fades it out in 0.4 s while the film fades its sound, from the opacity it had (FilmLayer.tsx pins it on the
-   layer, and `clear` has no `from`), so a close during the fade-in never jumps to full dark first. During the hand-off
-   its own dark goes (the film's last shot fills the frame), so the frame can fade into the page under it, and the
-   close mark fades with the frame; landed, it is out of the way altogether, the frame unseen while it keeps the film's
-   last chord. Motion off (motion.css): it comes and goes at once. */
-.film-layer { position: fixed; inset: 0; z-index: 40; background: #0d0d0f; }
-.film-layer[data-phase="in"] { animation: appear .6s ease-in-out both; }
+/* The dusk (FilmLayer.tsx): the light on the page going down, as if a lamp were turned down, over 2.5 s from the click.
+   It lies over the whole stage, under the film's layer, and multiplies the page under it, so the paper darkens as paper
+   does in failing light, its grain still there, rather than greying under a veil. Its four sheets multiply one another:
+   the edges falling off first, a cool dusk over all, then the night closing in from the edges, and last the film's own
+   black (multiplied by black, the page is exactly #000, the film's first picture). The film loads unseen under it.
+   On the direct link every sheet is down from the first frame. With reduced motion only the black is there, fading in
+   over 0.6 s (kept at 0.6 s, as motion.css would run it in a millisecond: a fade, not a movement). After a close before
+   the film rose (`up`), the lights come back up in 0.6 s from wherever they had got to, the way they went down: FilmLayer
+   lifts the sheets in turn, the black first (`data-up="lift"`), so the light returns through the night and the dusk,
+   never a flat grey; where the browser can't animate them from script, each stops where it is and the whole dusk clears
+   (`data-up="fade"`). Once the film has risen the layer's own black lies over it, and it goes. */
+.film-dusk { position: fixed; inset: 0; z-index: 39; pointer-events: none; mix-blend-mode: multiply; }
+.film-dusk > * { position: absolute; inset: 0; mix-blend-mode: multiply; }
+.film-dusk .dusk-edge { background: radial-gradient(ellipse 78% 82% at 50% 44%, #fff 30%, #d3daea 62%, #8291bd 100%);
+  animation: appear 1.4s cubic-bezier(.3, 0, .5, 1) both; }
+.film-dusk .dusk-cool { background: radial-gradient(ellipse 70% 74% at 50% 44%, #efe3cc 0%, #c3c9dc 45%, #8796c4 100%);
+  animation: appear 1.4s ease-in-out .3s both; }
+.film-dusk .dusk-night { background: radial-gradient(ellipse 66% 70% at 50% 44%, #6e6f86 0%, #343d5e 48%, #0c1020 100%);
+  animation: appear 1.3s ease-in .85s both; }
+.film-dusk .dusk-black { background: #000; animation: appear .9s ease-in 1.6s both; }
+.film-dusk[data-calm] > :not(.dusk-black) { display: none; }
+.film-dusk[data-calm] .dusk-black { animation: appear .6s ease-in-out both; }
+:root:not(.still) main.stage .film-dusk[data-calm] .dusk-black { animation-duration: .6s !important; }
+.film-dusk[data-direct] > * { animation: none; }
+.film-dusk[data-phase="up"][data-up="fade"] { animation: clear .6s ease-in-out forwards; }
+.film-dusk[data-phase="up"][data-up="fade"] > * { animation-play-state: paused; }
+:root:not(.still) main.stage .film-dusk[data-calm][data-phase="up"][data-up="fade"] { animation-duration: .6s !important; }
+
+/* The film's layer (FilmLayer.tsx): a full-window surface over the whole stage, the film's frame filling it, Flow's close
+   mark in its top-right corner. While the lights go down, and while the dark holds for a film still loading, it is clear
+   and the frame unseen (and deaf to the pointer, so a click on the dark is Flow's): the dusk under it does the dark.
+   When the film rises the layer takes the film's own black and the frame comes up over it in 0.4 s, black over black
+   (the film's first picture is black, and fades up from there), so the hand-over shows no seam. A close before then
+   clears the layer with the dusk (0.6 s); a close mid-film fades it out in 0.4 s while the film fades its sound. During
+   the hand-off its own dark goes (the film's last shot fills the frame), so the frame can fade into the page under it,
+   and the close mark fades with the frame; landed, it is out of the way altogether, the frame unseen while it keeps the
+   film's last chord. Motion off (motion.css): it comes and goes at once. */
+.film-layer { position: fixed; inset: 0; z-index: 40; background: #000; }
+.film-layer:is([data-phase="wait"], [data-phase="dim"], [data-phase="hold"], [data-phase="up"]) { background: none; }
+.film-layer:is([data-phase="wait"], [data-phase="dim"], [data-phase="hold"], [data-phase="up"]) .film-frame { opacity: 0; pointer-events: none; }
+.film-layer[data-phase="rise"] .film-frame { animation: appear .4s ease-out both; }
+.film-layer[data-phase="up"] { animation: clear .6s ease-in-out forwards; }
 .film-layer[data-phase="out"] { animation: clear .4s ease-in-out forwards; }
 .film-layer:is([data-phase="handoff"], [data-phase="landed"]) { background: none; }
 .film-layer[data-phase="handoff"] .film-close { animation: clear 1.7s ease-in-out forwards; }
 .film-layer[data-phase="landed"] { pointer-events: none; }
 .film-layer[data-phase="landed"] .film-frame { opacity: 0; }
 .film-frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; }
-.film-frame:focus { outline: none; } /* focus is the film's own: its title screen says what a key does */
+.film-frame:focus { outline: none; } /* focus is the film's own, so its Escape reaches Flow; nothing to show for it */
 
-/* The close mark: a light cross on a soft dark disc, so it reads over the film's dark and over its paper alike. */
+/* The close mark: a light cross on a soft dark disc, so it reads over the paper as the light goes, over the dark and over
+   the film's paper alike. It soaks in a moment after the click, as the corners darken. */
 .film-close { position: absolute; top: 18px; right: 18px; z-index: 2; width: 40px; height: 40px; display: grid; place-items: center;
-  border-radius: 50%; color: rgba(255, 255, 255, .78); background: rgba(13, 13, 15, .38); transition: color .3s, background .3s; }
+  border-radius: 50%; color: rgba(255, 255, 255, .78); background: rgba(13, 13, 15, .38); transition: color .3s, background .3s;
+  animation: appear .8s ease-out .3s both; }
 .film-close:hover { color: #fff; background: rgba(13, 13, 15, .62); }
 .film-close svg { display: block; }
 
 /* Where Shift+Tab out of the film lands, to pass focus on to the close mark: focusable, never seen. */
 .film-guard { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+
+/* A long hold: the dark has held 1.5 s and the film is still loading, so Flow's verdigris dot (the wordmark's, base.css)
+   breathes faintly in the middle, soaking in, then up and back every 2.4 s. It lies under the frame, so the rising film
+   covers it. With motion off it rests, faint and still. */
+.film-dot { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+  background: var(--accent); opacity: .15; animation: appear 1.2s ease-out both, glow 2.4s ease-in-out 1.2s infinite; }
+/* A close in the hold: the dot goes first, so it never lingers as a speck on the paper coming back. */
+.film-layer[data-phase="up"] .film-dot { animation: clear .2s ease-out forwards; }
+
+/* The direct link's one line on the dark, in the film line's voice (start.css) turned to the night: the play mark in its
+   ring, "A minute with Flow", then the rest in a quieter ink. It soaks in as the page opens; on the click it lifts off
+   as the Start page's pieces do, and the film rises after it. */
+.film-start { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: inline-flex; align-items: center; gap: 10px;
+  padding: 12px 16px; font: 400 14px/1 var(--sans); color: rgba(244, 242, 235, .86); white-space: nowrap; transition: color .3s;
+  animation: soak .8s var(--soak) .2s both; }
+.film-start-play { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+  padding-left: 1px; border: 1px solid rgba(116, 168, 151, .9); border-radius: 50%; color: rgba(116, 168, 151, .95); font-size: 8px;
+  transition: background .3s; }
+.film-start-quiet { color: rgba(244, 242, 235, .5); }
+.film-start:hover { color: #fff; }
+.film-start:hover .film-start-play { background: rgba(116, 168, 151, .14); }
+/* It has focus from the first frame, so Enter or Space starts it; its ring is drawn for keyboard users alone (as the
+   message box's is, composer.css), soft and round, never a box around the quiet line. */
+.film-start:focus-visible { outline: none; }
+:root[data-modality="keyboard"] .film-start:focus-visible { outline: 1px solid rgba(244, 242, 235, .45); outline-offset: 2px; border-radius: 22px; }
+.film-layer[data-phase="dim"] .film-start { animation: fade-ink .6s var(--lift) forwards; }
 
 /* The hand-off (Handoff.tsx), drawn in the layer over the film's frame: the wordmark and "Simply ask" laid out in the
    Start page's own typography (`.start-word`, `.start-tag`) at the film's size, scaled from their top-left corners as

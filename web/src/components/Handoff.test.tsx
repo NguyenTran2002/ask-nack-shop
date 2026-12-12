@@ -2,10 +2,13 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "../App";
 import { makeScriptedTransport } from "../demo/scripted";
+import { stopFilmAudio } from "../film/audio";
 import type { Box } from "../film/film";
 import { FRAME_FADE_MS, GROWN_MS, LANDED_MS, PREFIX, REDUCED_FADE_MS, TAIL, TRAVEL_MS } from "../film/handoff";
+import { FakeAudioContext, lent, stubAudio } from "../test/audio";
 import { rules } from "../test/cascade";
 import { setReducedMotion } from "../test/setup";
+import { FILM_DIM_MS, FILM_RISE_MS, FILM_UP_MS } from "./FilmLayer";
 import { FILM_KEEP_MS, TAG_LINE, WORD_LINE } from "./Handoff";
 
 // The film's end card at a 1440 x 900 window: "Flow." large in the middle, "Simply ask" under it.
@@ -44,12 +47,13 @@ function mountApp() {
   return render(<App transport={makeScriptedTransport({ speed: 1000 })} />);
 }
 
-/** The Start page, its film line clicked, the layer faded in, the film playing. */
+/** The Start page, its film line clicked, the lights down, the film risen and playing. */
 function openAndPlay() {
   const view = mountApp();
   fireEvent.click(screen.getByRole("button", { name: /A minute with Flow/ }));
-  advance(600);
+  advance(FILM_DIM_MS);
   fromFilm({ type: "flow-film", event: "ready" });
+  advance(FILM_RISE_MS);
   fromFilm({ type: "flow-film", event: "playing" });
   return view;
 }
@@ -68,6 +72,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  stopFilmAudio();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -261,6 +266,33 @@ describe("the hand-off", () => {
     view.unmount();
   });
 
+  test("the film's sound engine is closed when its frame goes after landing: on done, or 10 s after landing", () => {
+    stubAudio();
+    let view = openAndPlay();
+    let engine = FakeAudioContext.made.at(-1)!;
+    handOff();
+    advance(LANDED_MS);
+    expect(engine.close).not.toHaveBeenCalled(); // the last chord is still ringing on it
+    expect(lent()).toBe(engine);
+    fromFilm({ type: "flow-film", event: "done" });
+    expect(frame()).toBeNull();
+    expect(engine.close).toHaveBeenCalledTimes(1);
+    expect(lent()).toBeUndefined();
+    view.unmount();
+
+    view = openAndPlay();
+    engine = FakeAudioContext.made.at(-1)!;
+    handOff();
+    advance(LANDED_MS);
+    advance(FILM_KEEP_MS - 1);
+    expect(engine.close).not.toHaveBeenCalled();
+    advance(1);
+    expect(frame()).toBeNull();
+    expect(engine.close).toHaveBeenCalledTimes(1);
+    expect(lent()).toBeUndefined();
+    view.unmount();
+  });
+
   test("the last chord outlives the Start page: a question asked at once keeps the frame, unseen, until done", () => {
     openAndPlay();
     handOff();
@@ -286,7 +318,7 @@ describe("the hand-off", () => {
     fireEvent.click(screen.getByRole("button", { name: /A minute with Flow/ }));
     expect(screen.getByRole("dialog", { name: "A minute with Flow" })).toBeTruthy();
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
-    expect(layer()!.getAttribute("data-phase")).toBe("in");
+    expect(layer()!.getAttribute("data-phase")).toBe("dim");
     expect(document.activeElement).toBe(frame());
     expect(overlay()).toHaveLength(0);
   });
@@ -302,24 +334,40 @@ describe("the hand-off", () => {
 });
 
 describe("the layer's styles", () => {
-  test("a close during the fade-in fades the layer from where the fade-in had got to, not from full dark", () => {
+  test("a close during the dim brings the lights back up from wherever they had got to, not from full dark", () => {
     mountApp();
     fireEvent.click(screen.getByRole("button", { name: /A minute with Flow/ }));
-    advance(250);
-    // The browser's opacity at the close, 0.42 of the way in (jsdom runs no animation).
+    advance(1000);
+    // The browser's opacity of each of the dusk's sheets at the close (jsdom runs no animation).
     const real = window.getComputedStyle.bind(window);
+    const at: Record<string, string> = { "dusk-edge": "0.8", "dusk-cool": "0.5", "dusk-night": "0.1", "dusk-black": "0" };
     vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element, pseudo?: string | null) => {
       const cs = real(el, pseudo);
-      return el.classList.contains("film-layer") ? ({ ...cs, opacity: "0.42" } as CSSStyleDeclaration) : cs;
+      return el.className in at ? ({ ...cs, opacity: at[el.className] } as CSSStyleDeclaration) : cs;
     });
     fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
-    expect(layer()!.getAttribute("data-phase")).toBe("out");
-    // The fade-out's own value to start from: `clear` has only a `to`, so it starts from the layer's own opacity.
-    expect(layer()!.style.opacity).toBe("0.42");
-    const out = rules("film.css").filter((r) => r.selector === '.film-layer[data-phase="out"]').flatMap((r) => r.declarations);
-    expect(out).toEqual(["animation: clear .4s ease-in-out forwards"]);
-    advance(400);
+    const dusk = document.querySelector(".film-dusk")!;
+    expect(layer()!.getAttribute("data-phase")).toBe("up");
+    expect(dusk.getAttribute("data-phase")).toBe("up");
+    expect(dusk.getAttribute("data-up")).toBe("lift");
+    // Each sheet lifts from where it is; the black, not yet fallen, has nothing to lift.
+    const lifted = played.filter((p) => dusk.contains(p.el)).map((p) => [p.el.className, p.keyframes]);
+    expect(lifted).toEqual([
+      ["dusk-night", [{ opacity: 0.1 }, { opacity: 0 }]],
+      ["dusk-cool", [{ opacity: 0.5 }, { opacity: 0 }]],
+      ["dusk-edge", [{ opacity: 0.8 }, { opacity: 0 }]],
+    ]);
+    // The layer, clear all along, fades its close mark with it; a close mid-film fades the layer out as before; where the
+    // sheets can't be lifted from script, each stops where it is and the dusk clears as one.
+    const css = rules("film.css");
+    const decl = (selector: string) => css.filter((r) => r.selector === selector).flatMap((r) => r.declarations);
+    expect(decl('.film-layer[data-phase="up"]')).toEqual(["animation: clear .6s ease-in-out forwards"]);
+    expect(decl('.film-layer[data-phase="out"]')).toEqual(["animation: clear .4s ease-in-out forwards"]);
+    expect(decl('.film-dusk[data-phase="up"][data-up="fade"]')).toEqual(["animation: clear .6s ease-in-out forwards"]);
+    expect(decl('.film-dusk[data-phase="up"][data-up="fade"] > *')).toEqual(["animation-play-state: paused"]);
+    advance(FILM_UP_MS);
     expect(layer()).toBeNull();
+    expect(document.querySelector(".film-dusk")).toBeNull();
   });
 
   test("the movers' line boxes are in the Start page's own proportions", () => {
@@ -336,8 +384,9 @@ describe("the layer's styles", () => {
     const fromFilmCss = () => film.filter((r) => stamp.matches(r.selector)).flatMap((r) => r.declarations);
     expect(fromFilmCss()).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: /A minute with Flow/ }));
-    advance(600);
+    advance(FILM_DIM_MS);
     fromFilm({ type: "flow-film", event: "ready" });
+    advance(FILM_RISE_MS);
     fromFilm({ type: "flow-film", event: "playing" });
     handOff();
     // While the film's last shot fades into the page, the stamp is out of sight with the rest of the page's pieces.

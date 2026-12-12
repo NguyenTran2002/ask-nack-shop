@@ -55,5 +55,6 @@ describe("the film's contract and screen rule", () => {
   test("filmCommand shapes", () => {
     expect(filmCommand("took")).toEqual({ type: "flow-film", command: "took" });
     expect(filmCommand("close")).toEqual({ type: "flow-film", command: "close" });
+    expect(filmCommand("play")).toEqual({ type: "flow-film", command: "play" });
   });
 });

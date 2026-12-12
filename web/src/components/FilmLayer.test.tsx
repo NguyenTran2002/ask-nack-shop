@@ -2,11 +2,21 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "../App";
 import { makeScriptedTransport } from "../demo/scripted";
+import { stopFilmAudio } from "../film/audio";
 import { FILM_URL, type Box } from "../film/film";
 import { BEAT_MS } from "../state/announce";
-import { FILM_BACKSTOP_MS, FILM_READY_MS, FilmLayer, type FilmLayerProps } from "./FilmLayer";
+import { FakeAudioContext, lent, stubAudio } from "../test/audio";
+import { animationsOn, rules } from "../test/cascade";
+import { setReducedMotion } from "../test/setup";
+import {
+  FILM_BACKSTOP_MS, FILM_DIM_CALM_MS, FILM_DIM_MS, FILM_DOT_MS, FILM_LINE_MS, FILM_OUT_MS, FILM_READY_MS, FILM_RISE_MS,
+  FILM_UP_MS, FilmLayer, type FilmLayerProps,
+} from "./FilmLayer";
 
 const LINE = /A minute with Flow/;
+/** The direct link's one line on the dark. */
+const START = "A minute with Flow · click to start · sound on";
+const PLAY = { type: "flow-film", command: "play" };
 const PHONE_NOTE = "A minute with Flow plays on a laptop, desktop or iPad.";
 const FAILED = "The film couldn’t load just now.";
 const WORD: Box = { x: 412, y: 300, w: 616, h: 240, fontSize: 200, fontWeight: 600 };
@@ -46,11 +56,20 @@ function mountApp() {
   return render(<App transport={makeScriptedTransport({ speed: 1000 })} />);
 }
 
-/** The Start page with the film line, clicked, and the layer's fade-in over. */
+/** The layer's phase. */
+const phase = () => document.querySelector(".film-layer")?.getAttribute("data-phase");
+const dot = () => document.querySelector(".film-dot");
+const ready = () => fromFilm({ type: "flow-film", event: "ready" });
+/** The play commands among what the film was told. */
+const plays = (film: ReturnType<typeof told>) => film.mock.calls.filter(([m]) => (m as { command?: string }).command === "play");
+
+/** The Start page with the film line clicked, the lights down, the film ready and risen: playing. */
 function openFromLine() {
   const view = mountApp();
   fireEvent.click(line());
-  advance(600);
+  advance(FILM_DIM_MS);
+  ready();
+  advance(FILM_RISE_MS);
   return view;
 }
 
@@ -58,12 +77,14 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("VITE_FILM", "1");
   screenOf(1440, 900);
+  stubAudio();
   pageHidden = false;
   Object.defineProperty(document, "hidden", { configurable: true, get: () => pageHidden });
 });
 
 afterEach(() => {
   cleanup();
+  stopFilmAudio();
   delete (document as { hidden?: boolean }).hidden;
   vi.useRealTimers();
   vi.unstubAllEnvs();
@@ -90,16 +111,16 @@ describe("the film's layer in the page", () => {
     expect(f.getAttribute("title")).toBe("A minute with Flow");
     expect(f.getAttribute("allow")).toBe("autoplay; fullscreen");
     expect(within(dialog).getByRole("button", { name: "Close the film" })).toBeTruthy();
-    // Focus is in the film, so Space or Enter reach its title screen.
+    // Focus is in the film (its Escape reaches Flow), though it shows nothing until it rises.
     expect(document.activeElement).toBe(f);
   });
 
-  test("the page sinks into the layer's dark only once its 600 ms fade-in ends", () => {
+  test("the page lifts off at once and rests under the dark once the lights are down (2.5 s)", () => {
     mountApp();
     fireEvent.click(line());
-    expect(stage().hasAttribute("data-film")).toBe(false);
-    advance(599);
-    expect(stage().hasAttribute("data-film")).toBe(false);
+    expect(stage().getAttribute("data-film")).toBe("dim");
+    advance(FILM_DIM_MS - 1);
+    expect(stage().getAttribute("data-film")).toBe("dim");
     advance(1);
     expect(stage().getAttribute("data-film")).toBe("open");
   });
@@ -157,12 +178,13 @@ describe("the film's layer in the page", () => {
   });
 
   test("no ready within 30 s, or an error event, closes it and shows the failure note", () => {
-    // Silence: 30 s without a word from the film.
-    let view = openFromLine();
-    advance(30_000 - 600 - 1);
+    // Silence: 30 s without a word from the film. It never rose, so the lights come back up as it goes.
+    let view = mountApp();
+    fireEvent.click(line());
+    advance(FILM_READY_MS - 1);
     expect(screen.getByRole("dialog", { name: "A minute with Flow" })).toBeTruthy();
     advance(1);
-    advance(400);
+    advance(FILM_UP_MS);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText(FAILED)).toBeTruthy();
     expect(screen.queryByRole("button", { name: LINE })).toBeNull();
@@ -174,9 +196,8 @@ describe("the film's layer in the page", () => {
     expect(announcer().textContent).toBe(FAILED);
     view.unmount();
 
-    // An error from the film, here after it said it was ready.
+    // An error from the film, here after it said it was ready and rose.
     view = openFromLine();
-    fromFilm({ type: "flow-film", event: "ready" });
     const film = told();
     fromFilm({ type: "flow-film", event: "error", reason: "WebGL is not available" });
     expect(film).toHaveBeenCalledWith({ type: "flow-film", command: "close" }, location.origin);
@@ -239,9 +260,9 @@ describe("the film's layer in the page", () => {
     mountApp();
     expect(screen.getByRole("dialog", { name: "A minute with Flow" })).toBeTruthy();
     expect(frame()).toBeTruthy();
-    // No page to fade from: the page is under the dark from the first frame, and focus is in the film.
+    // No page to dim: the page is under the dark from the first frame, and focus is on its one line.
     expect(stage().getAttribute("data-film")).toBe("open");
-    expect(document.activeElement).toBe(frame());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: START }));
     expect(replace).toHaveBeenCalledWith(null, "", "/?api=scripted");
     expect(location.search).toBe("?api=scripted");
   });
@@ -285,7 +306,7 @@ describe("the film's layer in the page", () => {
     // The page's own shortcut for a new conversation is deaf under the film.
     fireEvent.keyDown(document.activeElement!, { code: "KeyN", key: "N", altKey: true, shiftKey: true });
     fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
-    advance(400);
+    advance(FILM_UP_MS);
     expect(box().value).toBe("a helmet for a five-year-old");
   });
 
@@ -298,8 +319,8 @@ describe("the film's layer in the page", () => {
     expect(page.contains(screen.getByRole("dialog", { name: "A minute with Flow" }))).toBe(false);
     advance(600);
     fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
-    expect(page.hasAttribute("inert")).toBe(true); // through the fade
-    advance(400);
+    expect(page.hasAttribute("inert")).toBe(true); // while the lights come back up
+    advance(FILM_UP_MS);
     expect(page.hasAttribute("inert")).toBe(false);
   });
 
@@ -388,7 +409,7 @@ describe("FilmLayer", () => {
     expect(props.onFailed).not.toHaveBeenCalled();
     advance(1);
     expect(props.onFailed).toHaveBeenCalledTimes(1);
-    advance(400);
+    advance(FILM_UP_MS); // it never rose: the lights come back up as it goes
     expect(props.onClosed).toHaveBeenCalledTimes(1);
     view.unmount();
 
@@ -440,19 +461,24 @@ describe("FilmLayer", () => {
     expect(props.onClosed).not.toHaveBeenCalled();
   });
 
-  test("it tells when it has faded in, unless the direct link opened it", () => {
+  test("it tells when the lights are down, unless the direct link opened it", () => {
     const onShown = vi.fn();
     const view = render(<FilmLayer {...layerProps({ onShown })} />);
-    expect(screen.getByRole("dialog").getAttribute("data-phase")).toBe("in");
-    advance(599);
+    expect(phase()).toBe("dim");
+    advance(FILM_DIM_MS - 1);
     expect(onShown).not.toHaveBeenCalled();
     advance(1);
     expect(onShown).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("dialog").getAttribute("data-phase")).toBe("open");
+    expect(phase()).toBe("hold"); // the film has not said it is ready
     view.unmount();
 
-    render(<FilmLayer {...layerProps({ onShown, direct: true })} />);
-    expect(screen.getByRole("dialog").getAttribute("data-phase")).toBe("open");
+    const onDirect = vi.fn();
+    render(<FilmLayer {...layerProps({ onShown: onDirect, direct: true })} />);
+    expect(phase()).toBe("wait");
+    advance(FILM_DIM_MS * 2);
+    fireEvent.click(screen.getByRole("button", { name: START }));
+    advance(FILM_LINE_MS);
+    expect(onDirect).not.toHaveBeenCalled();
   });
 
   test("the film's done event calls onDone; done removes the iframe; landed, it is no longer a dialog", () => {
@@ -481,5 +507,340 @@ describe("FilmLayer", () => {
 
     view.rerender(<FilmLayer {...props} landed done />);
     expect(frame()).toBeNull();
+  });
+});
+
+describe("the lights-down entrance", () => {
+  test("one click makes the sound engine in the click itself, before the film's frame exists, wakes it and lends it", () => {
+    const frameAtMake: (HTMLIFrameElement | null)[] = [];
+    FakeAudioContext.onMake = () => frameAtMake.push(frame());
+    mountApp();
+    expect(FakeAudioContext.made).toHaveLength(0); // nothing before the click
+    fireEvent.click(line());
+    expect(FakeAudioContext.made).toHaveLength(1);
+    const engine = FakeAudioContext.made[0];
+    expect(engine.madeDuring).toBe("click");
+    expect(frameAtMake).toEqual([null]);
+    expect(engine.resume).toHaveBeenCalledTimes(1);
+    expect(engine.sources).toHaveLength(1); // one sample of silence: nothing is heard before the film
+    expect(lent()).toBe(engine);
+    expect(frame()).toBeTruthy();
+  });
+
+  test("the film is told to play only once the lights are down and it is ready, in either order", () => {
+    // Ready early: it rises when the dim ends.
+    let view = mountApp();
+    fireEvent.click(line());
+    let film = told();
+    advance(100);
+    ready();
+    advance(FILM_DIM_MS - 100 - 1);
+    expect(plays(film)).toHaveLength(0);
+    expect(phase()).toBe("dim");
+    advance(1);
+    expect(film).toHaveBeenCalledWith(PLAY, location.origin);
+    expect(plays(film)).toHaveLength(1);
+    expect(phase()).toBe("rise");
+    advance(FILM_RISE_MS);
+    expect(phase()).toBe("open");
+    expect(plays(film)).toHaveLength(1);
+    view.unmount();
+
+    // Ready late: the dark holds, and it rises the moment the film is ready.
+    view = mountApp();
+    fireEvent.click(line());
+    film = told();
+    advance(FILM_DIM_MS);
+    expect(phase()).toBe("hold");
+    advance(3_000);
+    expect(plays(film)).toHaveLength(0);
+    ready();
+    expect(plays(film)).toHaveLength(1);
+    expect(phase()).toBe("rise");
+    ready(); // once only
+    advance(FILM_RISE_MS);
+    expect(plays(film)).toHaveLength(1);
+    expect(phase()).toBe("open");
+    view.unmount();
+  });
+
+  test("a long hold shows the breathing dot after 1.5 s, and only then", () => {
+    let view = mountApp();
+    fireEvent.click(line());
+    advance(FILM_DIM_MS);
+    expect(dot()).toBeNull();
+    advance(FILM_DOT_MS - 1);
+    expect(dot()).toBeNull();
+    advance(1);
+    expect(dot()).toBeTruthy();
+    expect(dot()!.getAttribute("aria-hidden")).toBe("true");
+    // The film rises over it, then it goes.
+    ready();
+    expect(phase()).toBe("rise");
+    advance(FILM_RISE_MS);
+    expect(dot()).toBeNull();
+    view.unmount();
+
+    // Ready before the dim ends: no hold, so no dot.
+    view = mountApp();
+    fireEvent.click(line());
+    advance(FILM_DIM_MS - 10);
+    ready();
+    advance(10 + FILM_DOT_MS * 2);
+    expect(dot()).toBeNull();
+    view.unmount();
+
+    // A short hold: no dot either.
+    mountApp();
+    fireEvent.click(line());
+    advance(FILM_DIM_MS + FILM_DOT_MS - 200);
+    ready();
+    advance(FILM_DOT_MS);
+    expect(dot()).toBeNull();
+  });
+
+  test("closing during the dim or the hold brings the lights back up: no play, the engine closed, focus on the line", () => {
+    const paths: Record<string, () => void> = {
+      Escape: () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }),
+      "the close button": () => fireEvent.click(screen.getByRole("button", { name: "Close the film" })),
+      "the film's close event": () => fromFilm({ type: "flow-film", event: "close" }),
+    };
+    for (const at of [1_000, FILM_DIM_MS + FILM_DOT_MS + 500]) {
+      for (const [path, close] of Object.entries(paths)) {
+        const name = `${path} at ${at} ms`;
+        const view = mountApp();
+        fireEvent.click(line());
+        const engine = FakeAudioContext.made.at(-1)!;
+        const film = told();
+        advance(at);
+        expect(phase(), name).toBe(at < FILM_DIM_MS ? "dim" : "hold");
+        close();
+        expect(film, name).toHaveBeenCalledWith({ type: "flow-film", command: "close" }, location.origin);
+        expect(phase(), name).toBe("up");
+        expect(document.querySelector(".film-dusk")!.getAttribute("data-phase"), name).toBe("up");
+        ready(); // too late: nothing rises now
+        advance(FILM_UP_MS - 1);
+        expect(screen.getByRole("dialog", { name: "A minute with Flow" }), name).toBeTruthy();
+        expect(engine.close, name).not.toHaveBeenCalled(); // the film may still be fading its sound
+        advance(1);
+        expect(screen.queryByRole("dialog"), name).toBeNull();
+        expect(document.querySelector(".film-dusk"), name).toBeNull();
+        expect(plays(film), name).toHaveLength(0);
+        expect(engine.close, name).toHaveBeenCalledTimes(1);
+        expect("flowFilmAudio" in window, name).toBe(false);
+        expect(document.activeElement, name).toBe(line());
+        // The page inks in again, as on any visit.
+        expect(stage().hasAttribute("data-film"), name).toBe(false);
+        view.unmount();
+      }
+    }
+  });
+
+  test("a close once the film has risen fades it out as before, and the engine goes with the layer", () => {
+    openFromLine();
+    const engine = FakeAudioContext.made[0];
+    fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
+    expect(phase()).toBe("out");
+    advance(FILM_OUT_MS - 1);
+    expect(engine.close).not.toHaveBeenCalled();
+    advance(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(engine.close).toHaveBeenCalledTimes(1);
+    expect("flowFilmAudio" in window).toBe(false);
+  });
+
+  test("opening the film again makes a fresh engine", () => {
+    mountApp();
+    fireEvent.click(line());
+    advance(1_000);
+    fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
+    advance(FILM_UP_MS);
+    fireEvent.click(line());
+    expect(FakeAudioContext.made).toHaveLength(2);
+    expect(FakeAudioContext.made[0].close).toHaveBeenCalledTimes(1);
+    expect(lent()).toBe(FakeAudioContext.made[1]);
+  });
+
+  test("the direct link opens dark with one line; its click wakes the lent engine and starts the film", () => {
+    window.history.replaceState(null, "", "/?film");
+    mountApp();
+    // The engine is lent, asleep, before the film's frame exists, so the film loads on it.
+    expect(FakeAudioContext.made).toHaveLength(1);
+    const engine = FakeAudioContext.made[0];
+    expect(engine.resume).not.toHaveBeenCalled();
+    expect(lent()).toBe(engine);
+    expect(phase()).toBe("wait");
+    const start = screen.getByRole("button", { name: START });
+    expect(document.activeElement).toBe(start);
+    const film = told();
+    ready();
+    advance(10_000);
+    expect(plays(film)).toHaveLength(0); // ready, but waiting for the visitor
+
+    fireEvent.click(start);
+    expect(engine.resume).toHaveBeenCalledTimes(1);
+    expect(engine.madeDuring).toBeUndefined();
+    expect(FakeAudioContext.made).toHaveLength(1);
+    expect(document.activeElement).toBe(frame());
+    // The line lifts off the dark, then the film rises.
+    expect(phase()).toBe("dim");
+    advance(FILM_LINE_MS - 1);
+    expect(plays(film)).toHaveLength(0);
+    advance(1);
+    expect(plays(film)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: START })).toBeNull();
+    expect(phase()).toBe("rise");
+  });
+
+  test("on the direct link a click anywhere on the dark starts it too, and a film still loading holds", () => {
+    window.history.replaceState(null, "", "/?film");
+    mountApp();
+    const film = told();
+    fireEvent.click(document.querySelector(".film-layer")!);
+    expect(FakeAudioContext.made[0].resume).toHaveBeenCalledTimes(1);
+    advance(FILM_LINE_MS);
+    expect(phase()).toBe("hold");
+    advance(FILM_DOT_MS);
+    expect(dot()).toBeTruthy();
+    ready();
+    expect(plays(film)).toHaveLength(1);
+    // A second click (the close mark aside) starts nothing more.
+    fireEvent.click(document.querySelector(".film-layer")!);
+    expect(FakeAudioContext.made[0].resume).toHaveBeenCalledTimes(1);
+  });
+
+  test("on the direct link the close mark closes it before it starts, the engine with it", () => {
+    window.history.replaceState(null, "", "/?film");
+    mountApp();
+    const engine = FakeAudioContext.made[0];
+    fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
+    expect(engine.resume).not.toHaveBeenCalled();
+    expect(phase()).toBe("up");
+    advance(FILM_UP_MS);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(engine.close).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(line());
+  });
+
+  test("on the direct link Tab stays between its line and the close mark until it starts", () => {
+    window.history.replaceState(null, "", "/?film");
+    mountApp();
+    const start = screen.getByRole("button", { name: START });
+    const close = screen.getByRole("button", { name: "Close the film" });
+    expect(frame()!.tabIndex).toBe(-1);
+    close.focus();
+    fireEvent.keyDown(close, { key: "Tab" });
+    expect(document.activeElement).toBe(start);
+    fireEvent.keyDown(start, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(close);
+  });
+
+  test("with reduced motion the dim is a plain 600 ms fade, and nothing lifts off", () => {
+    setReducedMotion(true);
+    mountApp();
+    fireEvent.click(line());
+    const film = told();
+    ready();
+    expect(document.querySelector(".film-dusk")!.hasAttribute("data-calm")).toBe(true);
+    advance(FILM_DIM_CALM_MS - 1);
+    expect(plays(film)).toHaveLength(0);
+    expect(stage().getAttribute("data-film")).toBe("dim");
+    advance(1);
+    expect(stage().getAttribute("data-film")).toBe("open");
+    expect(plays(film)).toHaveLength(1);
+  });
+
+  test("the Start page lifts off in the reverse of its entrance, 60 ms apart, the wordmark last", () => {
+    render(<App transport={makeScriptedTransport({ speed: 1000 })} scripted />);
+    fireEvent.click(line());
+    expect(stage().getAttribute("data-film")).toBe("dim");
+    const css = rules("film.css");
+    const liftOf = (el: Element) => {
+      const found = animationsOn(el, css).filter((a) => a.includes("fade-ink"));
+      expect(found, el.className).toHaveLength(1);
+      const m = /fade-ink \.6s var\(--lift\)(?: (\.\d+)s)? forwards/.exec(found[0]);
+      expect(m, found[0]).toBeTruthy();
+      return Math.round(parseFloat(m![1] ?? "0") * 1000);
+    };
+    const q = (sel: string) => document.querySelector(sel)!;
+    const slips = document.querySelectorAll(".examples li");
+    expect([
+      liftOf(q(".start-film")), liftOf(q(".composer")), liftOf(q(".demo")), liftOf(q(".demo-stamp")),
+      liftOf(slips[2]), liftOf(slips[1]), liftOf(slips[0]),
+      liftOf(q(".start-hint")), liftOf(q(".start-tag")), liftOf(q(".start-word")),
+    ]).toEqual([0, 0, 0, 0, 60, 120, 180, 240, 300, 360]);
+  });
+});
+
+describe("the lights coming back up", () => {
+  /** The Web Animations API, which jsdom lacks: each call caught. */
+  interface Lift { el: Element; keyframes: Keyframe[]; options: KeyframeAnimationOptions }
+  let lifts: Lift[] = [];
+  beforeEach(() => {
+    lifts = [];
+    Element.prototype.animate = function (this: Element, keyframes: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions) {
+      lifts.push({ el: this, keyframes: keyframes as Keyframe[], options: options as KeyframeAnimationOptions });
+      return { cancel: vi.fn(), finish: vi.fn(), finished: Promise.resolve() } as unknown as Animation;
+    } as typeof Element.prototype.animate;
+  });
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).animate;
+  });
+
+  const sheetOf = (l: Lift) => l.el.className;
+  const endOf = (l: Lift) => Number(l.options.delay ?? 0) + Number(l.options.duration);
+
+  test("a close in the hold lifts the dusk in the reverse of its fall: the black first, the edges last, within 0.6 s", () => {
+    mountApp();
+    fireEvent.click(line());
+    advance(FILM_DIM_MS + 500);
+    fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
+    const dusk = document.querySelector(".film-dusk")!;
+    expect(dusk.getAttribute("data-up")).toBe("lift");
+    expect(lifts.map(sheetOf)).toEqual(["dusk-black", "dusk-night", "dusk-cool", "dusk-edge"]);
+    const starts = lifts.map((l) => Number(l.options.delay ?? 0));
+    expect([...starts].sort((a, b) => a - b)).toEqual(starts);
+    for (const l of lifts) {
+      expect(l.keyframes.at(-1), sheetOf(l)).toEqual({ opacity: 0 });
+      expect(l.options.fill, sheetOf(l)).toBe("both"); // each held where it was until its turn
+      expect(endOf(l), sheetOf(l)).toBeLessThanOrEqual(FILM_UP_MS);
+    }
+    expect(Math.max(...lifts.map(endOf))).toBe(FILM_UP_MS);
+    advance(FILM_UP_MS);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("with reduced motion only the black lifts, a plain 0.6 s fade", () => {
+    setReducedMotion(true);
+    mountApp();
+    fireEvent.click(line());
+    advance(300);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(lifts.map(sheetOf)).toEqual(["dusk-black"]);
+    expect(Number(lifts[0].options.delay ?? 0)).toBe(0);
+    expect(endOf(lifts[0])).toBe(FILM_UP_MS);
+  });
+
+  test("on the direct link, closed before its click, the dark lifts the same way", () => {
+    window.history.replaceState(null, "", "/?film");
+    mountApp();
+    fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
+    expect(lifts.map(sheetOf)).toEqual(["dusk-black", "dusk-night", "dusk-cool", "dusk-edge"]);
+  });
+
+  test("a close once the film has risen lifts nothing: the layer fades out over the page", () => {
+    openFromLine();
+    fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
+    expect(lifts).toHaveLength(0);
+    expect(document.querySelector(".film-dusk")).toBeNull();
+  });
+
+  test("without the Web Animations API the dusk clears as one, from where it is", () => {
+    delete (Element.prototype as Partial<Element>).animate;
+    mountApp();
+    fireEvent.click(line());
+    advance(1_000);
+    fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
+    expect(document.querySelector(".film-dusk")!.getAttribute("data-up")).toBe("fade");
   });
 });

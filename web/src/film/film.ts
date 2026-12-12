@@ -80,7 +80,11 @@ export function parseFilmEvent(data: unknown): FilmEvent | null {
   }
 }
 
+/** Flow to film: `play`, the lights are down, start from the beginning; `took`, Flow has drawn the end card's two texts
+ *  over the film's own; `close`. */
+export type FilmCommand = "play" | "took" | "close";
+
 /** Flow to film. */
-export function filmCommand(command: "took" | "close"): { type: "flow-film"; command: "took" | "close" } {
+export function filmCommand(command: FilmCommand): { type: "flow-film"; command: FilmCommand } {
   return { type: "flow-film", command };
 }

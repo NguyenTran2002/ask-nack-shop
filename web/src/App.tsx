@@ -20,6 +20,7 @@ import { Thread } from "./components/Thread";
 import { isScripted, PHOTOS_TO_TRY, RECORDINGS, type PhotoToTry } from "./demo";
 import { replayPrompt } from "./demo/replay";
 import type { Recording } from "./demo/types";
+import { lendFilmAudio, startFilmAudio, stopFilmAudio, warmFilmAudio } from "./film/audio";
 import { filmBuilt, filmRequested, screenFits, withoutFilm, type Box } from "./film/film";
 import { REDUCED_FADE_MS } from "./film/handoff";
 import { isCalm } from "./hooks/useCalm";
@@ -73,13 +74,20 @@ export default function App({ transport, initial, scripted = false, recordings =
   const sheetOpen = conv.sheet.open;
 
   // The film. `open` and `handoff`: its layer covers the page, which is inert; `landed`: its last shot has become this
-  // Start page (the hand-off), which keeps its wordmark and tagline in place while it shows. The page sinks under the
-  // layer (`data-film="open"`, film.css) once the layer has faded in, or at once on the direct link. The link opens it
-  // on load where the film can play, and leaves the address without `film`; on a phone the Start page says where it
-  // plays instead. After a failure the page says the film couldn't load, for the rest of the visit.
+  // Start page (the hand-off), which keeps its wordmark and tagline in place while it shows. On the click the page's
+  // pieces lift off as the lights go down (`data-film="dim"`, film.css), and once they are down it rests under the dark
+  // (`"open"`); on the direct link it is under the dark at once. The link opens it on load where the film can play, and
+  // leaves the address without `film`; on a phone the Start page says where it plays instead. After a failure the page
+  // says the film couldn't load, for the rest of the visit.
+  //
+  // The film plays through a sound engine Flow lends it (film/audio.ts), made before the film's frame exists: in the
+  // click on the film line, or, on the direct link, asleep now, for the click on the dark to wake. It is closed when
+  // the layer, and the frame with it, has gone. (The initializer may run twice in development: lending is idempotent.)
   const [filmAtLoad] = useState(() => {
     const asked = filmBuilt() && filmRequested(window.location.search);
-    return { open: asked && screenFits(), note: asked && !screenFits() };
+    const open = asked && screenFits();
+    if (open) lendFilmAudio();
+    return { open, note: asked && !screenFits() };
   });
   const [filmState, setFilmState] = useState<FilmState>(filmAtLoad.open ? "open" : "closed");
   const [filmLayer, setFilmLayer] = useState<FilmLayerState | null>(filmAtLoad.open ? { id: 0, landed: false } : null);
@@ -93,7 +101,7 @@ export default function App({ transport, initial, scripted = false, recordings =
   });
   const filmCovers = filmState === "open" || filmState === "handoff";
   const filmLine = filmNote === "failed" ? "failed" : filmBuilt() && screenFits() ? "line" : filmNote ?? undefined;
-  const dataFilm = filmState === "landed" ? "landed" : filmCovers && filmSunk ? "open" : undefined;
+  const dataFilm = filmState === "landed" ? "landed" : filmCovers ? (filmSunk ? "open" : "dim") : undefined;
 
   useEffect(() => {
     if (!filmAtLoad.open) return;
@@ -102,6 +110,7 @@ export default function App({ transport, initial, scripted = false, recordings =
   }, [filmAtLoad]);
 
   const openFilm = useCallback(() => {
+    startFilmAudio(); // in the click itself: the browser lets sound start only from the visitor's gesture
     setFilmDirect(false);
     setFilmSunk(false);
     setFilmEnd(null);
@@ -147,6 +156,11 @@ export default function App({ transport, initial, scripted = false, recordings =
   }, [filmState]);
   // The film is done (its music has ended): the layer goes, once the page has landed; before that it is not the end yet.
   const filmEnded = useCallback(() => setFilmLayer((l) => (l?.landed ? null : l)), []);
+  // The layer has gone (closed, or its frame kept for the last chord no longer): the film's engine goes with it, or
+  // sounds the film scheduled on it would play on.
+  useEffect(() => {
+    if (filmLayer === null) stopFilmAudio();
+  }, [filmLayer]);
   const filmKept = filmLayer?.landed ? filmLayer.id : null;
   useEffect(() => {
     if (filmKept === null) return;
@@ -265,7 +279,8 @@ export default function App({ transport, initial, scripted = false, recordings =
       <div className="desk" aria-hidden="true" />
       <Header visible={chatting} />
       {(scripted || (session.replay !== null && isScripted(session.replay.recording))) && <DemoStamp />}
-      {shown === "start" && <Start examples={EXAMPLES} onExample={example} locked={conv.locked} film={filmLine} onFilm={openFilm} />}
+      {shown === "start" && <Start examples={EXAMPLES} onExample={example} locked={conv.locked} film={filmLine} onFilm={openFilm}
+        onFilmNear={warmFilmAudio} />}
       {chatting && (
         <Thread
           turns={conv.turns}

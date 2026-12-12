@@ -75,6 +75,16 @@ describe("Start", () => {
     expect(onFilm).toHaveBeenCalledTimes(1);
   });
 
+  test("the pointer or keyboard focus reaching the film line says so ahead of the click", () => {
+    const onFilmNear = vi.fn();
+    render(<Start examples={EXAMPLES} onExample={vi.fn()} film="line" onFilm={vi.fn()} onFilmNear={onFilmNear} />);
+    const line = screen.getByRole("button", { name: /A minute with Flow/ });
+    fireEvent.pointerEnter(line);
+    expect(onFilmNear).toHaveBeenCalledTimes(1);
+    fireEvent.focus(line);
+    expect(onFilmNear).toHaveBeenCalledTimes(2);
+  });
+
   test("no film prop, no line", () => {
     render(<Start examples={EXAMPLES} onExample={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /A minute with Flow/ })).toBeNull();

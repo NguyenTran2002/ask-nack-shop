@@ -58,6 +58,8 @@
 /* The bench while NACK works (tools.css). Transform and opacity only, so every one of them runs on the compositor. */
 /* something waiting to be filled: faint, breathing (alternate) */
 @keyframes breathe { from { opacity: .35; } to { opacity: .8; } }
+/* a light breathing in the dark: up from the element's own opacity and back (the film's hold, film.css) */
+@keyframes glow { 50% { opacity: .45; } }
 /* ink soaking in without the blur: for pieces too large to blur cheaply (a photo, a mount) */
 @keyframes appear { from { opacity: 0; } }
 /* ink drawn: a line from its start (no `to`, so it ends on the element's own transform) */
