@@ -143,8 +143,9 @@ exists".
 
 ### The film's side (`presentation/`, private)
 
-An embedding mode, on only when Flow asks for it (a query flag such as `?embed=flow`); without it the film behaves
-exactly as at `ad-lock-2026-12-10d`.
+An embedding mode, on only in the build made for Flow (a build-time setting, `VITE_FILM_HOST=flow`, so the copy
+served by Flow can never show the talk's title screen); without it the film behaves exactly as at
+`ad-lock-2026-12-10d`.
 
 - **Title screen**: Flow's words instead of the talk's ("Flow, the ad. Click or press Space to play"); it stays
   visible (the talk version fades it to a trace after 3 s); "Loading…" until the film is ready; the iPad
@@ -156,8 +157,7 @@ exactly as at `ad-lock-2026-12-10d`.
   about 0.3 s.
 - **The ending**: at the hand-off moment (after "Simply ask" has settled at 52.35 s plus its entrance, before the
   picture fade at 56.22 s; exact beat chosen with the music) the film posts the on-screen boxes of its wordmark and
-  of "Simply ask" (window coordinates; the iframe fills the window), its font size and weight for each, and its
-  paper colour at that moment. On Flow's reply it hides those two texts in the same frame and holds the rest of the
+  of "Simply ask" (window coordinates; the iframe fills the window), and its font size and weight for each. On Flow's reply it hides those two texts in the same frame and holds the rest of the
   picture still (it stops rendering), lets the music finish, then posts that it is done. It never fades to black
   in this mode.
 - **Messages**, both directions through `postMessage`, checked by origin and by a type tag, for example
