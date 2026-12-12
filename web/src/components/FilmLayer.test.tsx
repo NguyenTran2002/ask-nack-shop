@@ -208,6 +208,40 @@ describe("the film's layer in the page", () => {
     view.unmount();
   });
 
+  test("an error after the film has played closes it quietly: no failure note, the line still offered, nothing announced", () => {
+    for (const reason of ["handoff-box", "handoff-missing"]) {
+      const view = openFromLine();
+      fromFilm({ type: "flow-film", event: "playing" });
+      advance(53_000); // the visitor has watched the film to its end card
+      const film = told();
+      fromFilm({ type: "flow-film", event: "error", reason });
+      expect(film, reason).toHaveBeenCalledWith({ type: "flow-film", command: "close" }, location.origin);
+      advance(FILM_OUT_MS - 1);
+      expect(screen.getByRole("dialog", { name: "A minute with Flow" }), reason).toBeTruthy();
+      advance(1);
+      expect(screen.queryByRole("dialog"), reason).toBeNull();
+      expect(screen.queryByText(FAILED), reason).toBeNull();
+      expect(screen.getByRole("button", { name: LINE }), reason).toBeTruthy();
+      expect(document.activeElement, reason).toBe(line());
+      expect(stage().hasAttribute("data-film"), reason).toBe(false);
+      advance(BEAT_MS * 2);
+      expect(announcer().textContent, reason).toBe("");
+      view.unmount();
+    }
+  });
+
+  test("an error before the film has played still shows the failure note", () => {
+    const view = mountApp();
+    fireEvent.click(line());
+    advance(FILM_DIM_MS);
+    fromFilm({ type: "flow-film", event: "error", reason: "WebGL is not available" });
+    advance(FILM_UP_MS);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(FAILED)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: LINE })).toBeNull();
+    view.unmount();
+  });
+
   test("the failure note is said once by the page's live region, after the layer has gone", () => {
     openFromLine();
     fromFilm({ type: "flow-film", event: "error", reason: "WebGL is not available" });

@@ -19,7 +19,9 @@
 // it is ready within 30 s of the page being visible (a hidden tab stops the film's frames, so the wait starts afresh
 // whenever the page shows again), or that reports an error, closes it the same way, and App is told it failed. A film
 // that plays but never hands the page back closes it as Escape does, a few seconds after its end: it did play, so that
-// is no failure. Messages count only from this layer's own frame, on this origin, in the film's contract (film/film.ts).
+// is no failure. Nor is an error after `playing` (the film can post one late, at its end card): that closes it as Escape
+// does too, and the visitor, who watched the film, is not told it failed to load. Messages count only from this layer's
+// own frame, on this origin, in the film's contract (film/film.ts).
 //
 // At the film's end card it hands the page back: `onHandoff` gets the boxes of the film's wordmark and tagline and a way
 // to answer the film, and whatever `handoff` draws lies above the film. A close then goes at once, with no fade, so App
@@ -134,6 +136,8 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
   const started = useRef(false);
   /** The film has been told to play. */
   const risen = useRef(false);
+  /** The film has said it is playing: from then on an error from it is no failure to load. */
+  const played = useRef(false);
   const leaving = useRef(false);
   const handingOff = useRef(false);
   const landedNow = useRef(landed);
@@ -260,6 +264,7 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
           rise();
           return;
         case "playing":
+          played.current = true;
           // It has until a little after its end to hand the page back; if it never does, the layer closes as Escape
           // closes it, not as a failure (the film did play).
           if (handingOff.current || leaving.current || landedNow.current) return;
@@ -270,7 +275,8 @@ export function FilmLayer({ handoff, done, direct = false, landed = false, ...ca
           close(false);
           return;
         case "error":
-          close(true);
+          // Before it played, the film failed to load; after, it did play, and the layer closes as the backstop's does.
+          close(!played.current);
           return;
         case "handoff":
           if (handingOff.current || leaving.current || landedNow.current) return;
